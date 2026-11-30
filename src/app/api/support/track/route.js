@@ -67,11 +67,61 @@ const EVENTS = new Set([
     'card_created',
     'candle_blown',
     'recipient_create_click',
+    // ── Premium revamp (contracts §18) ──────────────────────────────────
+    // Marketing
+    'hero_name_submit',
+    'hero_cta_click',
+    'hero_demo_interact',
+    'nav_cta_click',
+    'sticky_cta_click',
+    'theme_tile_click',
+    'theme_tryon_use',
+    'pricing_view',
+    'pricing_tier_click',
+    'showcase_cta_click',
+    'wish_copy',
+    'wish_use',
+    // Create
+    'create_preview_open',
+    'create_step_3_view',
+    'create_vip_theme_pick',
+    'create_vip_track_pick',
+    'premiere_extras_open',
+    'voice_note_recorded',
+    'reveal_lock_set',
+    'secret_gift_added',
+    // Upgrade
+    'plan_view',
+    'plan_select',
+    'vip_compare_view',
+    'film_teaser_open',
+    'film_teaser_curtain',
+    'delivery_teaser_click',
+    'checkout_return_wait',
+    'premiere_setup_saved',
+    // Recipient
+    'reveal_gate_view',
+    'voice_note_play',
+    'film_open',
+    'secret_gift_reveal',
+    'recipient_reply_click',
+    'recipient_footer_click',
+    // Premium
+    'premium_view',
+    'paywall_view',
+    'mode_switch',
+    'magiclink_copy',
+    'magiclink_whatsapp',
+    'gift_open',
 ]);
+
+// Events whose `amount` is stored (major currency units, truncated to an
+// integer). Everything else stores null so amount breakdowns stay clean.
+const AMOUNT_EVENTS = new Set(['pay_click', 'checkout_start', 'upgrade_click', 'plan_select']);
 
 // Best-effort per-IP throttle, mirroring the birthday react route.
 const WINDOW_MS = 60_000;
-const MAX_PER_WINDOW = 30;
+const MAX_PER_WINDOW = 60;
 const hits = new Map();
 
 function throttled(ip) {
@@ -106,9 +156,9 @@ export async function POST(request) {
         await prisma.supportEvent.create({
             data: {
                 event,
-                // Amount is only meaningful on pay clicks; ignore it otherwise
+                // Amount is only meaningful on money events; ignore it otherwise
                 // so amount breakdowns stay clean.
-                amount: event === 'pay_click' ? validAmount : null,
+                amount: AMOUNT_EVENTS.has(event) ? validAmount : null,
                 path: cleanPath,
             },
         });

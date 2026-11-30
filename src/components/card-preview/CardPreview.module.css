@@ -1,0 +1,481 @@
+/*
+ * CardPreview: a hook-free [data-theme] render of a birthday card.
+ *
+ * Every visual reads the per-card theme variables from themes.css
+ * (--bg-primary, --text-primary, --accent-color, --gift-box-bg, ...), with
+ * fallbacks, plus the cake/candle/confetti variables WP6 adds
+ * (var(--cake-base, var(--accent-color)) and friends).
+ *
+ * Scaling: inside the frame everything is sized in --u (1% of the frame
+ * width, via container units), so one layout serves every size.
+ * Only transform and opacity ever animate.
+ */
+
+.root {
+    --u: 2.4px;
+    --frame-r: 14px;
+    position: relative;
+    display: block;
+    flex-shrink: 0;
+    max-width: 100%;
+    color: var(--text-primary, #262626);
+    font-family: var(--font-body, var(--font-geist)), ui-sans-serif, system-ui, sans-serif;
+    line-height: 1.2;
+    text-align: center;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.tile { --u: 1.32px; --frame-r: 14px; width: 132px; }
+.sm { --u: 1.8px; --frame-r: 16px; width: 180px; }
+.md { --u: 2.4px; --frame-r: 20px; width: 240px; }
+.lg { --u: 3.6px; --frame-r: 26px; width: min(360px, 100%); }
+.phone {
+    --u: 2.8px;
+    --frame-r: 36px;
+    width: 300px;
+    padding: 10px;
+    border-radius: 46px;
+    background: #1c1917;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 48px -24px rgba(28, 25, 23, 0.45);
+}
+.phone::before {
+    content: '';
+    position: absolute;
+    top: 18px;
+    left: 50%;
+    z-index: 8;
+    width: 76px;
+    height: 20px;
+    border-radius: 999px;
+    background: #0c0a09;
+    transform: translateX(-50%);
+}
+
+/* ── Thumb: a 40×40 swatch with the initial ─────────────────────────────── */
+.thumb {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 12px;
+    background-color: var(--bg-primary, #fff0f5);
+    box-shadow: inset 0 0 0 1.5px var(--accent-color, #ff69b4);
+    color: var(--accent-color, #ff69b4);
+    font-family: var(--font-heading, var(--font-bricolage)), ui-sans-serif, system-ui, sans-serif;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* ── Frame ─────────────────────────────────────────────────────────────── */
+.frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    overflow: hidden;
+    isolation: isolate;
+    container-type: inline-size;
+    border-radius: var(--frame-r);
+    background-color: var(--bg-primary, #fff0f5);
+    background-image: radial-gradient(130% 75% at 50% -12%, var(--bg-secondary, #ffe4e1), transparent 72%);
+    box-shadow: inset 0 0 0 1px rgba(28, 25, 23, 0.06);
+}
+.lg .frame { aspect-ratio: 3 / 5; }
+.phone .frame { aspect-ratio: 9 / 18.5; }
+
+@supports (width: 1cqw) {
+    .frame { --u: 1cqw; }
+}
+
+.layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--u) * 3);
+    padding: calc(var(--u) * 9) calc(var(--u) * 7);
+}
+
+.layerFull { justify-content: space-evenly; gap: calc(var(--u) * 2); }
+/* Never squash a part mid-line: parts keep their size, the frame clips. */
+.layer > * { flex-shrink: 0; }
+.phone .layer { padding-top: calc(var(--u) * 14); }
+/* Leave room for overlay chips (countdown, voice) at the bottom. */
+.withOverlay .layer:not(.giftLayer) { padding-bottom: calc(var(--u) * 15); }
+
+.giftLayer {
+    z-index: 2;
+    background-color: var(--bg-primary, #fff0f5);
+    background-image: radial-gradient(130% 75% at 50% -12%, var(--bg-secondary, #ffe4e1), transparent 72%);
+}
+
+.head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--u) * 1.4);
+    max-width: 100%;
+}
+
+/* ── Type ──────────────────────────────────────────────────────────────── */
+.kicker {
+    margin: 0;
+    font-size: calc(var(--u) * 3.8);
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-secondary, #525252);
+}
+
+.title {
+    margin: 0;
+    font-family: var(--font-heading, var(--font-bricolage)), ui-sans-serif, system-ui, sans-serif;
+    font-size: calc(var(--u) * 7.4);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--text-primary, #262626);
+}
+
+.name {
+    margin: 0;
+    max-width: 100%;
+    font-family: var(--font-heading, var(--font-bricolage)), ui-sans-serif, system-ui, sans-serif;
+    font-size: calc(var(--u) * 11);
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.015em;
+    color: var(--accent-color, #ff69b4);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.name [data-letter] { display: inline-block; }
+
+.age {
+    margin: 0;
+    font-size: calc(var(--u) * 3.8);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary, #525252);
+}
+
+.message {
+    margin: 0;
+    max-width: 88%;
+    font-size: calc(var(--u) * 4.4);
+    line-height: 1.45;
+    color: var(--text-secondary, #525252);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.sm .message,
+.md .message { -webkit-line-clamp: 2; }
+.md .cake { margin-top: calc(var(--u) * 6); }
+
+.sender {
+    margin: 0;
+    font-size: calc(var(--u) * 4);
+    font-style: italic;
+    color: var(--text-secondary, #525252);
+}
+
+.crown {
+    width: calc(var(--u) * 8);
+    height: calc(var(--u) * 8);
+    color: #f2c14e;
+    margin-bottom: calc(var(--u) * -1);
+}
+
+.hint {
+    margin: 0;
+    padding: calc(var(--u) * 1.6) calc(var(--u) * 4.2);
+    border-radius: 999px;
+    font-size: calc(var(--u) * 4);
+    font-weight: 600;
+    color: var(--text-primary, #262626);
+    background: rgba(28, 25, 23, 0.07);
+    background: color-mix(in srgb, var(--text-primary, #262626) 9%, transparent);
+}
+
+/* ── Gift ──────────────────────────────────────────────────────────────── */
+.gift {
+    position: relative;
+    width: calc(var(--u) * 42);
+    height: calc(var(--u) * 40);
+    margin: calc(var(--u) * 3) 0;
+}
+
+.giftBody {
+    position: absolute;
+    left: 6%;
+    right: 6%;
+    bottom: 0;
+    height: 64%;
+    border-radius: calc(var(--u) * 2.4);
+    background: var(--gift-box-bg, linear-gradient(135deg, #ec4899, #f43f5e));
+    box-shadow: var(--gift-box-glow, 0 12px 30px rgba(236, 72, 153, 0.35));
+}
+
+.lid {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 18%;
+    z-index: 2;
+    height: 20%;
+    border-radius: calc(var(--u) * 2);
+    background: var(--gift-box-bg, linear-gradient(135deg, #ec4899, #f43f5e));
+    box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 2) rgba(0, 0, 0, 0.16);
+    transform-origin: 15% 100%;
+}
+
+.ribbon {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+}
+
+.ribbonHalf {
+    position: absolute;
+    top: 18%;
+    bottom: 0;
+    width: 7%;
+    background: var(--ribbon-color, rgba(255, 255, 255, 0.92));
+}
+.ribbonHalf::before {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    width: calc(var(--u) * 11);
+    height: calc(var(--u) * 8);
+    border: calc(var(--u) * 1.8) solid var(--ribbon-color, rgba(255, 255, 255, 0.92));
+    border-radius: 50%;
+}
+.ribbonLeft { right: 50%; }
+.ribbonLeft::before { right: -1px; transform: rotate(-22deg); transform-origin: 100% 100%; }
+.ribbonRight { left: 50%; }
+.ribbonRight::before { left: -1px; transform: rotate(22deg); transform-origin: 0 100%; }
+
+/* ── Cake ──────────────────────────────────────────────────────────────── */
+.cake {
+    position: relative;
+    width: calc(var(--u) * 44);
+    height: calc(var(--u) * 34);
+    margin-top: calc(var(--u) * 8);
+    flex-shrink: 0;
+}
+.tile .cake { margin-top: calc(var(--u) * 10); }
+
+.plate {
+    position: absolute;
+    left: -7%;
+    right: -7%;
+    bottom: 0;
+    height: calc(var(--u) * 3);
+    border-radius: 50%;
+    background: rgba(28, 25, 23, 0.12);
+    background: color-mix(in srgb, var(--text-primary, #262626) 14%, transparent);
+}
+
+.tier {
+    position: absolute;
+    overflow: hidden;
+    background: var(--cake-base, var(--accent-color, #ff69b4));
+}
+.tierBottom {
+    left: 0;
+    right: 0;
+    bottom: calc(var(--u) * 1.5);
+    height: 46%;
+    border-radius: calc(var(--u) * 2.4) calc(var(--u) * 2.4) calc(var(--u) * 3) calc(var(--u) * 3);
+}
+.tierTop {
+    left: 17%;
+    right: 17%;
+    bottom: calc(46% + var(--u) * 1.5 - 1px);
+    height: 34%;
+    border-radius: calc(var(--u) * 2.2) calc(var(--u) * 2.2) 0 0;
+}
+.frost {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 30%;
+    background: var(--cake-frost, #ffffff);
+}
+.drip {
+    position: absolute;
+    top: 30%;
+    left: 0;
+    right: 0;
+    height: calc(var(--u) * 4);
+    background-image: radial-gradient(circle at 50% 0, var(--cake-drip, var(--cake-frost, #ffffff)) calc(var(--u) * 1.9), transparent calc(var(--u) * 1.9 + 0.5px));
+    background-size: calc(var(--u) * 5.5) calc(var(--u) * 4);
+    background-repeat: repeat-x;
+    background-position: calc(var(--u) * 1) 0;
+}
+
+.candles {
+    position: absolute;
+    left: 20%;
+    right: 20%;
+    bottom: calc(80% + var(--u) * 1.5 - 1px);
+    height: calc(var(--u) * 10);
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-evenly;
+}
+
+.candle {
+    position: relative;
+    width: calc(var(--u) * 2.6);
+    height: calc(var(--u) * 9);
+    border-radius: calc(var(--u) * 0.8) calc(var(--u) * 0.8) 0 0;
+    background: repeating-linear-gradient(
+        -45deg,
+        var(--candle-a, #ffffff) 0 calc(var(--u) * 1.3),
+        var(--candle-b, var(--accent-color, #ff69b4)) calc(var(--u) * 1.3) calc(var(--u) * 2.6)
+    );
+}
+.candle::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    width: max(1px, calc(var(--u) * 0.4));
+    height: calc(var(--u) * 1.2);
+    background: #3f3a36;
+    transform: translateX(-50%);
+}
+
+.flame {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + var(--u) * 0.8);
+    width: calc(var(--u) * 3);
+    height: calc(var(--u) * 5);
+    margin-left: calc(var(--u) * -1.5);
+    border-radius: 50% 50% 45% 45% / 62% 62% 38% 38%;
+    background: radial-gradient(60% 70% at 50% 72%, #fff6d6 0 28%, var(--flame-color, #ffb23e) 62%, #ff7a1a 100%);
+    transform-origin: 50% 90%;
+}
+.flame::after {
+    content: '';
+    position: absolute;
+    inset: -90%;
+    z-index: -1;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255, 178, 62, 0.35), transparent);
+}
+
+.smoke {
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    width: calc(var(--u) * 2.4);
+    height: calc(var(--u) * 6);
+    margin-left: calc(var(--u) * -1.2);
+    border-radius: 50%;
+    background: rgba(150, 150, 150, 0.45);
+    opacity: 0;
+    transform: translateY(0) scale(0.6);
+    pointer-events: none;
+}
+
+/* ── Photos ────────────────────────────────────────────────────────────── */
+.photos {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0 calc(var(--u) * 1.2);
+}
+
+.polaroid {
+    position: relative;
+    width: calc(var(--u) * 17);
+    margin: 0 calc(var(--u) * -1);
+    padding: calc(var(--u) * 1.1) calc(var(--u) * 1.1) calc(var(--u) * 3.4);
+    border-radius: calc(var(--u) * 0.8);
+    background: #ffffff;
+    box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) rgba(0, 0, 0, 0.18);
+    transform: rotate(var(--tilt, 0deg));
+}
+.polaroid img,
+.polaroidBlank {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: calc(var(--u) * 0.4);
+    background: #ece7e1;
+}
+
+.lockTile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: calc(var(--u) * 0.4);
+    background: #f2c14e;
+    color: #1c1917;
+    font-family: var(--font-bricolage), var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+    line-height: 1;
+}
+.lockCount { font-size: calc(var(--u) * 5); font-weight: 800; }
+.lockLabel { margin-top: calc(var(--u) * 0.8); font-size: calc(var(--u) * 2.8); font-weight: 700; letter-spacing: 0.1em; }
+
+/* ── Paid preview ribbon + overlay slot ───────────────────────────────── */
+.vipRibbon {
+    position: absolute;
+    top: calc(var(--u) * 15);
+    right: calc(var(--u) * -16);
+    z-index: 5;
+    width: calc(var(--u) * 70);
+    margin: 0;
+    padding: calc(var(--u) * 1.4) 0;
+    background: #f2c14e;
+    color: #1c1917;
+    font-family: var(--font-bricolage), var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+    font-size: max(7px, calc(var(--u) * 3.4));
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    line-height: 1.2;
+    text-transform: uppercase;
+    text-align: center;
+    white-space: nowrap;
+    transform: rotate(45deg);
+    box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2) rgba(0, 0, 0, 0.18);
+}
+
+.overlay {
+    position: absolute;
+    left: calc(var(--u) * 4);
+    right: calc(var(--u) * 4);
+    bottom: calc(var(--u) * 4);
+    z-index: 6;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: calc(var(--u) * 2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .flame { animation: none !important; }
+}

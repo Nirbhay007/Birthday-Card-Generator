@@ -1,93 +1,103 @@
 /**
- * Premium paywall — pricing, geo-detection & checkout entry points.
+ * Client checkout helpers: region, display prices and Razorpay entry points.
  *
- * Model: ₹99 in India · $1 everywhere else, both via Razorpay Checkout
- * (UPI + cards + netbanking, auto FX settlement to your Indian bank).
+ * Every amount and label is derived from src/lib/pricing.js (the single source
+ * of truth). The server charges from pricing.js too, so the client never
+ * decides an amount. Display anchors (mrp, mrpLabel, off, saveLabel) are
+ * always null: no MRP, no strike-throughs, no "% OFF".
+ *
  * Needs RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET (server) + NEXT_PUBLIC_RAZORPAY_KEY_ID
  * (client); without them checkout degrades to clearly-labelled test mode.
  */
+import { TIERS, isTierId, priceOf } from './pricing';
 
 export const PREMIUM_PRODUCT = {
-    id: 'birthday-premium-universe',
+    id: TIERS.universe.notesProduct,
     name: 'Premium Birthday Universe',
 };
 
-export const PREMIUM_PRICE_INR = {
-    amount: 99,
-    currency: 'INR',
-    label: '₹99',
-    method: 'upi',
-    // Display-only anchoring (server charges `amount` — never the MRP).
-    mrp: 399,
-    mrpLabel: '₹399',
-    off: '75% OFF',
-    saveLabel: 'Save ₹300',
-};
-export const PREMIUM_PRICE_INTL = {
-    amount: 1,
-    currency: 'USD',
-    label: '$1',
-    method: 'card',
-    // Display-only anchoring (server charges `amount` — never the MRP).
-    mrp: 3,
-    mrpLabel: '$3',
-    off: '67% OFF',
-    saveLabel: 'Save $2',
-};
-
-export const VIP_CARD_PRICE_INR = {
-    amount: 49,
-    currency: 'INR',
-    label: '₹49',
-    method: 'upi',
-    mrp: 199,
-    mrpLabel: '₹199',
-    off: '75% OFF',
-    saveLabel: 'Save ₹150',
-};
-
-export const VIP_CARD_PRICE_INTL = {
-    amount: 1,
-    currency: 'USD',
-    label: '$1',
-    method: 'card',
-    mrp: 3,
-    mrpLabel: '$3',
-    off: '67% OFF',
-    saveLabel: 'Save $2',
-};
-
-// Group card: one shared card, unlimited contributors, a wishes wall for the
-// recipient, plus the full VIP finish. Priced above card VIP because it is a
-// different job-to-be-done (a collective gift, not a single giver's upgrade).
-export const GROUP_CARD_PRICE_INR = {
-    amount: 99,
-    currency: 'INR',
-    label: '₹99',
-    method: 'upi',
-    mrp: 399,
-    mrpLabel: '₹399',
-    off: '75% OFF',
-    saveLabel: 'Save ₹300',
-};
-
-export const GROUP_CARD_PRICE_INTL = {
-    amount: 2,
-    currency: 'USD',
-    label: '$2',
-    method: 'card',
-    mrp: 6,
-    mrpLabel: '$6',
-    off: '67% OFF',
-    saveLabel: 'Save $4',
-};
+// Persisted region choice from PriceToggle ("Paying from outside India?").
+export const REGION_OVERRIDE_KEY = 'bgen-region-v1';
 
 /**
- * Best-effort home-country detection. Timezone is the strongest free signal
- * (locale/language can lie when the user prefers English). Anything that is
- * not clearly India is treated as international — safer for FX compliance.
+ * Price object for a tier, in the shape every getter returns:
+ * { tierId, amount (major), minor, currency, label, method, mrp, mrpLabel, off, saveLabel }
+ * plus `region` and `major` (same as amount) for convenience.
+ */
+function priceObject(tierId, region) {
+    const p = priceOf(tierId, region);
+    if (!p) return null;
+    return Object.freeze({
+        tierId,
+        region: p.region,
+        amount: p.major,
+        major: p.major,
+        minor: p.minor,
+        currency: p.currency,
+        label: p.label,
+        method: p.region === 'IN' ? 'upi' : 'card',
+        mrp: null,
+        mrpLabel: null,
+        off: null,
+        saveLabel: null,
+    });
+}
+
+export const PREMIUM_PRICE_INR = priceObject('universe', 'IN');
+export const PREMIUM_PRICE_INTL = priceObject('universe', 'INTL');
+
+export const VIP_CARD_PRICE_INR = priceObject('card_vip', 'IN');
+export const VIP_CARD_PRICE_INTL = priceObject('card_vip', 'INTL');
+
+// Premiere: the midnight surprise (voice note, midnight reveal, film, secret gift).
+export const PREMIERE_CARD_PRICE_INR = priceObject('card_premiere', 'IN');
+export const PREMIERE_CARD_PRICE_INTL = priceObject('card_premiere', 'INTL');
+
+// Group card: everyone signs one card, plus everything in Premiere.
+export const GROUP_CARD_PRICE_INR = priceObject('group_card', 'IN');
+export const GROUP_CARD_PRICE_INTL = priceObject('group_card', 'INTL');
+
+const PRICE_TABLE = {
+    universe: { IN: PREMIUM_PRICE_INR, INTL: PREMIUM_PRICE_INTL },
+    card_vip: { IN: VIP_CARD_PRICE_INR, INTL: VIP_CARD_PRICE_INTL },
+    card_premiere: { IN: PREMIERE_CARD_PRICE_INR, INTL: PREMIERE_CARD_PRICE_INTL },
+    group_card: { IN: GROUP_CARD_PRICE_INR, INTL: GROUP_CARD_PRICE_INTL },
+};
+
+function readRegionOverride() {
+    if (typeof window === 'undefined') return null;
+    try {
+        const v = window.localStorage.getItem(REGION_OVERRIDE_KEY);
+        return v === 'IN' || v === 'INTL' ? v : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Persist (or clear, with null) the buyer's region choice. Callers that want
+ * live price updates also dispatch window 'bgen:region' { region }.
+ */
+export function setRegionOverride(region) {
+    if (typeof window === 'undefined') return null;
+    const value = region === 'IN' || region === 'INTL' ? region : null;
+    try {
+        if (value) window.localStorage.setItem(REGION_OVERRIDE_KEY, value);
+        else window.localStorage.removeItem(REGION_OVERRIDE_KEY);
+    } catch { }
+    return value;
+}
+
+/**
+ * Best-effort home-country detection. SSR-safe ('IN' on the server, where
+ * HTML is always rendered in INR). Order: the saved PriceToggle override,
+ * then the timezone (the strongest free signal; locale/language can lie when
+ * the user prefers English). Anything not clearly India is international.
  */
 export function detectRegion(timeZone) {
+    if (!timeZone && typeof window === 'undefined') return 'IN';
+    const override = readRegionOverride();
+    if (override) return override;
     try {
         const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || '';
         if (/asia\/kolkata|asia\/calcutta/i.test(tz)) return 'IN';
@@ -95,16 +105,26 @@ export function detectRegion(timeZone) {
     return 'INTL';
 }
 
+/** Price object for any tier id; unknown ids fall back to the universe. */
+export function getTierPrice(tierId, region) {
+    const row = PRICE_TABLE[isTierId(tierId) ? tierId : 'universe'];
+    return region === 'INTL' ? row.INTL : row.IN;
+}
+
 export function getPremiumPrice(region) {
-    return region === 'IN' ? PREMIUM_PRICE_INR : PREMIUM_PRICE_INTL;
+    return getTierPrice('universe', region);
 }
 
 export function getVipCardPrice(region) {
-    return region === 'IN' ? VIP_CARD_PRICE_INR : VIP_CARD_PRICE_INTL;
+    return getTierPrice('card_vip', region);
+}
+
+export function getPremierePrice(region) {
+    return getTierPrice('card_premiere', region);
 }
 
 export function getGroupCardPrice(region) {
-    return region === 'IN' ? GROUP_CARD_PRICE_INR : GROUP_CARD_PRICE_INTL;
+    return getTierPrice('group_card', region);
 }
 
 /**
@@ -184,15 +204,19 @@ function loadRazorpay() {
 }
 
 /**
- * Best-way checkout (2026): server creates the ORDER (price fixed server-side),
+ * Best-way checkout (2026): server creates the ORDER (price fixed server-side,
+ * from pricing.js and the card's current plan: you pay only the difference),
  * Razorpay Checkout collects UPI / cards / netbanking, server verifies the
  * signature. Client never decides the amount.
  *
  * @param {'IN'|'INTL'} region
- * @returns {Promise<{orderId, paymentId, signature}>} — POST to /api/premium/verify
- * @throws {Error} with `code === 'TEST_MODE'` when server keys are missing.
+ * @param {{ tier?: 'card_vip'|'card_premiere'|'group_card'|'universe', pageId?: string|null,
+ *           snapshotUrl?: string|null, buyerContact?: string|null, boundTo?: string|null }} opts
+ * @returns {Promise<{success, orderId, amount, currency, keyId, pollToken, tier, fromPlan}>}
+ * @throws {Error} with `code === 'TEST_MODE'` when server keys are missing,
+ *                 or `code === 'ALREADY_INCLUDED'` when the card already has this plan or higher.
  */
-export async function createPremiumOrder(region, { tier = 'universe', pageId = null, snapshotUrl = null, buyerContact = null } = {}) {
+export async function createPremiumOrder(region, { tier = 'universe', pageId = null, snapshotUrl = null, buyerContact = null, boundTo = null } = {}) {
     const r = await fetch('/api/premium/order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -202,12 +226,18 @@ export async function createPremiumOrder(region, { tier = 'universe', pageId = n
             pageId,
             snapshotUrl,
             ...(buyerContact ? { buyerContact } : {}),
+            ...(boundTo ? { boundTo } : {}),
         }),
     });
     const d = await r.json().catch(() => ({}));
     if (r.status === 503 || d.testMode) {
         const err = new Error(d.error || 'Live payments are not connected yet.');
         err.code = 'TEST_MODE';
+        throw err;
+    }
+    if (r.status === 400 && d.code === 'already_included') {
+        const err = new Error(d.error || 'This card already includes that plan.');
+        err.code = 'ALREADY_INCLUDED';
         throw err;
     }
     if (!d.success || !d.orderId) throw new Error(d.error || 'Could not start checkout.');
@@ -266,7 +296,15 @@ function checkoutFrameMounted() {
     }
 }
 
-export async function openRazorpayCheckout({ order, keyId, buyerName = '', buyerEmail = '', buyerPhone = '', region = 'IN' }) {
+/**
+ * Opens Razorpay Checkout for an order from createPremiumOrder().
+ * The modal's name/description come from TIERS[tier].razorpay. `tier` defaults
+ * to the order's own tier, then 'universe'. Recipient names are never sent to
+ * Razorpay: only the buyer's own contact prefill.
+ */
+export async function openRazorpayCheckout({ order, keyId, tier, buyerName = '', buyerEmail = '', buyerPhone = '', region = 'IN' }) {
+    const tierId = isTierId(tier) ? tier : isTierId(order?.tier) ? order.tier : 'universe';
+    const brand = TIERS[tierId].razorpay;
     const Razorpay = await loadRazorpay();
     return new Promise((resolve, reject) => {
         let settled = false;
@@ -305,8 +343,8 @@ export async function openRazorpayCheckout({ order, keyId, buyerName = '', buyer
             order_id: order.orderId,
             amount: order.amount,
             currency: order.currency,
-            name: 'BirthdayGen Premium',
-            description: 'Premium Birthday Universe: lifetime access',
+            name: brand.name,
+            description: brand.description,
             prefill: {
                 name: buyerName,
                 ...(buyerEmail ? { email: buyerEmail } : {}),

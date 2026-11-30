@@ -1,0 +1,375 @@
+/**
+ * Pricing: the single source of truth for every price, plan and plan copy.
+ *
+ * Plain data plus pure functions. No 'use client', no React, no window: this
+ * module is imported by route handlers (the order route charges from it),
+ * server components and client components alike.
+ *
+ * Amounts are always stored in MINOR units (paise / cents). Display labels are
+ * derived with formatMoney(), never typed by hand anywhere else in the app.
+ *
+ * Ladder (see .revamp/pricing.md):
+ *   Free ₹0 · VIP ₹49/$1.99 · Premiere ₹99/$3.99 · Group ₹149/$4.99
+ *   Love Letter Universe ₹99/$3.99 (its own /premium product)
+ */
+
+// Flip to false to hide Premiere everywhere (QA guardrail: voice/midnight/film
+// must work on iOS Safari and Android Chrome before Premiere is sold).
+export const PREMIERE_ENABLED = true;
+
+export const REGIONS = ['IN', 'INTL'];
+export const PLAN_IDS = ['free', 'vip', 'premiere', 'group'];
+export const PLAN_RANK = { free: 0, vip: 1, premiere: 2, group: 3 };
+
+export const TIERS = {
+    card_vip: {
+        id: 'card_vip', plan: 'vip', notesProduct: 'birthday-vip-card', requiresPage: false,
+        prices: { IN: { minor: 4900, currency: 'INR' }, INTL: { minor: 199, currency: 'USD' } },
+        grants: { isVip: true, isVipPro: true, isGroup: false, plan: 'vip' },
+        razorpay: { name: 'BirthdayGen VIP', description: 'VIP upgrade for one birthday card · one-time' },
+    },
+    card_premiere: {
+        id: 'card_premiere', plan: 'premiere', notesProduct: 'birthday-premiere-card', requiresPage: true,
+        prices: { IN: { minor: 9900, currency: 'INR' }, INTL: { minor: 399, currency: 'USD' } },
+        grants: { isVip: true, isVipPro: true, isGroup: false, plan: 'premiere' },
+        razorpay: { name: 'BirthdayGen Premiere', description: 'Premiere upgrade for one birthday card · one-time' },
+    },
+    group_card: {
+        id: 'group_card', plan: 'group', notesProduct: 'birthday-group-card', requiresPage: true,
+        prices: { IN: { minor: 14900, currency: 'INR' }, INTL: { minor: 499, currency: 'USD' } },
+        grants: { isVip: true, isVipPro: true, isGroup: true, plan: 'group' },
+        razorpay: { name: 'BirthdayGen Group card', description: 'Group card upgrade · one-time' },
+    },
+    universe: {
+        id: 'universe', plan: null, notesProduct: 'birthday-premium-universe', requiresPage: false,
+        prices: { IN: { minor: 9900, currency: 'INR' }, INTL: { minor: 399, currency: 'USD' } },
+        grants: null,
+        razorpay: { name: 'BirthdayGen Love Letter', description: 'Love Letter Universe · one-time' },
+    },
+};
+
+export const CARD_TIER_IDS = ['card_vip', 'card_premiere', 'group_card'];
+export const TIER_IDS = [...CARD_TIER_IDS, 'universe'];
+export const PLAN_TO_TIER = { vip: 'card_vip', premiere: 'card_premiere', group: 'group_card' };
+export const TIER_TO_PLAN = { card_vip: 'vip', card_premiere: 'premiere', group_card: 'group', universe: null };
+
+const hasOwn = (obj, key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key);
+const normRegion = (region) => (region === 'INTL' ? 'INTL' : 'IN');
+const normPlan = (plan) => (hasOwn(PLAN_RANK, plan) ? plan : 'free');
+
+/** True for 'card_vip' | 'card_premiere' | 'group_card' | 'universe'. */
+export function isTierId(id) {
+    return hasOwn(TIERS, id);
+}
+
+/** Razorpay notes.product → tier id, or null when unknown. */
+export function tierFromNotesProduct(product) {
+    if (typeof product !== 'string' || !product) return null;
+    for (const id of TIER_IDS) {
+        if (TIERS[id].notesProduct === product) return id;
+    }
+    return null;
+}
+
+/**
+ * Minor units → display label.
+ * INR: '₹49', '₹50' (decimals only when there is a fractional part: '₹49.50').
+ * USD: '$1.99', '$2', '$3.99' (trailing .00 dropped).
+ */
+export function formatMoney(minor, currency) {
+    const n = Math.round(Number(minor) || 0);
+    const sign = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    const whole = Math.floor(abs / 100);
+    const frac = abs % 100;
+    const body = frac === 0 ? String(whole) : `${whole}.${String(frac).padStart(2, '0')}`;
+    const symbol = currency === 'USD' ? '$' : '₹';
+    return `${sign}${symbol}${body}`;
+}
+
+/** { tierId, region, minor, major, currency, label } or null for an unknown tier. */
+export function priceOf(tierId, region = 'IN') {
+    if (!isTierId(tierId)) return null;
+    const r = normRegion(region);
+    const { minor, currency } = TIERS[tierId].prices[r];
+    return { tierId, region: r, minor, major: minor / 100, currency, label: formatMoney(minor, currency) };
+}
+
+/**
+ * What a card on `currentPlan` pays to move to `tierId` ("you only pay the
+ * difference"). Same region on both sides.
+ *
+ * → { tierId, region, currency, minor, label, fullMinor, fullLabel, isUpgrade, included }
+ *   minor     = price(tier) − price(PLAN_TO_TIER[currentPlan]) when currentPlan rank > 0
+ *   included  = the card already has this plan or higher (minor is then 0)
+ *   isUpgrade = a paid card paying only the difference
+ * The universe is a separate product: its quote is always the full price.
+ */
+export function upgradeQuote(tierId, currentPlan = 'free', region = 'IN') {
+    const full = priceOf(tierId, region);
+    if (!full) return null;
+    const plan = normPlan(currentPlan);
+    const targetPlan = TIERS[tierId].plan;
+
+    let minor = full.minor;
+    let included = false;
+    if (targetPlan) {
+        const fromTier = PLAN_RANK[plan] > 0 ? PLAN_TO_TIER[plan] : null;
+        if (fromTier) minor = full.minor - priceOf(fromTier, full.region).minor;
+        included = PLAN_RANK[plan] >= PLAN_RANK[targetPlan] || minor <= 0;
+    }
+    if (included) minor = 0;
+
+    return {
+        tierId,
+        region: full.region,
+        currency: full.currency,
+        minor,
+        label: formatMoney(minor, full.currency),
+        fullMinor: full.minor,
+        fullLabel: full.label,
+        isUpgrade: !!targetPlan && !included && PLAN_RANK[plan] > 0,
+        included,
+    };
+}
+
+/** Order-route helper: the exact amount to charge. → { amount: minor, currency, included } */
+export function serverAmount(tierId, region, currentPlan = 'free') {
+    const q = upgradeQuote(tierId, currentPlan, region);
+    if (!q) return null;
+    return { amount: q.minor, currency: q.currency, included: q.included };
+}
+
+/** Card flags a paid tier grants, or null (universe / unknown). */
+export function grantsFor(tierId) {
+    return isTierId(tierId) ? TIERS[tierId].grants : null;
+}
+
+/** The plan id with the larger PLAN_RANK (unknown plans count as 'free'). */
+export function higherPlan(a, b) {
+    const pa = normPlan(a);
+    const pb = normPlan(b);
+    return PLAN_RANK[pb] > PLAN_RANK[pa] ? pb : pa;
+}
+
+export const COUNTS = {
+    looks: 10, vipLooks: 8, freeLooks: 2,
+    songs: 12, extraSongs: 11,
+    freePhotos: 3, maxPhotos: 12,
+    voiceSeconds: 60, secretGiftChars: 140,
+};
+
+/**
+ * "≈ ₹25 each for 6 friends": honest split maths for the group card.
+ * Friends settle up among themselves; we never collect from contributors.
+ */
+export function groupSplit(friends = 6, region = 'IN') {
+    const n = Math.max(2, Math.min(50, Math.round(Number(friends) || 6)));
+    const p = priceOf('group_card', region);
+    const eachMinor = p.currency === 'INR'
+        ? Math.round(p.minor / n / 100) * 100 // whole rupees
+        : Math.round(p.minor / n); // cents
+    const each = formatMoney(eachMinor, p.currency);
+    return { friends: n, eachMinor, each, label: `≈ ${each} each for ${n} friends` };
+}
+
+/**
+ * Plan copy used everywhere (PlanCard, sheets, hubs, emails).
+ * { id, name, tagline, flames, includesPrevious, outcomes: [5], ctaLabel, icon }
+ * `icon` (additive): 'flame' plans draw `flames` CSS flames; group draws the
+ * lucide Users icon; the universe draws a heart.
+ */
+export const PLANS = {
+    free: {
+        id: 'free',
+        name: 'Free',
+        tagline: 'A lovely card, free forever',
+        flames: 1,
+        includesPrevious: null,
+        icon: 'flame',
+        outcomes: [
+            'Gift reveal and real candles',
+            '2 looks and the classic song',
+            '3 photos',
+            'WhatsApp-ready link',
+            'No signup',
+        ],
+        ctaLabel: 'Create a free card',
+    },
+    vip: {
+        id: 'vip',
+        name: 'VIP',
+        tagline: 'Make this card gorgeous',
+        flames: 3,
+        includesPrevious: null,
+        icon: 'flame',
+        outcomes: [
+            'All 10 looks, from Royal Gold to Cosmic Galaxy',
+            '12 songs to choose from',
+            'All 12 photos, kept forever',
+            'A keepsake image they can save',
+            'No BirthdayGen promos on their card',
+        ],
+        ctaLabel: 'Upgrade to VIP',
+    },
+    premiere: {
+        id: 'premiere',
+        name: 'Premiere',
+        tagline: 'The midnight surprise',
+        flames: 5,
+        includesPrevious: 'VIP',
+        icon: 'flame',
+        outcomes: [
+            'Opens at exactly 12:00 AM on their birthday',
+            'Your voice plays when they open it',
+            'A birthday film from your photos and words',
+            'A secret gift they scratch to reveal',
+            'See when they open it and blow the candles',
+        ],
+        ctaLabel: 'Upgrade to Premiere',
+    },
+    group: {
+        id: 'group',
+        name: 'Group card',
+        tagline: 'Everyone signs one card',
+        flames: 0,
+        includesPrevious: 'Premiere',
+        icon: 'users',
+        outcomes: [
+            'One link the whole gang can sign',
+            'Their wishes on a wall inside the card',
+            'Everything in Premiere',
+            'Hide any wish with one tap',
+            groupSplit(6, 'IN').label,
+        ],
+        ctaLabel: 'Make it a group card',
+    },
+    universe: {
+        id: 'universe',
+        name: 'Love Letter Universe',
+        tagline: 'A private love letter at its own link',
+        flames: 0,
+        includesPrevious: null,
+        icon: 'heart',
+        outcomes: [
+            'A cinematic page with a long letter',
+            'Up to 6 reasons and 3 promises',
+            'A photo album, a film and a keepsake',
+            'For birthdays, anniversaries, valentines and friendship',
+            'One-time, and the magic link is theirs to keep',
+        ],
+        ctaLabel: 'Write a love letter',
+    },
+};
+
+/**
+ * Feature matrix rows (pricing.md §3). Cell values: true (included),
+ * false (not included) or a short string.
+ */
+export const FEATURE_MATRIX = [
+    { id: 'reveal', label: 'Gift reveal, candles, confetti, hearts', free: true, vip: true, premiere: true, group: true, isNew: false },
+    { id: 'looks', label: 'Looks', free: String(COUNTS.freeLooks), vip: String(COUNTS.looks), premiere: String(COUNTS.looks), group: String(COUNTS.looks), isNew: false },
+    { id: 'songs', label: 'Songs', free: 'Classic', vip: String(COUNTS.songs), premiere: String(COUNTS.songs), group: String(COUNTS.songs), isNew: false },
+    { id: 'photos', label: 'Photos shown', free: String(COUNTS.freePhotos), vip: String(COUNTS.maxPhotos), premiere: String(COUNTS.maxPhotos), group: String(COUNTS.maxPhotos), isNew: false },
+    { id: 'photosKept', label: 'Photos kept', free: '7 days after birthday', vip: 'Forever', premiere: 'Forever', group: 'Forever', isNew: false },
+    { id: 'keepsake', label: 'Keepsake image', free: false, vip: true, premiere: true, group: true, isNew: false },
+    { id: 'customize', label: 'Change look and song anytime', free: false, vip: true, premiere: true, group: true, isNew: false },
+    { id: 'noPromo', label: 'No BirthdayGen promos on their card', free: false, vip: true, premiere: true, group: true, isNew: true },
+    { id: 'midnight', label: 'Opens at 12:00 AM with countdown', free: false, vip: false, premiere: true, group: true, isNew: true },
+    { id: 'voice', label: 'Your voice note', free: false, vip: false, premiere: true, group: true, isNew: true },
+    { id: 'film', label: 'Birthday film', free: false, vip: false, premiere: true, group: true, isNew: true },
+    { id: 'secretGift', label: 'Secret gift scratch card', free: false, vip: false, premiere: true, group: true, isNew: true },
+    { id: 'receipt', label: 'Open receipt', free: false, vip: false, premiere: true, group: true, isNew: true },
+    { id: 'delivery', label: 'Scheduled delivery', free: false, vip: false, premiere: true, group: true, isNew: false },
+    { id: 'groupWall', label: 'Contributor link and wishes wall', free: false, vip: false, premiere: false, group: true, isNew: false },
+    { id: 'hideWishes', label: 'Hide wishes', free: false, vip: false, premiere: false, group: true, isNew: true },
+];
+
+// The 7-day refund ships behind this flag. The owner must confirm it before
+// deploy (ownerConfirmed), or set enabled:false to hide every refund line.
+export const REFUND_POLICY = {
+    enabled: true,
+    ownerConfirmed: false,
+    days: 7,
+    line: 'Not right? Full refund within 7 days. Just message us.',
+};
+
+export const TRUST = {
+    methods: 'UPI · GPay · PhonePe · Paytm',
+    more: 'Cards · Netbanking',
+    secured: 'Secured by Razorpay',
+    oneTime: 'One-time · No subscription · No account',
+    previewFree: 'Preview everything free. Pay only to unlock.',
+    sameLink: 'Upgrades apply to this same link, even after you send it.',
+};
+
+export const PREMIERE_RELATIONSHIPS = ['Mom', 'Dad', 'Partner', 'Husband', 'Wife', 'Boyfriend', 'Girlfriend', 'Best Friend', 'Grandma', 'Grandpa'];
+export const GROUP_RELATIONSHIPS = ['Colleague', 'Boss', 'Teacher'];
+
+const lc = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+const inList = (list, value) => {
+    const v = lc(value);
+    return !!v && list.some((item) => item.toLowerCase() === v);
+};
+
+/** Next plan strictly above `plan`, skipping Premiere when it is disabled. */
+function nextPlanAbove(plan) {
+    const rank = PLAN_RANK[normPlan(plan)];
+    for (const id of PLAN_IDS) {
+        if (PLAN_RANK[id] <= rank) continue;
+        if (id === 'premiere' && !PREMIERE_ENABLED) continue;
+        return id;
+    }
+    return null;
+}
+
+/**
+ * recommendPlan() plus why it was picked, for the badge copy.
+ * → { plan: 'vip'|'premiere'|'group'|null,
+ *     reason: 'top'|'intent'|'saved'|'relationship'|'locked'|'default',
+ *     badge: 'Recommended for Mom' | 'Recommended' | null }
+ */
+export function explainRecommendation({
+    relationship, intent, saved, lockedPhotosCount, pickedVipTheme, pickedVipTrack, currentPlan = 'free',
+} = {}) {
+    const current = normPlan(currentPlan);
+    // 1. Group is the top of the ladder: nothing left to recommend.
+    if (current === 'group') return { plan: null, reason: 'top', badge: null };
+
+    let plan;
+    let reason;
+    const s = saved || {};
+    if (hasOwn(PLAN_TO_TIER, intent) && PLAN_RANK[intent] > PLAN_RANK[current]) {
+        // 2. A plan intent from this session (bgen-intent-plan) above the current plan.
+        plan = intent; reason = 'intent';
+    } else if (s.voice || s.reveal || s.secretGift) {
+        // 3. Premiere inputs already saved on the card.
+        plan = 'premiere'; reason = 'saved';
+    } else if (inList(GROUP_RELATIONSHIPS, relationship)) {
+        // 4. Colleague / Boss / Teacher.
+        plan = 'group'; reason = 'relationship';
+    } else if (inList(PREMIERE_RELATIONSHIPS, relationship)) {
+        // 5. Close family, partners and best friends.
+        plan = 'premiere'; reason = 'relationship';
+    } else if ((Number(lockedPhotosCount) || 0) > 0 || pickedVipTheme || pickedVipTrack) {
+        // 6. Locked photos or a VIP look/track picked.
+        plan = 'vip'; reason = 'locked';
+    } else {
+        // 7. Default.
+        plan = 'vip'; reason = 'default';
+    }
+
+    if (plan === 'premiere' && !PREMIERE_ENABLED) plan = 'vip';
+    // Never recommend a plan at or below the current one: bump to the next.
+    if (PLAN_RANK[plan] <= PLAN_RANK[current]) plan = nextPlanAbove(current);
+    if (!plan) return { plan: null, reason: 'top', badge: null };
+
+    const rel = typeof relationship === 'string' ? relationship.trim() : '';
+    const badge = reason === 'relationship' && rel ? `Recommended for ${rel}` : 'Recommended';
+    return { plan, reason, badge };
+}
+
+/** → 'vip' | 'premiere' | 'group' | null. Rules: pricing.md §4. */
+export function recommendPlan(input = {}) {
+    return explainRecommendation(input).plan;
+}

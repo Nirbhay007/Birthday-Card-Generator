@@ -6,20 +6,28 @@ import { getWebSiteSchema, getOrganizationSchema, getWebApplicationSchema, seria
 
 import HydrationMarker from "@/components/HydrationMarker";
 import AttributionCapture from "@/components/AttributionCapture";
+import { Toaster } from "@/components/ui/toast";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
 
 // Marketing type stack (see DESIGN.md): Bricolage Grotesque for display,
-// Geist for body/UI. The rest are card-theme assets used via themes.css.
+// Geist for body/UI — the only two fonts preloaded. The rest are card-theme
+// assets used via themes.css: they keep their CSS variables on <html> but load
+// lazily (preload: false) so marketing pages never pay for them up front.
 const bricolage = Bricolage_Grotesque({ subsets: ["latin"], variable: "--font-bricolage", display: "swap" });
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "swap" });
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
-const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfair", display: "swap" });
-const lato = Lato({ weight: ["400", "700"], subsets: ["latin"], variable: "--font-lato", display: "swap" });
-const fredoka = Fredoka({ subsets: ["latin"], variable: "--font-fredoka", display: "swap" });
-const quicksand = Quicksand({ subsets: ["latin"], variable: "--font-quicksand", display: "swap" });
-const pressStart = Press_Start_2P({ weight: "400", subsets: ["latin"], variable: "--font-press-start", display: "swap" });
-const vt323 = VT323({ weight: "400", subsets: ["latin"], variable: "--font-vt323", display: "swap" });
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap", preload: false });
+const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfair", display: "swap", preload: false });
+const lato = Lato({ weight: ["400", "700"], subsets: ["latin"], variable: "--font-lato", display: "swap", preload: false });
+const fredoka = Fredoka({ subsets: ["latin"], variable: "--font-fredoka", display: "swap", preload: false });
+const quicksand = Quicksand({ subsets: ["latin"], variable: "--font-quicksand", display: "swap", preload: false });
+const pressStart = Press_Start_2P({ weight: "400", subsets: ["latin"], variable: "--font-press-start", display: "swap", preload: false });
+const vt323 = VT323({ weight: "400", subsets: ["latin"], variable: "--font-vt323", display: "swap", preload: false });
+
+// Device tier, set before first paint: 'low' on <=4 cores, <=4GB memory or
+// Data Saver. Drives html[data-tier="low"] hooks (no backdrop blur, half the
+// confetti, no ambience canvas). Static string, so no user data is inlined.
+const DEVICE_TIER_SCRIPT = `(function(){try{var n=navigator,c=n.connection||n.mozConnection||n.webkitConnection,low=(n.hardwareConcurrency&&n.hardwareConcurrency<=4)||(n.deviceMemory&&n.deviceMemory<=4)||(c&&c.saveData===true);document.documentElement.dataset.tier=low?'low':'high'}catch(e){}})()`;
 
 export const metadata = {
   metadataBase: new URL(baseUrl),
@@ -124,9 +132,10 @@ export const metadata = {
 };
 
 export const viewport = {
-  themeColor: "#1C1917",
+  themeColor: "#FAF9F7",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }) {
@@ -138,8 +147,10 @@ export default function RootLayout({ children }) {
     <html
       lang="en"
       className={`${geist.variable} ${bricolage.variable} ${inter.variable} ${playfair.variable} ${lato.variable} ${fredoka.variable} ${quicksand.variable} ${pressStart.variable} ${vt323.variable}`}
+      suppressHydrationWarning
     >
       <head>
+        <script dangerouslySetInnerHTML={{ __html: DEVICE_TIER_SCRIPT }} />
         <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
 
         {/* Application identity */}
@@ -189,6 +200,8 @@ export default function RootLayout({ children }) {
           strategy="afterInteractive"
           data-cf-beacon='{"token": "59ceaa3fbfc34f339c861188d2d6a2a7"}'
         />
+
+        <Toaster />
       </body>
     </html>
   );

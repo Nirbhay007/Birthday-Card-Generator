@@ -47,6 +47,13 @@ model BirthdayPage {
   isVipPro         Boolean       @default(false)
   // Group cards: a paid shared card that anyone can add a wish to.
   isGroup          Boolean       @default(false)
+  // Premium revamp (see src/lib/entitlements.js). Additive, all nullable.
+  plan             String? // null = legacy (derive from flags) | 'vip' | 'premiere' | 'group'
+  revealAt         DateTime? // Premiere: opens at this instant (creator-local midnight on the birthday)
+  voiceUrl         String? // Premiere: R2 URL under voice/
+  secretGift       String? // Premiere: ≤140 chars, revealed by scratch card
+  firstViewedAt    DateTime? // first counted non-owner view
+  candleBlownAt    DateTime? // first non-owner candle blow
   photos           Photo[]
   delivery         CardDelivery?
   groupWishes      GroupWish[]
@@ -90,7 +97,7 @@ model PremiumOrder {
   createdAt      DateTime  @default(now())
   paidAt         DateTime?
   pageId         String? // Linked BirthdayPage id for card VIP upgrades
-  tier           String?   @default("universe") // 'card_vip' | 'universe'
+  tier           String?   @default("universe") // 'card_vip' | 'card_premiere' | 'group_card' | 'universe'
   // Magic-link token: unlock_<random>. Whoever opens /premium?...&key=<token>
   // is treated as the payer — no accounts needed. Shareable by design
   // (giver pays, recipient opens), unguessable (192-bit random + DB check).
@@ -113,6 +120,11 @@ model PremiumOrder {
   // Abandoned-checkout recovery: claimed atomically before the email is sent,
   // so a cron re-run can never send the same nudge twice.
   recoverySentAt DateTime?
+  // Grant idempotency: set once the paid tier's flags/plan were applied to the
+  // card, so /verify and the webhook can never double-grant.
+  grantedAt      DateTime?
+  // Universe recipient binding: the normalised `to` the magic link is bound to.
+  boundTo        String?
 
   @@index([status, createdAt])
   @@index([pageId])
@@ -152,6 +164,9 @@ model GroupWish {
   name      String
   message   String
   emoji     String?
+  // Hidden by the card owner (group plan). Hidden wishes are excluded from
+  // public reads and only returned to the owner.
+  hidden    Boolean      @default(false)
   createdAt DateTime     @default(now())
 
   @@index([pageId, createdAt])

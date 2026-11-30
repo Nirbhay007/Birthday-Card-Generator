@@ -19,6 +19,44 @@
   --radius-input: 12px;
   --shadow-soft: 0 1px 2px rgba(28, 25, 23, 0.04), 0 12px 32px -12px rgba(28, 25, 23, 0.12);
   --font-sans: var(--font-geist), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* "Candlelight on Paper" tokens (DESIGN.md §4). Mirrored in tailwind.config.js. */
+  --paper-2: #f3efe9;
+  --ink-2: #292524;
+  --subtle: #78716c;
+  --surface: #ffffff;
+  --line-strong: rgba(28, 25, 23, 0.14);
+  --brand: #c5401a;
+  --brand-700: #a33514;
+  --gold-300: #f7dc9a;
+  --gold-600: #c8962b;
+  --velvet: #120e0c;
+  --velvet-2: #1b1512;
+  --velvet-3: #261d18;
+  --velvet-line: rgba(255, 236, 214, 0.09);
+  --velvet-ink: #f6efe6;
+  --velvet-muted: #b5a99c;
+  --flame: #ffb23e;
+  --flame-glow: rgba(255, 178, 62, 0.35);
+  --shadow-lift: 0 2px 4px rgba(28, 25, 23, 0.04), 0 24px 48px -16px rgba(28, 25, 23, 0.18);
+
+  /* Motion tokens (DESIGN.md §7). Mirrored in src/lib/motion.js. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+  --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-loop: cubic-bezier(0.37, 0, 0.63, 1);
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+  --dur-press: 90ms;
+  --dur-hover: 160ms;
+  --dur-state: 240ms;
+  --dur-step: 320ms;
+  --dur-sheet: 380ms;
+  --dur-reveal: 560ms;
+
+  /* Static texture: inline SVG feTurbulence tiles (128px). Never a fixed
+     overlay, never a blend mode. Paper 2.5%, velvet 4%. */
+  --grain-paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.025'/%3E%3C/svg%3E");
+  --grain-velvet: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
 }
 
 /* `clip` (not `hidden`) so the sticky nav keeps working — `hidden` would make
@@ -33,7 +71,9 @@ body {
 
 body {
   color: var(--ink);
-  background: var(--paper);
+  background-color: var(--paper);
+  background-image: var(--grain-paper);
+  background-size: 128px 128px;
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -58,6 +98,21 @@ a {
 @media (prefers-reduced-motion: no-preference) {
   html {
     scroll-behavior: smooth;
+  }
+}
+
+/* Focus ring on velvet rooms: gold-300 instead of vermilion (DESIGN.md §11). */
+.room-velvet :focus-visible,
+[data-sheet-tone="velvet"] :focus-visible {
+  outline-color: var(--gold-300);
+}
+
+/* Phones: a field scrolled into view never parks under the sticky nav/step
+   strip (top) or a sticky action bar (bottom). */
+@media (max-width: 767px) {
+  html {
+    scroll-padding-top: 128px;
+    scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom));
   }
 }
 
@@ -92,6 +147,324 @@ a {
   .float-soft,
   .eq-bar {
     animation: none;
+  }
+}
+
+/* ==========================================================================
+   REVAMP UTILITIES (contracts §11). Layout-ish defaults sit inside :where()
+   (zero specificity) so Tailwind utilities on the same element always win.
+   Only transform and opacity animate; everything has a reduced-motion path.
+   ========================================================================== */
+
+/* Press feedback: scale .97 over 90ms. Uses the individual `scale` property
+   so it composes with any Tailwind translate/rotate on the same element. */
+:where(.press) {
+  transition-property: scale, background-color, border-color, color, opacity;
+  transition-duration: var(--dur-press), var(--dur-hover), var(--dur-hover), var(--dur-hover), var(--dur-hover);
+  transition-timing-function: var(--ease-out), var(--ease-std), var(--ease-std), var(--ease-std), var(--ease-std);
+  -webkit-tap-highlight-color: transparent;
+}
+.press:active:not(:disabled):not([aria-disabled="true"]) {
+  scale: 0.97;
+}
+
+/* Hover lift (real hover devices only): y -1px plus a shadow carried by a
+   pseudo-element whose opacity animates. Shadows themselves never animate. */
+@media (hover: hover) {
+  :where(.hover-lift) {
+    position: relative;
+  }
+  .hover-lift {
+    transition: transform var(--dur-hover) var(--ease-out);
+  }
+  .hover-lift::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--shadow-lift);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-hover) var(--ease-std);
+  }
+  .hover-lift:hover {
+    transform: translateY(-1px);
+  }
+  .hover-lift:hover::after {
+    opacity: 1;
+  }
+}
+
+/* Scroll-driven reveal. Never on above-the-fold hero content. */
+@keyframes bg-reveal { from { opacity:0; translate:0 24px; scale:.98 } to { opacity:1; translate:0 0; scale:1 } }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    [data-reveal] { animation: bg-reveal linear both; animation-timeline: view();
+                    animation-range: entry calc(5% + var(--i, 0) * 4%) cover 25%; }
+  }
+}
+
+/* Velvet rooms: velvet base, a static candle-glow radial, 4% grain. */
+.room-velvet {
+  background-color: var(--velvet);
+  background-image: radial-gradient(60% 50% at 50% 0%, rgba(255, 178, 62, 0.10), transparent 70%), var(--grain-velvet);
+  background-repeat: no-repeat, repeat;
+  background-size: 100% 100%, 128px 128px;
+}
+:where(.room-velvet) {
+  color: var(--velvet-ink);
+}
+
+:where(.card-velvet) {
+  background-color: var(--velvet-2);
+  border: 1px solid var(--velvet-line);
+  border-radius: var(--radius-card);
+  color: var(--velvet-ink);
+}
+
+:where(.eyebrow, .eyebrow-velvet) {
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+:where(.eyebrow) {
+  color: var(--brand-600);
+}
+:where(.eyebrow-velvet) {
+  color: var(--gold-300);
+}
+
+/* Skeletons: paper-2 blocks; the container draws ONE sheen for all of them. */
+:where(.skeleton) {
+  display: block;
+  background-color: var(--paper-2);
+  border-radius: 12px;
+}
+:where(.room-velvet .skeleton, .card-velvet .skeleton) {
+  background-color: var(--velvet-3);
+}
+:where(.skeleton-sheen) {
+  position: relative;
+  overflow: hidden;
+}
+.skeleton-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  animation: bg-sheen 1.4s var(--ease-inout) infinite;
+}
+.room-velvet .skeleton-sheen::after,
+.card-velvet .skeleton-sheen::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 236, 214, 0.06), transparent);
+}
+@keyframes bg-sheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+/* Horizontal snap rails: hidden scrollbar, 24px end spacer. Pair with a
+   visible progress affordance (dots or a bar). */
+:where(.snap-rail) {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.snap-rail {
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 16px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+.snap-rail::-webkit-scrollbar {
+  display: none;
+}
+.snap-rail::after {
+  content: "";
+  flex: none;
+  width: 24px;
+  height: 1px;
+}
+.snap-item {
+  scroll-snap-align: start;
+  flex-shrink: 0;
+}
+
+/* Safe-area padding. Set --safe-pb-min / --safe-pt-min for a floor,
+   e.g. class="safe-pb [--safe-pb-min:16px]". */
+.safe-pb {
+  padding-bottom: max(var(--safe-pb-min, 0px), env(safe-area-inset-bottom, 0px));
+}
+.safe-pt {
+  padding-top: max(var(--safe-pt-min, 0px), env(safe-area-inset-top, 0px));
+}
+
+/* Gold ignite: a conic ring that sweeps once (1.2s) when an ancestor (or the
+   element) gets [data-inview="true"]. Static ring when no [data-inview] is
+   involved and under reduced motion. The sweep animates a registered angle
+   on one masked pseudo-element, once: the only non transform/opacity
+   animation in the kit. */
+@property --bg-ignite-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+:where(.gold-ignite) {
+  position: relative;
+  isolation: isolate;
+}
+.gold-ignite::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 1;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--bg-ignite-angle),
+    rgba(242, 193, 78, 0.35),
+    #f7dc9a 14%,
+    #f2c14e 28%,
+    rgba(242, 193, 78, 0.35) 52%,
+    #c8962b 78%,
+    rgba(242, 193, 78, 0.35)
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-inview] .gold-ignite::before,
+  .gold-ignite[data-inview]::before {
+    opacity: 0;
+  }
+  [data-inview="true"] .gold-ignite::before,
+  .gold-ignite[data-inview="true"]::before {
+    animation: bg-ignite 1.2s var(--ease-out) 1 both;
+  }
+}
+@keyframes bg-ignite {
+  0% { opacity: 0; --bg-ignite-angle: -120deg; transform: scale(1.015); }
+  30% { opacity: 1; }
+  100% { opacity: 1; --bg-ignite-angle: 240deg; transform: scale(1); }
+}
+
+/* One gold sweep over 700ms when .is-on is added (unlock moments).
+   Do not combine with .hover-lift on the same element (both use ::after). */
+:where(.sheen-once) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.sheen-once::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(105deg, transparent 25%, rgba(251, 231, 176, 0.65) 50%, transparent 75%);
+}
+.sheen-once.is-on::after {
+  animation: bg-sheen-once 700ms var(--ease-inout) 1 both;
+}
+@keyframes bg-sheen-once {
+  0% { opacity: 1; transform: translateX(-100%); }
+  85% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(100%); }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Off-screen pausing: an IntersectionObserver sets [data-offscreen]. */
+[data-offscreen],
+[data-offscreen] * {
+  animation-play-state: paused !important;
+}
+
+/* Low device tier (set before paint by the inline script in layout.js). */
+html[data-tier="low"] .tier-blur {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-tier="low"] .tier-hide {
+  display: none;
+}
+
+/* Toast entrance (toast.js): from above on phones, from below on desktop. */
+@keyframes bg-toast-in {
+  from { opacity: 0; transform: translateY(var(--toast-from, -8px)) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.bg-toast-in {
+  animation: bg-toast-in var(--dur-state) var(--ease-out) both;
+}
+@media (min-width: 768px) {
+  .bg-toast-in {
+    --toast-from: 8px;
+  }
+}
+
+/* View transitions (PageTransition): crossfade only. */
+@keyframes bg-vt-out {
+  to { opacity: 0; }
+}
+@keyframes bg-vt-in {
+  from { opacity: 0; }
+}
+::view-transition-old(.bg-page) {
+  animation: 150ms var(--ease-in) both bg-vt-out;
+}
+::view-transition-new(.bg-page) {
+  animation: 210ms var(--ease-out) 60ms both bg-vt-in;
+}
+::view-transition {
+  pointer-events: none;
+}
+
+/* Reduced motion: loops, sheens, presses, lifts, ignite and view transitions
+   all stand still. Flames stay lit, rings stay drawn, content stays visible. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-flame,
+  .animate-gift-wiggle,
+  .animate-eq,
+  .animate-sheen,
+  .bg-toast-in {
+    animation: none !important;
+  }
+  .skeleton-sheen::after {
+    display: none;
+    animation: none;
+  }
+  .sheen-once.is-on::after {
+    animation: none;
+  }
+  .press:active:not(:disabled):not([aria-disabled="true"]) {
+    scale: none;
+  }
+  .hover-lift,
+  .hover-lift::after {
+    transition: none;
+  }
+  .hover-lift:hover {
+    transform: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }
 
