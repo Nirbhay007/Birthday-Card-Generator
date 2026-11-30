@@ -165,6 +165,20 @@
         flex: 0 0 86vw;
         scroll-snap-align: center;
     }
+    /* One whole slide must fit between the 64px nav and the 64px sticky
+       bar, even on a 360x640 phone: tighter padding, and the preview
+       shrinks with the screen height (240px wide from ~700px tall). */
+    .scene {
+        gap: 16px;
+        padding: 16px;
+    }
+    .visual {
+        min-height: 0;
+        padding-block: 16px;
+    }
+    .visual [data-size='md'] {
+        width: clamp(168px, calc((100svh - 384px) * 0.75), 240px);
+    }
     .journeyDots {
         display: flex;
         justify-content: center;
@@ -212,6 +226,11 @@
         height: 80svh;
         min-height: 520px;
         padding-block: 16px;
+    }
+    /* Tablets: a tall portrait screen would otherwise leave big empty bands
+       above and below each scene's ~500px of content. */
+    @media (max-width: 1023px) {
+        .slide { height: min(80svh, 620px); }
     }
     .slide:nth-child(1) { z-index: 1; }
     .slide:nth-child(2) { z-index: 2; view-timeline: --j2 block; }
@@ -414,6 +433,17 @@
     display: grid;
     gap: 16px;
 }
+/* Tablets: Premiere and VIP side by side, Group and Free full-width rows
+   below, instead of four stretched phone cards with 660px-wide buttons. */
+@media (min-width: 768px) and (max-width: 1023px) {
+    .planStack {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+    }
+    .planStack > :nth-child(n + 3) {
+        grid-column: 1 / -1;
+    }
+}
 @media (min-width: 1024px) {
     .planStack {
         grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -507,6 +537,7 @@
 }
 .clock {
     position: relative;
+    flex: none;
     width: 88px;
     height: 88px;
     border-radius: 50%;

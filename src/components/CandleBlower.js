@@ -74,14 +74,19 @@ function Cake({ spec, out, cakeRef }) {
  *
  * Mic (blow detection) or tap. On blow: flames scale to 0 (220ms), smoke rises
  * 72px over 1.2s, haptic('candles'), celebrate('candles') from the cake.
- * The music ducks while the mic listens. `sticky` keeps the controls pinned
- * over the bottom of the cake card so the flames going out stay on screen.
+ * The music ducks while the mic listens. `sticky` pins the controls to the
+ * bottom of the screen (phones) once the candles are above the pinned panel,
+ * so they never hide the flames on the way down and the flames going out
+ * stay on screen. Focus follows the controls as they swap (mic → listening
+ * → wish made) and a persistent status line announces the wish.
  * Labels are part of the e2e contract.
  */
 export default function CandleBlower({ onBlow, age, recipientName, sticky = false }) {
     const [listening, setListening] = useState(false);
     const [permissionDenied, setPermissionDenied] = useState(false);
     const [candlesBlown, setCandlesBlown] = useState(false);
+    const [pinned, setPinned] = useState(false);
+    const [announce, setAnnounce] = useState('');
 
     const audioContextRef = useRef(null);
     const analyserRef = useRef(null);
@@ -97,6 +102,20 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
     const controlsRef = useRef(null);
     // The meter updates the DOM directly (scaleX): no re-render per frame.
     const volumeBarRef = useRef(null);
+    const wishRef = useRef(null);
+    const stopRef = useRef(null);
+    // Where focus goes after the next swap ('wish' | 'stop'), when the
+    // focused control is the one being replaced.
+    const focusNextRef = useRef(null);
+
+    const focusInControls = () => {
+        try {
+            const active = document.activeElement;
+            return !active || active === document.body || !!controlsRef.current?.contains(active);
+        } catch {
+            return false;
+        }
+    };
 
     const spec = candleSpec(age);
     const showAge = (typeof age === 'number' || (typeof age === 'string' && age !== '')) && Number(age) >= 1;
@@ -154,6 +173,10 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
     const handleBlowOut = () => {
         if (blownRef.current) return;
         blownRef.current = true;
+        const moveFocus = focusInControls();
+        focusNextRef.current = moveFocus ? 'wish' : null;
+        // Focus moving to the wish line announces it; otherwise the status line does.
+        setAnnounce(moveFocus ? '' : 'The candles are out. Your wish is made.');
         stopListening();
         const reduce = prefersReducedMotion();
         const moved = revealFlames(reduce);
@@ -211,6 +234,7 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
             microphoneRef.current = audioContextRef.current.createMediaStreamSource(stream);
             microphoneRef.current.connect(analyserRef.current);
             analyserRef.current.fftSize = 128;
+            if (focusInControls()) focusNextRef.current = 'stop';
             setListening(true);
             setPermissionDenied(false);
             detectBlow();
@@ -224,8 +248,67 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
     const handleReplay = () => {
         blownRef.current = false;
         setCandlesBlown(false);
+        setAnnounce('');
         if (volumeBarRef.current) volumeBarRef.current.style.transform = 'scaleX(0)';
     };
+
+    // Move focus to the control that replaced the focused one.
+    useEffect(() => {
+        const next = focusNextRef.current;
+        if (!next) return;
+        const el = next === 'wish' ? (candlesBlown ? wishRef.current : null) : (listening ? stopRef.current : null);
+        if (!el) return;
+        focusNextRef.current = null;
+        try { el.focus({ preventScroll: true }); } catch { }
+    }, [candlesBlown, listening]);
+
+    // Pin the controls only once the candles sit above the pinned panel
+    // (or have scrolled past): pinned earlier, the panel covers the lit
+    // flames while the recipient scrolls down to the cake.
+    useEffect(() => {
+        if (!sticky || typeof IntersectionObserver === 'undefined') return undefined;
+        const candles = cakeRef.current?.querySelector('.bgc-candles');
+        const controls = controlsRef.current;
+        if (!candles || !controls) return undefined;
+        let io = null;
+        let band = -1;
+        // The pinned panel's offset from the bottom: the same sum as the
+        // .is-pinned `bottom` in themes.css (dock + max(12px, safe area)).
+        const pinnedBottom = () => {
+            try {
+                const dock = parseFloat(getComputedStyle(controls).getPropertyValue('--dock-h')) || 0;
+                const probe = document.createElement('div');
+                probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-bottom:env(safe-area-inset-bottom)';
+                document.body.appendChild(probe);
+                const safe = parseFloat(getComputedStyle(probe).paddingBottom) || 0;
+                probe.remove();
+                return dock + Math.max(12, safe);
+            } catch {
+                return 12;
+            }
+        };
+        const observe = () => {
+            // Where the pinned panel's top edge would be, plus room for the flame glow.
+            const next = Math.round(controls.offsetHeight + pinnedBottom() + 12);
+            if (next === band && io) return;
+            band = next;
+            io?.disconnect();
+            io = new IntersectionObserver(([entry]) => {
+                const above = entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0);
+                setPinned(above || entry.intersectionRatio >= 0.99);
+            }, { rootMargin: `0px 0px -${band}px 0px`, threshold: [0, 0.99, 1] });
+            io.observe(candles);
+        };
+        observe();
+        const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => observe());
+        ro?.observe(controls);
+        window.addEventListener('resize', observe);
+        return () => {
+            io?.disconnect();
+            ro?.disconnect();
+            window.removeEventListener('resize', observe);
+        };
+    }, [sticky]);
 
     useEffect(() => {
         mountedRef.current = true;
@@ -263,7 +346,9 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
             </div>
 
             {/* Controls: same min-height before and after, so nothing shifts. */}
-            <div ref={controlsRef} className={`${sticky ? 'bgc-blow-controls ' : ''}mt-5 w-full max-w-sm`}>
+            <p className="sr-only" role="status" aria-live="polite">{announce}</p>
+
+            <div ref={controlsRef} className={`${sticky ? `bgc-blow-controls${pinned ? ' is-pinned' : ''} ` : ''}mt-5 w-full max-w-sm`}>
                 <div className={`flex min-h-[124px] flex-col items-center justify-center gap-2 rounded-3xl px-3 py-3 text-center${sticky ? ' bgc-solid shadow-lift' : ''}`}>
                     {!candlesBlown ? (
                         <>
@@ -281,7 +366,7 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
                                     >
                                         <div ref={volumeBarRef} className="bgc-meter h-full w-full rounded-full" style={{ background: 'var(--accent-color)' }} />
                                     </div>
-                                    <button type="button" onClick={stopListening} className="bgc-focus bgc-muted min-h-[44px] rounded-lg px-3 text-sm underline underline-offset-4">
+                                    <button ref={stopRef} type="button" onClick={stopListening} className="bgc-focus bgc-muted min-h-[44px] rounded-lg px-3 text-sm underline underline-offset-4">
                                         Stop listening
                                     </button>
                                 </div>
@@ -310,8 +395,8 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
                             </button>
                         </>
                     ) : (
-                        <div className="flex flex-col items-center gap-2" role="status" aria-live="assertive">
-                            <p className="bgc-heading m-0 text-[1.75rem] font-bold leading-tight">Yay! Wish made!</p>
+                        <div className="flex flex-col items-center gap-2">
+                            <p ref={wishRef} tabIndex={-1} className="bgc-heading m-0 text-[1.75rem] font-bold leading-tight focus:outline-none">Yay! Wish made!</p>
                             <button
                                 type="button"
                                 onClick={handleReplay}

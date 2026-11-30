@@ -325,12 +325,16 @@ export async function renderKeepsake({ to, from, photoUrl, dedication, occasionL
     ctx.fillStyle = palette.ink;
     ctx.font = '400 34px "Lato", system-ui, sans-serif';
     ctx.globalAlpha = 0.85;
-    ctx.fillText('with all my heart,', cx, y);
+    // An unknown sender is left out (never a placeholder name).
+    const signature = String(from || '').trim();
+    ctx.fillText(signature ? 'with all my heart,' : 'with all my heart', cx, y);
     y += sigGap;
     ctx.globalAlpha = 1;
-    ctx.fillStyle = palette.soft;
-    ctx.font = '800 56px "Playfair Display", Georgia, serif';
-    ctx.fillText(String(from || 'Your Person'), cx, y);
+    if (signature) {
+        ctx.fillStyle = palette.soft;
+        ctx.font = '800 56px "Playfair Display", Georgia, serif';
+        ctx.fillText(signature, cx, y);
+    }
 
     // Footer: date + brand mark
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
@@ -362,7 +366,7 @@ export async function renderKeepsake({ to, from, photoUrl, dedication, occasionL
 
 export default function KeepsakeCard({
     to = 'You',
-    from = 'Your Person',
+    from = '',
     photoUrl = null,
     dedication = '',
     occasionLabel = 'A Birthday Surprise',
@@ -434,7 +438,7 @@ export default function KeepsakeCard({
             const a = document.createElement('a');
             const safe = String(to || 'keepsake').replace(/[^\w-]+/g, '-').toLowerCase();
             a.href = url;
-            a.download = `birthday-keepsake-${safe}.png`;
+            a.download = `keepsake-${safe}.png`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -451,7 +455,7 @@ export default function KeepsakeCard({
             let blob = blobRef.current;
             if (!blob && canvasRef.current) blob = await new Promise((r) => canvasRef.current.toBlob(r, 'image/png', 0.94));
             if (!blob) throw new Error('no blob');
-            const file = new File([blob], `birthday-keepsake-${Date.now()}.png`, { type: 'image/png' });
+            const file = new File([blob], `keepsake-${Date.now()}.png`, { type: 'image/png' });
             if (navigator.canShare?.({ files: [file] })) {
                 await navigator.share({ files: [file], title: `A keepsake for ${to}` });
             } else {

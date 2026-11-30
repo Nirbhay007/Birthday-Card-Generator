@@ -147,8 +147,14 @@ export async function POST(request, { params }) {
         // Candles: one timestamp per card, the first blow wins. Other
         // browsers blowing later are recorded as duplicates.
         if (type === 'candle') {
-            const existing = await prisma.birthdayPage.findUnique({ where: { id }, select: { candleBlownAt: true } });
+            const existing = await prisma.birthdayPage.findUnique({ where: { id }, select: { candleBlownAt: true, revealAt: true } });
             if (!existing) return NextResponse.json({ success: false }, { status: 200 });
+            // Before a midnight reveal nobody has seen the card yet (a group
+            // contributor, a phone with a fast clock): the open receipt must
+            // not say 'Candles blown'. No cookie, so the real blow counts.
+            if (existing.revealAt && existing.revealAt.getTime() > Date.now()) {
+                return NextResponse.json({ success: true, sealed: true });
+            }
             let duplicate = !!existing.candleBlownAt;
             if (!duplicate) {
                 const stamped = await prisma.birthdayPage.updateMany({
@@ -212,10 +218,15 @@ export async function POST(request, { params }) {
             page = await prisma.birthdayPage.update({ where: { id }, data, select: COUNTS });
         }
 
-        // Open receipt: the first counted view stamps firstViewedAt (once).
+        // Open receipt: the first counted view stamps firstViewedAt (once),
+        // and never before a midnight reveal (see the candle note above).
         if (type === 'view') {
+            const now = new Date();
             await prisma.birthdayPage
-                .updateMany({ where: { id, firstViewedAt: null }, data: { firstViewedAt: new Date() } })
+                .updateMany({
+                    where: { id, firstViewedAt: null, OR: [{ revealAt: null }, { revealAt: { lte: now } }] },
+                    data: { firstViewedAt: now },
+                })
                 .catch((err) => console.error('firstViewedAt stamp failed:', err?.message || err));
         }
 

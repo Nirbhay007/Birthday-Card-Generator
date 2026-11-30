@@ -21,8 +21,10 @@ function statItems(stats) {
     if (cards >= 500) items.push({ id: 'cards', icon: Gift, n: cards, label: 'birthday cards made in the last 30 days' });
     const loves = floorTo(stats.totals?.loves, 100);
     if (loves >= 500) items.push({ id: 'loves', icon: Heart, n: loves, label: 'loves sent' });
-    const upgrades = floorTo(stats.totals?.paidUpgrades, 10);
-    if (upgrades >= 100) items.push({ id: 'upgrades', icon: Sparkles, n: upgrades, label: 'people upgraded' });
+    // Distinct cards with a paid plan (a card upgraded twice counts once), so
+    // the label says what is counted: cards, not people.
+    const upgrades = floorTo(stats.totals?.cardsUpgraded, 10);
+    if (upgrades >= 100) items.push({ id: 'upgrades', icon: Sparkles, n: upgrades, label: 'cards upgraded' });
     return items.slice(0, 3);
 }
 

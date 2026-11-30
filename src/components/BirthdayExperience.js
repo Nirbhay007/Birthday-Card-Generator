@@ -69,16 +69,28 @@ function isViewerParam(q = query()) {
     return q.has('viewer') || q.get('as') === 'recipient';
 }
 
-function checkIsOwner(pageId, preview, q = query()) {
-    if (typeof window === 'undefined') return false;
+/**
+ * Owner evidence lives on the creator's device only: the owner key
+ * (bgen_owner_<id>) or the edit token, both written at create or checkout.
+ */
+function readOwnerKey(pageId) {
     try {
-        if (q.has('viewer') || q.get('as') === 'recipient') return false;
-        if (preview) return true;
-        if (q.has('preview') || q.has('edit') || q.has('customize') || q.has('owner')) return true;
-        return !!localStorage.getItem(`bgen_owner_${pageId}`);
+        return !!(localStorage.getItem(`bgen_owner_${pageId}`) || localStorage.getItem(`bgen_edit_token_${pageId}`));
     } catch {
         return false;
     }
+}
+
+/**
+ * URL flags never make anyone an owner. ?customize, ?edit, ?owner and
+ * ?preview are left in the creator's address bar (upgrade returns, the
+ * dock's preview), where the share menu or a copied link carries them to
+ * the recipient. ?viewer=1 / ?as=recipient switch an owner to their view.
+ */
+function checkIsOwner(pageId, q = query()) {
+    if (typeof window === 'undefined') return false;
+    if (isViewerParam(q)) return false;
+    return readOwnerKey(pageId);
 }
 
 function isCreatedParam(q = query()) {
@@ -89,20 +101,41 @@ function isResumeParam(q = query()) {
     return !!q.get('resume') && !!q.get('rt');
 }
 
+/**
+ * ?owner=1 rides on the buyer's own email links (Premiere and Group
+ * receipts, checkout recovery). It never makes anyone an owner, but a visit
+ * from it is not the recipient opening the card: nothing is counted for the
+ * rest of this browser session (views, candles, love).
+ */
+function readOwnerHint(pageId, q) {
+    const key = `bgen_owner_hint_${pageId}`;
+    try {
+        if (q.has('owner')) {
+            sessionStorage.setItem(key, '1');
+            return true;
+        }
+        return !!sessionStorage.getItem(key);
+    } catch {
+        return q.has('owner');
+    }
+}
+
 function readFlags(pageId, preview, search) {
     const q = query(search);
-    const owner = checkIsOwner(pageId, preview, q);
-    let ownerKey = false;
+    const ownerKey = readOwnerKey(pageId);
     let proofDismissed = false;
     try {
-        ownerKey = !!localStorage.getItem(`bgen_owner_${pageId}`);
         proofDismissed = !!localStorage.getItem(`bgen-proof-dismissed-${pageId}`);
     } catch { }
     return {
         preview: !!preview || isPreviewUrl(q),
-        viewer: isViewerParam(q),
-        owner,
+        // ?viewer=1 is the owner previewing as them. For anyone else it is
+        // ignored: they are the recipient, and their visit counts.
+        viewer: ownerKey && isViewerParam(q),
+        owner: checkIsOwner(pageId, q),
         ownerKey,
+        // The buyer on a device without owner evidence (see readOwnerHint).
+        ownerHint: !ownerKey && readOwnerHint(pageId, q),
         created: isCreatedParam(q),
         resume: isResumeParam(q),
         vipQuery: q.has('vip'),
@@ -112,6 +145,14 @@ function readFlags(pageId, preview, search) {
         proofDismissed,
     };
 }
+
+// One-shot flags, consumed into `flags` on the first render. They are
+// dropped from the address bar after mount so a copied or shared link never
+// carries them. (created / uploadWarning / resume / rt stay: the post-create
+// sheet reads them and removes them itself when it closes.)
+const ONE_SHOT_PARAMS = ['vip', 'fresh', 'customize', 'schedule', 'edit', 'owner'];
+
+const SIX_HOURS = 6 * 60 * 60 * 1000;
 
 function revealPending(page) {
     if (!page?.revealAt) return false;
@@ -149,11 +190,41 @@ function sentences(text) {
     return parts && parts.length ? parts : [clean];
 }
 
-function RevealHeader({ page, paid }) {
+/**
+ * The name, letter by letter, grouped into words: each word is one
+ * inline-block, so a line only breaks between words (a word wraps inside
+ * itself only when it alone is wider than the screen). A hyphen ends a word
+ * too (it stays on the first half), so 'Anne-Marie' may break after it.
+ * --name-chars (the longest word) scales the font down so long names stay whole.
+ */
+function nameWords(name) {
+    const words = [];
+    let current = null;
+    let spaced = false;
+    Array.from(name).slice(0, 40).forEach((ch, i) => {
+        if (/\s/.test(ch)) {
+            current = null;
+            spaced = true;
+            return;
+        }
+        if (!current) {
+            current = { letters: [], spaceBefore: spaced && words.length > 0 };
+            words.push(current);
+            spaced = false;
+        }
+        current.letters.push({ ch, i });
+        if (ch === '-' || ch === '\u2010') current = null;
+    });
+    return words;
+}
+
+function RevealHeader({ page, paid, headingRef }) {
     const name = page.recipientName || 'Friend';
-    const letters = Array.from(name).slice(0, 40);
+    const words = nameWords(name);
+    const letterCount = words.reduce((n, w) => n + w.letters.length, 0);
+    const longest = Math.max(1, ...words.map((w) => w.letters.length));
     const parts = page.message ? sentences(page.message) : [];
-    const lettersEnd = 160 + Math.min(letters.length, 24) * 40;
+    const lettersEnd = 160 + Math.min(letterCount, 24) * 40;
     const sentenceStart = 360;
     const step = parts.length > 1 ? Math.min(120, 1200 / parts.length) : 0;
     const senderDelay = sentenceStart + Math.min(1200, parts.length * step) + 160;
@@ -163,13 +234,22 @@ function RevealHeader({ page, paid }) {
             {paid ? (
                 <Crown size={26} strokeWidth={1.75} className="bgc-ink bgc-rise mx-auto mb-2" aria-hidden="true" />
             ) : null}
-            <h1 className="bgc-heading bgc-rise m-0 text-[2rem] font-bold leading-tight sm:text-[2.75rem]">Happy Birthday</h1>
-            <p className="bgc-name mt-1">
+            {/* Focus lands here when the gift opens (tabIndex -1), so keyboard
+                and screen-reader users continue from the reveal. */}
+            <h1 ref={headingRef} tabIndex={-1} className="bgc-heading bgc-rise m-0 text-[2rem] font-bold leading-tight focus:outline-none sm:text-[2.75rem]">Happy Birthday</h1>
+            <p className="bgc-name mt-1" style={{ '--name-chars': longest }}>
                 <span aria-hidden="true">
-                    {letters.map((ch, i) => (
-                        <span key={`${i}-${ch}`} className="bgc-letter" style={{ '--i': Math.min(i, 24) }}>
-                            {ch === ' ' ? ' ' : ch}
-                        </span>
+                    {words.map((word, wi) => (
+                        <React.Fragment key={wi}>
+                            {word.spaceBefore ? ' ' : null}
+                            <span className="bgc-word">
+                                {word.letters.map(({ ch, i }) => (
+                                    <span key={i} className="bgc-letter" style={{ '--i': Math.min(i, 24) }}>
+                                        {ch}
+                                    </span>
+                                ))}
+                            </span>
+                        </React.Fragment>
                     ))}
                 </span>
                 <span className="sr-only">{name}</span>
@@ -218,18 +298,34 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const [isOwner, setIsOwner] = useState(flags.owner);
     const ownerView = isOwner && !flags.viewer;
     const previewMode = flags.preview;
-    const recipientView = !isOwner && !previewMode && !flags.viewer;
+    // A buyer who opened their receipt on another device sees the card as
+    // the recipient would, but nothing they do is counted.
+    const ownerHint = flags.ownerHint && !isOwner;
+    const recipientView = !isOwner && !previewMode && !flags.viewer && !ownerHint;
 
     const ent = useMemo(() => ({ ...getEntitlements(activePage), ...(activePage.ent || {}) }), [activePage]);
     const plan = ent.plan || planOf(activePage);
     const paid = !!ent.paid;
 
+    // Sealed for this viewer: everyone but the owner (an owner previewing as
+    // them included) waits for the server to hand over the unsealed card.
+    // The tappable gift never shows before that.
+    const sealedWait = !!activePage.sealed && !ownerView;
+    // Server clock minus this phone's clock (from the Date header of the
+    // unseal fetches), so a phone running fast or slow counts down to the
+    // real midnight.
+    const [clockOffset, setClockOffset] = useState(0);
+
     const [stage, setStage] = useState(() => {
+        const ownerHere = flags.owner && !flags.viewer;
         // The owner coming to schedule delivery (PremiereSetup's link,
         // ?schedule=1) goes straight to the scheduler, past the midnight
         // countdown and the gift.
-        if (flags.owner && !flags.viewer && flags.schedule) return 'open';
-        if (revealPending(page)) return 'countdown';
+        if (ownerHere && flags.schedule) return 'open';
+        // Owners preview by their own clock (and can skip). Everyone else
+        // follows the server: a sealed page always starts at the countdown,
+        // an unsealed one never does, whatever this phone's clock says.
+        if (ownerHere ? revealPending(page) : page.sealed) return 'countdown';
         return 'gate';
     });
     const [candleDone, setCandleDone] = useState(false);
@@ -263,11 +359,28 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const voiceTimer = useRef(0);
     const customizeFlagRef = useRef(flags.customize);
     const copiedTimer = useRef(0);
+    const headingRef = useRef(null);
+    const focusHeadingRef = useRef(false);
 
     useEffect(() => {
         ownerViewRef.current = ownerView;
         entRef.current = ent;
     });
+
+    // Drop the one-shot flags from the address bar (they are in `flags`).
+    useEffect(() => {
+        try {
+            const url = new URL(window.location.href);
+            let changed = false;
+            ONE_SHOT_PARAMS.forEach((key) => {
+                if (url.searchParams.has(key)) {
+                    url.searchParams.delete(key);
+                    changed = true;
+                }
+            });
+            if (changed) window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+        } catch { }
+    }, []);
 
     // Live theme synchronization to <main data-theme="...">
     useEffect(() => {
@@ -281,12 +394,17 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     useEffect(() => {
         const onActivated = (e) => {
             const nextPlan = ['vip', 'premiere', 'group'].includes(e?.detail?.plan) ? e.detail.plan : 'vip';
+            // Paying makes this browser the owner only where the card was
+            // made (it holds the edit token). A buyer paying from a recovery
+            // link elsewhere would get Customize and setup, which the server
+            // refuses (403) without the token.
+            const canEdit = !!readToken(pageId);
             try {
                 sessionStorage.setItem(`bgen_vip_${pageId}`, '1');
-                localStorage.setItem(`bgen_owner_${pageId}`, '1');
+                if (canEdit) localStorage.setItem(`bgen_owner_${pageId}`, '1');
                 localStorage.removeItem(`bgen_pending_vip_${pageId}`);
             } catch { }
-            setIsOwner(true);
+            if (canEdit) setIsOwner(true);
             setClientVipData((prev) => {
                 const base = prev?.page || page;
                 const currentRank = PLAN_RANK[planOf(base)] || 0;
@@ -366,13 +484,20 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                         || fresh.voiceUrl !== page.voiceUrl || fresh.revealAt !== page.revealAt || fresh.secretGift !== page.secretGift));
                 if (improved) {
                     setClientVipData({ page: fresh, photos: freshPhotos.length ? freshPhotos : photos });
+                    // An upgrade return makes this browser the owner only with
+                    // owner evidence (owner key or edit token): a stale render
+                    // opened from a forwarded ?vip=1 link must not turn a
+                    // recipient into the creator, and a buyer who paid from a
+                    // recovery link on another device cannot edit (403).
                     if (fresh.isVip && (flags.vipQuery || pendingJson)) {
                         try {
-                            sessionStorage.setItem(`bgen_vip_${pageId}`, '1');
-                            localStorage.setItem(`bgen_owner_${pageId}`, '1');
-                            localStorage.removeItem(`bgen_pending_vip_${pageId}`);
+                            if (pendingJson) localStorage.removeItem(`bgen_pending_vip_${pageId}`);
+                            if (flags.ownerKey) {
+                                sessionStorage.setItem(`bgen_vip_${pageId}`, '1');
+                                localStorage.setItem(`bgen_owner_${pageId}`, '1');
+                            }
                         } catch { }
-                        setIsOwner(true);
+                        if (flags.ownerKey) setIsOwner(true);
                     }
                 } else if (pendingJson) {
                     // A checkout may still be settling: ask the order status once.
@@ -386,12 +511,13 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                                     return fetchCard(pageId, token).then((d2) => {
                                         if (!alive || !d2?.success || !d2.page) return;
                                         setClientVipData({ page: d2.page, photos: d2.photos || photos });
+                                        const canEdit = !!readToken(pageId);
                                         try {
                                             sessionStorage.setItem(`bgen_vip_${pageId}`, '1');
-                                            localStorage.setItem(`bgen_owner_${pageId}`, '1');
+                                            if (canEdit) localStorage.setItem(`bgen_owner_${pageId}`, '1');
                                             localStorage.removeItem(`bgen_pending_vip_${pageId}`);
                                         } catch { }
-                                        setIsOwner(true);
+                                        if (canEdit) setIsOwner(true);
                                     });
                                 })
                                 .catch(() => { });
@@ -507,8 +633,8 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     // ── Views: one per visit (session + server cookie), never for the
     // creator, previews or ?viewer=1, and not while the midnight lock holds.
     useEffect(() => {
-        if (stage === 'countdown' || viewPostedRef.current) return;
-        if (!recipientView || checkIsOwner(pageId, preview)) return;
+        if (stage === 'countdown' || activePage.sealed || viewPostedRef.current) return;
+        if (!recipientView || checkIsOwner(pageId)) return;
         viewPostedRef.current = true;
         try {
             const key = `bgen-viewed-${pageId}`;
@@ -521,7 +647,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                 body: JSON.stringify({ type: 'view' }),
             }).catch(() => { });
         } catch { }
-    }, [stage, recipientView, pageId, preview]);
+    }, [stage, recipientView, pageId, activePage.sealed]);
 
     useEffect(() => {
         if (stage === 'countdown' && recipientView) trackOnce('reveal_gate_view', { path: '/b/[id]#premiere' });
@@ -529,6 +655,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
 
     // ── Opening.
     const handleOpenStart = () => {
+        focusHeadingRef.current = true;
         // Bless the voice note inside the tap (iOS), muted; it starts for
         // real once the reveal has landed.
         const url = activePage.voiceUrl;
@@ -562,10 +689,12 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         try { voiceRef.current?.pause(); } catch { }
     }, []);
 
-    // Warm the chunks the reveal needs while the recipient looks at the gift.
+    // Warm the chunks the reveal needs while the recipient looks at the gift
+    // (confetti too: loaded late, it fired after the gift had gone).
     useEffect(() => {
         const warm = () => {
             import('@/components/PhotoGallery').catch(() => { });
+            import('canvas-confetti').catch(() => { });
             if (activePage.voiceUrl) import('@/components/card/VoiceNotePlayer').catch(() => { });
         };
         if (typeof window.requestIdleCallback === 'function') {
@@ -579,45 +708,90 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const handleOpened = () => setStage('open');
     const handleCountdownDone = useCallback(() => setStage('gate'), []);
 
-    // ── Sealed Premiere card: the server kept the message, photos, voice note
-    // and secret gift back until midnight (buildClientPage `sealed`). Once
-    // the countdown is over (or the cached page was rendered before midnight
-    // and is opened after it), fetch them. The server answers by ITS clock,
-    // so a phone whose clock runs fast keeps asking until midnight arrives.
-    const unsealTries = useRef(0);
+    // The gift button unmounts as the card opens: move focus to the
+    // 'Happy Birthday' heading so keyboard and screen-reader users are not
+    // dropped back to the top of the page.
     useEffect(() => {
-        if (!activePage.sealed || stage === 'countdown') return undefined;
+        if (stage !== 'open' || !focusHeadingRef.current) return;
+        focusHeadingRef.current = false;
+        try { headingRef.current?.focus({ preventScroll: true }); } catch { }
+    }, [stage]);
+
+    // ── Sealed Premiere card: the server keeps the message, photos, voice
+    // note and secret gift back until midnight (buildClientPage `sealed`).
+    // Ask once on arrival (a cached sealed page may be opened after
+    // midnight, and the answer's Date header corrects this phone's clock),
+    // then again just after the reveal, spread over a few seconds so a
+    // midnight crowd does not arrive at once. No retry cap; a phone that
+    // froze its timers in the background asks again when it comes back.
+    const sealedRevealAt = activePage.revealAt || page.revealAt || null;
+    useEffect(() => {
+        if (!sealedWait) return undefined;
         let alive = true;
         let timer = 0;
-        const token = ownerView ? readToken(pageId) : '';
-        const again = () => {
-            unsealTries.current += 1;
-            if (unsealTries.current > 60) return;
-            timer = window.setTimeout(attempt, Math.min(15000, 1000 + unsealTries.current * 1000));
+        let inFlight = false;
+        let offset = 0;
+        let tries = 0;
+        const revealMs = new Date(sealedRevealAt).getTime();
+        const untilReveal = () => (Number.isFinite(revealMs) ? revealMs - (Date.now() + offset) : 0);
+        const schedule = (ms) => {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(attempt, Math.max(0, Math.min(ms, SIX_HOURS)));
         };
+        const afterReveal = () => untilReveal() + 400 + Math.random() * 2600;
+        const backoff = () => Math.min(15000, 1000 * Math.max(1, tries));
         function attempt() {
-            fetchCard(pageId, token)
-                .then((data) => {
+            if (inFlight || !alive) return;
+            inFlight = true;
+            fetch(`/api/birthday/${pageId}?fresh=${Date.now()}`, { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } })
+                .then(async (r) => ({ serverNow: Date.parse(r.headers.get('date') || ''), data: await r.json() }))
+                .then(({ serverNow, data }) => {
+                    inFlight = false;
                     if (!alive) return;
+                    // HTTP dates drop the milliseconds: +500ms is the mean.
+                    if (Number.isFinite(serverNow)) offset = serverNow + 500 - Date.now();
                     if (data?.success && data.page && !data.page.sealed) {
+                        // Unsealed means the server is past the reveal: make
+                        // sure this phone's countdown agrees, then open.
+                        if (Number.isFinite(revealMs)) offset = Math.max(offset, revealMs - Date.now());
+                        setClockOffset(offset);
                         setClientVipData({ page: data.page, photos: data.photos || [] });
                         return;
                     }
-                    again();
+                    setClockOffset(offset);
+                    tries += 1;
+                    schedule(untilReveal() > 0 ? afterReveal() : backoff());
                 })
-                .catch(() => { if (alive) again(); });
+                .catch(() => {
+                    inFlight = false;
+                    if (!alive) return;
+                    tries += 1;
+                    schedule(backoff());
+                });
         }
         attempt();
+        const wake = () => {
+            if (document.visibilityState === 'hidden') return;
+            tries = 0;
+            if (untilReveal() <= 1000) attempt();
+            else schedule(afterReveal());
+        };
+        document.addEventListener('visibilitychange', wake);
+        window.addEventListener('online', wake);
         return () => {
             alive = false;
             window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', wake);
+            window.removeEventListener('online', wake);
         };
-    }, [activePage.sealed, stage, pageId, ownerView]);
+    }, [sealedWait, sealedRevealAt, pageId]);
 
     // ── Candles: the recipient's "aha".
     const handleCandleBlown = () => {
         setCandleDone(true);
-        const counted = recipientView && !flags.created && !checkIsOwner(pageId, preview);
+        // Never while sealed: the open receipt must not say 'Candles blown'
+        // for a card the recipient has not seen yet.
+        const counted = recipientView && !flags.created && !activePage.sealed && !checkIsOwner(pageId);
         if (counted && !candlePostedRef.current) {
             candlePostedRef.current = true;
             try {
@@ -634,13 +808,15 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         track('candle_blown', { path: '/b/[id]' });
     };
 
-    // ── Love: every tap animates; only the recipient's first tap per session counts.
+    // ── Love: every tap animates; only the first tap per browser counts
+    // (bgen-loved-<id> in both storages; the server's cookie backs it up).
     const sendLove = () => {
-        if (!recipientView || checkIsOwner(pageId, preview)) return;
+        if (!recipientView || checkIsOwner(pageId)) return;
         try {
             const key = `bgen-loved-${pageId}`;
-            if (sessionStorage.getItem(key)) return;
+            if (sessionStorage.getItem(key) || localStorage.getItem(key)) return;
             sessionStorage.setItem(key, '1');
+            localStorage.setItem(key, '1');
         } catch {
             return;
         }
@@ -650,8 +826,11 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
             body: JSON.stringify({ type: 'love' }),
         })
             .then((r) => r.json())
-            .then((d) => { if (d.success && typeof d.loves === 'number') setHeartCount(d.loves); else setHeartCount((c) => c + 1); })
-            .catch(() => setHeartCount((c) => c + 1));
+            // Only a counted love carries the new total. A duplicate (this
+            // browser was already counted) or a failure leaves the number
+            // as it is rather than showing a +1 that never happened.
+            .then((d) => { if (d?.success && typeof d.loves === 'number') setHeartCount(d.loves); })
+            .catch(() => { });
     };
 
     // ── Proof moment (owner only): real love from the recipient.
@@ -724,16 +903,23 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const footer = React.isValidElement(shareSlot) ? React.cloneElement(shareSlot, { page: activePage, ent }) : shareSlot;
 
     const name = activePage.recipientName || 'Friend';
-    const hasTopBand = previewMode || (ownerView && showCreatorNotice);
+    const hasTopBand = previewMode || (ownerView && showCreatorNotice) || ownerHint;
     const firstPhoto = photoUrl(activePhotos[0]) || null;
     const secretText = activePage.secretGift;
     const planName = PLANS?.[plan]?.name || 'VIP';
 
-    const lovesNote = ownerView
-        ? `Only ${name}'s own taps add to the public count.`
+    // The visitor is usually the birthday person sending love back to the
+    // sender; on a group card it is just as often someone who signed it.
+    const sender = (activePage.senderName || '').trim();
+    const lovesNote = ownerView || ownerHint
+        ? 'Your own taps never count. Only their love adds up here.'
         : flags.viewer || previewMode
             ? 'Reactions are paused in this preview.'
-            : `Tap to shower ${name} with love`;
+            : activePage.isGroup
+                ? 'Tap to send love. Everyone who opens this card sees the count.'
+                : sender
+                    ? `Tap to send ${sender} some love back.`
+                    : 'Tap to send some love back.';
 
     return (
         <div className="relative" style={{ '--dock-h': ownerView ? `${DOCK_HEIGHT}px` : '0px' }}>
@@ -753,6 +939,12 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                         </p>
                     ) : null}
 
+                    {ownerHint && !previewMode ? (
+                        <p className="bgc-chip m-0 rounded-2xl px-4 py-2.5 text-center text-sm font-semibold" role="note">
+                            Opened from your receipt, so this visit isn&apos;t counted. To set up or change the card, open it on the phone you made it on.
+                        </p>
+                    ) : null}
+
                     {ownerView && showCreatorNotice ? (
                         <section role="region" aria-label="Creator view notice" className="bgc-solid rounded-[20px] px-4 py-3.5 shadow-lift">
                             <div className="flex items-start justify-between gap-3">
@@ -769,6 +961,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                                     <div className="mt-2.5">
                                         <OpenReceipt
                                             openReceipt={!!ent.openReceipt}
+                                            group={!!ent.groupWall || !!activePage.isGroup}
                                             owner={ownerData?.owner || null}
                                             viewCount={activePage.viewCount || 0}
                                             loading={ownerLoading}
@@ -785,13 +978,15 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                                 </button>
                             </div>
                             <div className="mt-3 grid grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap">
-                                <button type="button" onClick={handleCopyLink} className="bgc-btn bgc-btn-accent h-11 px-4 text-sm">
-                                    {copiedNotice ? <Check size={16} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={16} strokeWidth={1.75} aria-hidden="true" />}
-                                    <span>{copiedNotice ? 'Link Copied!' : `Copy Link for ${name}`}</span>
+                                <button type="button" onClick={handleCopyLink} className="bgc-btn bgc-btn-accent h-11 min-w-0 max-w-full px-4 text-sm">
+                                    {copiedNotice ? <Check size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" /> : <Copy size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />}
+                                    <span className="min-w-0 truncate">{copiedNotice ? 'Link Copied!' : `Copy Link for ${name}`}</span>
                                 </button>
                                 {plan === 'free' ? (
-                                    <button type="button" onClick={() => openUpgrade('vip', 'notice')} className="bgc-btn bgc-btn-gold h-11 px-4 text-sm">
-                                        <Crown size={16} strokeWidth={1.75} aria-hidden="true" />
+                                    // Outline, not a gold fill: the dock carries the one
+                                    // filled upgrade button on screen.
+                                    <button type="button" onClick={() => openUpgrade('vip', 'notice')} className="bgc-btn bgc-btn-ghost h-11 px-4 text-sm" style={{ borderColor: '#C8962B' }}>
+                                        <Crown size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
                                         <span>Upgrade to VIP · <Price tier="card_vip" /></span>
                                     </button>
                                 ) : null}
@@ -801,17 +996,19 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                 </div>
             ) : null}
 
-            {stage === 'countdown' ? (
+            {stage === 'countdown' || (stage === 'gate' && sealedWait) ? (
                 <RevealCountdown
                     page={activePage}
                     revealAt={activePage.revealAt || page.revealAt}
                     isOwner={ownerView}
+                    ready={!sealedWait}
+                    clockOffset={ownerView ? 0 : clockOffset}
                     onDone={handleCountdownDone}
                     onSkip={() => setStage('gate')}
                 />
             ) : null}
 
-            {stage === 'gate' ? (
+            {stage === 'gate' && !sealedWait ? (
                 <GiftGate page={activePage} isOwner={hasTopBand || ownerView} onOpenStart={handleOpenStart} onOpened={handleOpened} />
             ) : null}
 
@@ -824,7 +1021,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     }}
                 >
                     <div className="mx-auto w-full max-w-xl">
-                        <RevealHeader page={activePage} paid={paid} />
+                        <RevealHeader page={activePage} paid={paid} headingRef={headingRef} />
 
                         {activePage.voiceUrl && ent.voiceNote !== false ? (
                             <div className="bgc-rise mt-8" style={{ '--d': '700ms' }}>

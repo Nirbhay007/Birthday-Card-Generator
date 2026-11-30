@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { TIERS, formatMoney, isTierId, priceOf } from '@/lib/pricing';
+import { PREMIERE_ENABLED, TIERS, formatMoney, isTierId, priceOf } from '@/lib/pricing';
 import { expectedPollToken, pollTokensAvailable, safeEqual } from '@/lib/premiumTokens';
 import { resolveRazorpayKeys } from '@/lib/razorpayKeys';
 import { inferFromPlan, orderFreshness, regionForCurrency } from '@/lib/razorpayOrders';
+import { findSupersededOrderIds } from '@/lib/recovery';
 
 /**
  * GET /api/premium/order/resume?orderId=order_...&rt=<pollToken>
@@ -26,7 +27,17 @@ import { inferFromPlan, orderFreshness, regionForCurrency } from '@/lib/razorpay
  *   order.snapshotUrl  universe orders only: the /premium link the order was
  *                  made for, as a same-origin relative path with any key
  *                  removed, so the paid universe reopens for the bound name
+ *
+ * Not resumable → 200 { success:false, code, error } (both clients then show
+ * their normal checkout, never "finish my saved checkout"):
+ *   code 'superseded'   the buyer paid for the same letter on a later attempt
+ *   code 'refunded'     the order was paid and refunded
+ *   code 'unavailable'  a Premiere order while PREMIERE_ENABLED is off
  */
+
+function notResumable(code, error) {
+    return NextResponse.json({ success: false, paid: false, code, error });
+}
 
 /** The universe this order was made for, as `/premium?…` (never a key). */
 function relativeSnapshot(value) {
@@ -71,6 +82,7 @@ export async function GET(request) {
                 createdAt: true,
                 buyerContact: true,
                 snapshotUrl: true,
+                boundTo: true,
             },
         });
 
@@ -80,6 +92,19 @@ export async function GET(request) {
 
         const tier = isTierId(order.tier) ? order.tier : 'universe';
         const region = regionForCurrency(order.currency);
+
+        if (order.status === 'refunded') {
+            return notResumable('refunded', 'This order was refunded. Start a new checkout if you would like it again.');
+        }
+        if (tier === 'card_premiere' && !PREMIERE_ENABLED && order.status !== 'paid') {
+            return notResumable('unavailable', 'Premiere is not available right now.');
+        }
+        if (tier === 'universe' && order.status !== 'paid') {
+            const superseded = await findSupersededOrderIds([{ ...order, tier }]);
+            if (superseded.has(order.orderId)) {
+                return notResumable('superseded', 'You already paid for this love letter. Open the magic link in your receipt email.');
+            }
+        }
 
         let fresh = orderFreshness(tier, order.amount, order.currency, null);
         if (order.pageId && TIERS[tier].plan) {

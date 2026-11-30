@@ -138,12 +138,14 @@ export function InViewMark({ as: Tag = 'div', className, children, ...rest }) {
 }
 
 /**
- * WishCard({ wish: { id, text, tags }, source: 'wishes/<slug>' | 'ages/<n>', revealIndex })
+ * WishCard({ wish: { id, text, tags }, source: 'wishes/<slug>' | 'ages/<n>', revealIndex, fill = false })
  *
  * 'Use In Card' keeps the exact text and the URL contract
  * /?wish=<text>&from=<source>#create (wishes.spec depends on it).
+ * fill: the card fills its grid cell's height (cards in a row line up and
+ * their action rows sit on one baseline) instead of masonry spacing.
  */
-export default function WishCard({ wish, source, revealIndex }) {
+export default function WishCard({ wish, source, revealIndex, fill = false }) {
     const createCardUrl = `/?wish=${encodeURIComponent(wish.text)}${source ? `&from=${encodeURIComponent(source)}` : ''}#create`;
     const tags = Array.isArray(wish.tags) ? wish.tags.slice(0, 2) : [];
     const reveal = Number.isFinite(revealIndex);
@@ -152,9 +154,9 @@ export default function WishCard({ wish, source, revealIndex }) {
         <div
             data-reveal={reveal ? '' : undefined}
             style={reveal ? { '--i': Math.min(revealIndex, 5) } : undefined}
-            className="hover-lift mb-4 break-inside-avoid rounded-card sm:mb-5"
+            className={cn('hover-lift mb-4 break-inside-avoid rounded-card sm:mb-5', fill && 'flex flex-1 flex-col')}
         >
-            <article className="relative flex flex-col rounded-card border border-line bg-surface px-5 pb-4 pt-5 shadow-soft transition-[scale] duration-90 ease-expo active:[scale:0.99] motion-reduce:active:[scale:1] sm:px-6 sm:pt-6">
+            <article className={cn('relative flex flex-col rounded-card border border-line bg-surface px-5 pb-4 pt-5 shadow-soft transition-[scale] duration-90 ease-expo active:[scale:0.99] motion-reduce:active:[scale:1] sm:px-6 sm:pt-6', fill && 'flex-1')}>
                 <div className="flex items-start justify-between gap-3">
                     <span
                         aria-hidden="true"
@@ -173,7 +175,7 @@ export default function WishCard({ wish, source, revealIndex }) {
                     ) : null}
                 </div>
 
-                <blockquote className="mt-3 text-[1.0625rem] leading-[1.6] text-ink text-pretty">
+                <blockquote className={cn('mt-3 text-[1.0625rem] leading-[1.6] text-ink text-pretty', fill && 'flex-1')}>
                     {wish.text}
                 </blockquote>
 

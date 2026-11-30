@@ -7,6 +7,8 @@
  * in server code (every browser API is guarded).
  */
 
+import { prefersReducedMotion } from './reducedMotion';
+
 export const EASE = {
     out: [0.16, 1, 0.3, 1],
     in: [0.5, 0, 0.75, 0],
@@ -49,15 +51,8 @@ export function stepVariants(direction = 1) {
     };
 }
 
-/** SSR-safe: false on the server. */
-export function prefersReducedMotion() {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    try {
-        return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    } catch {
-        return false;
-    }
-}
+/** SSR-safe: false on the server. Lives in reducedMotion.js (first-load safe). */
+export { prefersReducedMotion };
 
 /** 'low' | 'high' — read from html[data-tier], set before paint by layout.js. */
 export function getDeviceTier() {
@@ -169,11 +164,13 @@ export async function celebrate(kind, { el, origin, colors } = {}) {
     if (prefersReducedMotion()) return false;
     const spec = CELEBRATIONS[kind] || CELEBRATIONS.small;
     try {
+        // Read the element before awaiting the (lazy) confetti chunk: by the
+        // time it loads, the element may be gone (the gift that was tapped).
+        const palette = colors || spec.colors || themePalette(el);
+        const at = origin || originFromElement(el) || { x: 0.5, y: 0.6 };
         const fire = await getConfetti();
         const factor = getDeviceTier() === 'low' ? 0.5 : 1;
         const particleCount = Math.max(8, Math.round(spec.count * factor));
-        const palette = colors || spec.colors || themePalette(el);
-        const at = origin || originFromElement(el) || { x: 0.5, y: 0.6 };
         const base = {
             particleCount,
             spread: spec.spread,

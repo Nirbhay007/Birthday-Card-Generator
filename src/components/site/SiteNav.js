@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { Menu, X } from 'lucide-react';
 import WhatsNew from '@/components/WhatsNew';
 import { cn } from '@/lib/utils';
 import { track } from '@/lib/track';
 import { scrollToCreate } from '@/lib/prefill';
-import { useScrollLock } from '@/hooks/useScrollLock';
 
 // Route-safe: every link works from any page.
 const NAV_LINKS = [
@@ -24,11 +22,17 @@ const NAV_LINKS = [
  *
  * - The "Create free card" pill is FIRST in the DOM (and in tab order) at
  *   every width; on / it scrolls to the generator instead of navigating.
- * - Touch: solid paper/95, no blur. Fine pointers: an 8px blur.
+ * - Solid paper at every pointer (no translucency or blur): a see-through
+ *   bar turns muddy grey over the velvet rooms (DESIGN.md §12: no
+ *   glassmorphism on marketing chrome).
  * - A hairline appears once the page scrolls (IntersectionObserver sentinel).
  * - Phones: a CSS top sheet (y -12px → 0 + opacity, 240ms) that closes on
- *   Escape and outside click, locks scroll, focuses its first link and
- *   returns focus to the toggle.
+ *   Escape and on any press outside the header (so a touch on the scrim
+ *   closes it instead of scrolling the page), focuses its first link and
+ *   returns focus to the toggle. It deliberately does not use useScrollLock:
+ *   locking <body> overflow turns <body> into the scroll container, and the
+ *   sticky header (with this menu inside it) then sticks to <body> and
+ *   vanishes off-screen whenever the page was scrolled.
  * current: 'home'|'wishes'|'ages'|'anniversary'|'premium'|'legal' (aria-current).
  */
 export default function SiteNav({ current } = {}) {
@@ -38,8 +42,6 @@ export default function SiteNav({ current } = {}) {
     const headerRef = useRef(null);
     const toggleRef = useRef(null);
     const firstLinkRef = useRef(null);
-
-    useScrollLock(open);
 
     useEffect(() => {
         const node = sentinelRef.current;
@@ -57,13 +59,17 @@ export default function SiteNav({ current } = {}) {
     useEffect(() => {
         if (!open) return undefined;
         const raf = window.requestAnimationFrame(() => firstLinkRef.current?.focus({ preventScroll: true }));
+        // A dialog opened from the menu ("What's new") owns Escape and its own
+        // presses until it closes; the menu stays open underneath it.
+        const inDialog = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
         const onKey = (e) => {
-            if (e.key === 'Escape' && !e.defaultPrevented) {
+            if (e.key === 'Escape' && !e.defaultPrevented && !inDialog()) {
                 e.preventDefault();
                 close(true);
             }
         };
         const onDown = (e) => {
+            if (inDialog()) return;
             if (headerRef.current && !headerRef.current.contains(e.target)) close(false);
         };
         document.addEventListener('keydown', onKey);
@@ -101,7 +107,7 @@ export default function SiteNav({ current } = {}) {
             <header
                 ref={headerRef}
                 className={cn(
-                    'sticky top-0 z-50 h-16 border-b bg-paper transition-colors duration-160 ease-std fine:bg-paper/80 fine:backdrop-blur-[8px]',
+                    'sticky top-0 z-50 h-16 border-b bg-paper transition-colors duration-160 ease-std',
                     scrolled || open ? 'border-line' : 'border-transparent',
                 )}
             >
@@ -115,7 +121,9 @@ export default function SiteNav({ current } = {}) {
                     </Link>
 
                     <Link href="/" onClick={onLink} className="order-1 mr-auto flex min-h-[44px] shrink-0 items-center gap-2" aria-label="BirthdayGen home">
-                        <Image src="/icon.svg" alt="" width={28} height={28} className="h-7 w-7" loading="eager" unoptimized />
+                        {/* A plain <img>: next/image would ship its client runtime on every page for a 28px SVG. */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/icon.svg" alt="" width={28} height={28} className="h-7 w-7" decoding="async" />
                         <span className="font-display text-[17px] font-extrabold tracking-[-0.02em] text-ink max-[359px]:sr-only">BirthdayGen</span>
                     </Link>
 
@@ -179,7 +187,8 @@ export default function SiteNav({ current } = {}) {
                     </ul>
                 </div>
             </header>
-            {open ? <div className="fixed inset-0 top-16 z-40 bg-[rgba(28,25,23,.18)] lg:hidden" aria-hidden="true" /> : null}
+            {/* z-[45]: above the sticky create bar (z-40), below the header (z-50). */}
+            {open ? <div className="fixed inset-0 top-16 z-[45] bg-[rgba(28,25,23,.18)] lg:hidden" aria-hidden="true" /> : null}
         </>
     );
 }

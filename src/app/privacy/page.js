@@ -1,21 +1,12 @@
 import Link from 'next/link';
-import LegalLayout from '@/components/site/LegalLayout';
+import LegalLayout, { legalMetadata } from '@/components/site/LegalLayout';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
-
-export const metadata = {
+export const metadata = legalMetadata({
     title: 'Privacy Policy',
     description: 'What BirthdayGen stores, why, how long we keep it, who helps us run the service, and how to ask us to delete your data.',
-    alternates: { canonical: '/privacy' },
-    robots: { index: true, follow: true },
-    openGraph: {
-        title: 'Privacy Policy | BirthdayGen',
-        description: 'What BirthdayGen stores, why, how long we keep it, and how to ask us to delete it.',
-        url: `${baseUrl}/privacy`,
-        siteName: 'BirthdayGen',
-        type: 'website',
-    },
-};
+    shareDescription: 'What BirthdayGen stores, why, how long we keep it, and how to ask us to delete it.',
+    path: '/privacy',
+});
 
 export default function PrivacyPage() {
     return (

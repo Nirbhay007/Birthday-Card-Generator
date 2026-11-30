@@ -13,7 +13,7 @@ import { scrollToCreate, writePrefill } from '@/lib/prefill';
 export const HERO_NAME_EVENT = 'bgen:hero-name';
 export const DEFAULT_HERO_NAME = 'Ananya';
 const MAX_NAME = 40;
-const LABEL_MAX = 18;
+const LABEL_MAX = 12;
 const DEBOUNCE_MS = 250;
 
 let heroName = '';
@@ -46,9 +46,11 @@ export function useDisplayName() {
     return useHeroName() || DEFAULT_HERO_NAME;
 }
 
+/** The first name only, at most LABEL_MAX characters ('Anushka Sharma' → 'Anushka'). */
 function shortName(name) {
-    const chars = Array.from(name);
-    return chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX).join('').trimEnd()}…` : name;
+    const first = name.split(/\s+/)[0] || name;
+    const chars = Array.from(first);
+    return chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX).join('')}…` : first;
 }
 
 /**
@@ -93,6 +95,9 @@ export default function HeroNameForm() {
         }
     };
 
+    // Phones keep the static label so the button never grows and squeezes
+    // the name out of the input; the live card above already shows the name.
+    // From sm the label personalises with the first name.
     const label = settled ? `Make ${shortName(settled)}’s card` : 'Start their surprise';
 
     return (
@@ -116,13 +121,14 @@ export default function HeroNameForm() {
                     placeholder="Their name"
                     value={value}
                     onChange={onChange}
-                    className="w-0 min-w-0 flex-1 rounded-l-full bg-transparent pl-5 pr-2 text-base text-ink placeholder:text-subtle focus:outline-none focus-visible:outline-none"
+                    className="w-0 min-w-0 flex-1 rounded-l-full bg-transparent pl-4 pr-2 text-base text-ink placeholder:text-subtle focus:outline-none focus-visible:outline-none sm:pl-5"
                 />
                 <button
                     type="submit"
-                    className="press -my-px -mr-px inline-flex h-14 max-w-[62%] shrink-0 items-center justify-center gap-2 rounded-full bg-brand-600 px-5 text-[15px] font-semibold text-white transition-colors duration-160 hover:bg-brand-700 fine:hover:shadow-glow-flame sm:px-6 sm:text-base"
+                    className="press -my-px -mr-px inline-flex h-14 max-w-[62%] shrink-0 items-center justify-center gap-2 rounded-full bg-brand-600 px-4 text-[15px] font-semibold text-white transition-colors duration-160 hover:bg-brand-700 fine:hover:shadow-glow-flame sm:px-6 sm:text-base"
                 >
-                    <span className="truncate">{label}</span>
+                    <span className="truncate sm:hidden">Start their surprise</span>
+                    <span className="hidden truncate sm:inline">{label}</span>
                     <ArrowRight className="hidden h-[18px] w-[18px] shrink-0 sm:block" strokeWidth={1.75} aria-hidden="true" />
                 </button>
             </div>

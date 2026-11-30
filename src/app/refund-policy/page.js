@@ -1,32 +1,23 @@
 import Link from 'next/link';
-import LegalLayout, { supportChannelsPhrase } from '@/components/site/LegalLayout';
-import { REFUND_POLICY } from '@/lib/pricing';
-
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+import LegalLayout, { legalMetadata, supportChannelsPhrase } from '@/components/site/LegalLayout';
+import { REFUND_LIVE, REFUND_POLICY } from '@/lib/pricing';
 
 const DAYS = REFUND_POLICY.days;
 // Only name the support channels that are configured ('on WhatsApp or by email', …).
 const CHANNELS = supportChannelsPhrase();
-const DESCRIPTION = REFUND_POLICY.enabled
+const DESCRIPTION = REFUND_LIVE
     ? `A full refund on request within ${DAYS} days of payment${CHANNELS ? `: just message us ${CHANNELS}` : ''}. Refunds go back through Razorpay to your original payment method.`
     : 'How BirthdayGen handles refunds and payment problems.';
 
-export const metadata = {
+export const metadata = legalMetadata({
     title: 'Refund Policy',
     description: DESCRIPTION,
-    alternates: { canonical: '/refund-policy' },
-    robots: { index: true, follow: true },
-    openGraph: {
-        title: 'Refund Policy | BirthdayGen',
-        description: DESCRIPTION,
-        url: `${baseUrl}/refund-policy`,
-        siteName: 'BirthdayGen',
-        type: 'website',
-    },
-};
+    shareDescription: DESCRIPTION,
+    path: '/refund-policy',
+});
 
 export default function RefundPolicyPage() {
-    if (!REFUND_POLICY.enabled) {
+    if (!REFUND_LIVE) {
         return (
             <LegalLayout
                 current="refund-policy"

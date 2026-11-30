@@ -7,22 +7,9 @@ import StepStrip from '@/components/create/StepStrip';
 import DesktopPreview, { hasVipPicks } from '@/components/create/DesktopPreview';
 import PreviewSheet from '@/components/create/PreviewSheet';
 import { track } from '@/lib/track';
+import { EMPTY_FORM } from '@/components/create/formState';
 
-export const EMPTY_FORM = {
-    recipientName: '',
-    relationship: '',
-    birthdayDate: '',
-    age: '',
-    senderName: '',
-    message: '',
-    theme: 'fun',
-    music: 'classic',
-    photos: [],
-    // Premiere inputs, captured free and saved with the card.
-    voice: null, // { blob, url, mimeType, durationMs } | null
-    revealAtMidnight: false,
-    secretGift: '',
-};
+export { EMPTY_FORM };
 
 const DESKTOP_QUERY = '(min-width: 1024px)';
 function subscribeDesktop(onChange) {
@@ -34,11 +21,13 @@ const getDesktop = () => window.matchMedia(DESKTOP_QUERY).matches;
 
 function boot() {
     const draft = loadDraft();
-    if (!draft) return { formData: EMPTY_FORM, step: 1, lostPhotos: 0 };
+    if (!draft) return { formData: EMPTY_FORM, step: 1, lostPhotos: 0, restoredFor: '' };
     return {
         formData: { ...EMPTY_FORM, ...draft.fields },
         step: draft.step,
         lostPhotos: draft.photosCount,
+        // Who the restored draft is for: CreateForm offers "Start a new card".
+        restoredFor: draft.fields.recipientName || ' ',
     };
 }
 
@@ -92,6 +81,7 @@ export default function BirthdayGeneratorContainer() {
                                 direction={nav.dir}
                                 goToStep={goToStep}
                                 restoredPhotos={initial.lostPhotos}
+                                restoredFor={initial.restoredFor}
                             />
                         </Suspense>
                     </div>

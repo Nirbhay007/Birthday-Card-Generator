@@ -62,11 +62,17 @@ const FEATURED_WISHES = [
 ];
 
 // Asymmetric spans (DESIGN.md §12: no rows of equal cards).
-const FEATURED_SPANS = ['md:col-span-7', 'md:col-span-5', 'md:col-span-5', 'md:col-span-7'];
+// Equal halves on tablets (a 5/12 card is too narrow for the action row at
+// 768px); the 7/5 asymmetry starts at lg.
+const FEATURED_SPANS = ['md:col-span-6 lg:col-span-7', 'md:col-span-6 lg:col-span-5', 'md:col-span-6 lg:col-span-5', 'md:col-span-6 lg:col-span-7'];
 
 const JUMP_TO = ['best-friend', 'mom', 'romantic', 'funny', 'hindi', 'dad', 'husband', 'wife'];
 
 const DESCRIPTION = `Explore ${TOTAL_WISHES} curated birthday wishes in ${TOTAL_COLLECTIONS} collections for best friends, partners, family, regional languages and milestones. Copy a quote or turn it into an interactive birthday card with candles.`;
+
+// openGraph without `images` drops the root image, and summary_large_image
+// needs one.
+const OG_IMAGE = '/api/og?name=Friend&theme=fun';
 
 export const metadata = {
     title: 'Birthday Wishes, Quotes & Greetings Library',
@@ -80,11 +86,13 @@ export const metadata = {
         url: `${baseUrl}/wishes`,
         siteName: 'BirthdayGen',
         type: 'website',
+        images: [{ url: OG_IMAGE, width: 1200, height: 630, alt: 'Birthday wishes library on BirthdayGen' }],
     },
     twitter: {
         card: 'summary_large_image',
         title: 'Birthday Wishes & Message Library | BirthdayGen',
         description: 'Find the perfect birthday message and turn it into a personalized birthday page.',
+        images: [OG_IMAGE],
     },
 };
 
@@ -266,8 +274,8 @@ export default function WishesIndexPage() {
                             </div>
                             <div className="mt-8 grid grid-cols-1 gap-x-5 md:grid-cols-12">
                                 {FEATURED_WISHES.map((item, i) => (
-                                    <div key={item.wish.id} className={FEATURED_SPANS[i]}>
-                                        <WishCard wish={item.wish} source={item.source} revealIndex={i} />
+                                    <div key={item.wish.id} className={`flex flex-col ${FEATURED_SPANS[i]}`}>
+                                        <WishCard wish={item.wish} source={item.source} revealIndex={i} fill />
                                     </div>
                                 ))}
                             </div>

@@ -12,12 +12,17 @@ const ICON = { size: 18, strokeWidth: 1.75, 'aria-hidden': true };
 /**
  * StudioBar: the giver's one-row, 48px sticky control strip.
  *
- * [Back] [Cinema | Keepsake] .......... [Card unlocked …] [More]
+ * [Back] [Film first | Letter first] ...... [Card unlocked …] [More]
  *
  * Replaces the old three-row wrapping ribbon. Recipients (gift mode) never
  * see it. The unlocked line is real text at every width: visible from `sm`,
  * visually hidden (but present for assistive tech) on phones, where a gold
- * crown carries the meaning instead.
+ * crown carries the meaning instead. Once unlocked it is a button that
+ * takes the giver to their magic link (which lives below the editor, so it
+ * never pushes the page down after the unlock check).
+ *
+ * Vocabulary: "Film first / Letter first" is how the universe opens (the
+ * same words as the editor); "keepsake" only ever means the image.
  */
 export default function StudioBar({
     mode = 'cinema',
@@ -28,6 +33,7 @@ export default function StudioBar({
     checking = false,
     fromBuilder = false,
     onEdit,
+    onShowLink = null,
     // A plain link on purpose: a full load so every piece of studio state
     // starts clean (stored keys and the saved universe are kept).
     startNewHref = '/premium?fresh=1',
@@ -108,10 +114,10 @@ export default function StudioBar({
                     size="sm"
                     value={mode}
                     onChange={onModeChange}
-                    className="w-[12.5rem] shrink-0 sm:w-[14rem]"
+                    className="w-[12.5rem] shrink-0 sm:w-[15rem]"
                     options={[
-                        { value: 'cinema', label: 'Cinema' },
-                        { value: 'keepsake', label: 'Keepsake' },
+                        { value: 'cinema', label: 'Film first' },
+                        { value: 'keepsake', label: 'Letter first' },
                     ]}
                 />
 
@@ -119,12 +125,17 @@ export default function StudioBar({
                     {checking ? (
                         <span className="hidden truncate text-sm text-velvet-muted sm:inline">Checking your unlock…</span>
                     ) : unlocked ? (
-                        <>
+                        <button
+                            type="button"
+                            onClick={() => onShowLink?.()}
+                            aria-label="Card unlocked. Show your magic link"
+                            className="press inline-flex h-11 min-w-[44px] max-w-full items-center justify-center gap-1.5 rounded-full px-2 transition-colors duration-160 hover:bg-velvet-ink/10 sm:px-3"
+                        >
                             <Crown size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-gold-400" />
                             <span className="sr-only truncate text-sm font-medium text-velvet-ink sm:not-sr-only sm:overflow-hidden sm:whitespace-nowrap">
                                 Card unlocked — your link updates as you edit
                             </span>
-                        </>
+                        </button>
                     ) : (
                         <span className="hidden truncate text-sm text-velvet-muted md:inline">Preview is free. Edit, then unlock.</span>
                     )}

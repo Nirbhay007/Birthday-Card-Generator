@@ -13,9 +13,9 @@ import Reveal from './Reveal';
 import PremiumLocker from './PremiumLocker';
 import Marquee from './Marquee';
 import StarlightMemoryPortrait from './StarlightMemoryPortrait';
-import SealGateStatic, { WaxSeal, initialsOf } from './SealGateStatic';
+import SealGateStatic, { GateNote, WaxSeal, initialsOf } from './SealGateStatic';
 import { OCCASIONS, fill } from './occasions';
-import { TONES } from './relationships';
+import { TONES, getHumanDedication } from './relationships';
 import { paletteFor } from './looks';
 
 // Heavy chapters load on demand (DESIGN.md §10): the film only when opened,
@@ -74,7 +74,12 @@ function reasonSpan(i, count) {
 
 export default function PremiumExperience({
     to = 'Aisha',
-    from = 'Your Person',
+    // false while the studio previews a sample name: the gate then speaks
+    // to "you" instead of a stranger.
+    named = true,
+    // The sender may be unknown (never a placeholder): lines that would name
+    // them are dropped instead.
+    from = '',
     message = '',
     letter = null,
     age = null,
@@ -97,11 +102,15 @@ export default function PremiumExperience({
     onUnlockRequest,
     onEditRequest,
     unlockLabel = null,
+    // Studio only: the gate's one-line note ({ label, action, onAction,
+    // saved, onDismissSaved }). Gift views pass null.
+    gateNote = null,
     audioSlot = null,
 }) {
     const D = deck || OCCASIONS.birthday;
     const T = tone || TONES.romantic;
-    const ctx = { to, from };
+    const sender = String(from || '').trim();
+    const ctx = { to, from: sender };
     const cinemaTheme = paletteFor(ptheme);
     const albumPhotos = (photos || []).filter((p) => typeof p === 'string' && p).slice(0, 12);
     const albumCaptions = (photoCaptions || []).slice(0, 12);
@@ -120,6 +129,13 @@ export default function PremiumExperience({
     const letterText = ownLetter || fill(T.letterMid || D.letterMid, ctx);
     const introText = fill(T.letterIntro || D.letterIntro, ctx);
     const letterSig = `${introText}||${letterText}||${ageBit}`;
+    // One source per surface, so the giver's words never echo back to back:
+    // the letter (page) and the film's letter scene carry the letter; the
+    // portrait caption and the film's memory quote carry a separate line (a
+    // distinct quote if the giver wrote one, else the relationship's
+    // dedication). The keepsake keeps the giver's words.
+    const ownQuote = String(customDedication || '').trim();
+    const captionQuote = ownQuote && ownQuote !== ownLetter ? ownQuote : getHumanDedication(rel);
 
     const [unsealed, setUnsealed] = useState(false);
     const [localCinemaOpen, setLocalCinemaOpen] = useState(false);
@@ -129,8 +145,11 @@ export default function PremiumExperience({
     const [loves, setLoves] = useState(0);
     // The paywall's mobile sticky CTA owns the bottom edge while it is up.
     const [stickyCtaVisible, setStickyCtaVisible] = useState(false);
-    // The floating film pill only appears once the hero's own buttons are gone.
+    // The floating film pill only appears once the hero's own buttons have
+    // scrolled away above (not while they are still below the fold), and
+    // stays out of the editor, which has its own preview button.
     const [heroCtaVisible, setHeroCtaVisible] = useState(true);
+    const [editorVisible, setEditorVisible] = useState(false);
     const heroCtaRef = useRef(null);
     const rootRef = useRef(null);
     const sealRef = useRef(null);
@@ -147,7 +166,15 @@ export default function PremiumExperience({
     useEffect(() => {
         const el = heroCtaRef.current;
         if (!unsealed || !el || typeof IntersectionObserver !== 'function') return undefined;
-        const io = new IntersectionObserver(([e]) => setHeroCtaVisible(!!e?.isIntersecting), { threshold: 0 });
+        const io = new IntersectionObserver(([e]) => setHeroCtaVisible(!!e && (e.isIntersecting || e.boundingClientRect.top >= 0)), { threshold: 0 });
+        io.observe(el);
+        return () => io.disconnect();
+    }, [unsealed]);
+
+    useEffect(() => {
+        const el = typeof document !== 'undefined' ? document.getElementById('prm-customize') : null;
+        if (!unsealed || !el || typeof IntersectionObserver !== 'function') return undefined;
+        const io = new IntersectionObserver(([e]) => setEditorVisible(!!e?.isIntersecting), { threshold: 0 });
         io.observe(el);
         return () => io.disconnect();
     }, [unsealed]);
@@ -326,16 +353,17 @@ export default function PremiumExperience({
         } catch { }
     };
 
-    const remixHref = `/premium?${new URLSearchParams({ to: from, from: to, occasion: D.id }).toString()}`;
+    const remixHref = `/premium?${new URLSearchParams(sender ? { to: sender, from: to, occasion: D.id } : { from: to, occasion: D.id }).toString()}`;
 
     return (
         <div ref={rootRef} className="prm-root prm-body relative">
             {/* ── GATE: the sealed envelope (same markup as the SSR first paint) ── */}
             {!unsealed && (
                 <SealGateStatic
-                    to={to}
-                    from={from}
+                    to={named ? to : ''}
+                    from={sender}
                     studio={!giftMode}
+                    note={gateNote ? <GateNote {...gateNote} /> : null}
                     backdrop={<Starfield className="h-full w-full" />}
                     seal={
                         <span className="relative inline-grid">
@@ -346,9 +374,9 @@ export default function PremiumExperience({
                                 onClick={sealRitual}
                                 className="prm-seal"
                                 data-live="true"
-                                aria-label={`Break the seal and open ${to}'s surprise`}
+                                aria-label={named ? `Break the seal and open ${to}'s surprise` : 'Break the seal and open the surprise'}
                             >
-                                <WaxSeal initial={initialsOf(to, 1)} />
+                                <WaxSeal initial={initialsOf(named ? to : '', 1)} />
                             </button>
                         </span>
                     }
@@ -376,7 +404,7 @@ export default function PremiumExperience({
                             </h1>
                             <p className="prm-lead mx-auto mt-5 max-w-xl">{fill(D.heroSub, ctx)}</p>
                             <div className="mb-2 mt-8 flex justify-center sm:mt-10">
-                                <StarlightMemoryPortrait to={to} rel={rel || ''} photoUrl={photoUrl} locked={!unlocked} customDedication={customDedication} />
+                                <StarlightMemoryPortrait to={to} rel={rel || ''} photoUrl={photoUrl} locked={!unlocked} customDedication={captionQuote} />
                             </div>
                             <div ref={heroCtaRef} className="mt-8 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-3">
                                 {mode === 'cinema' ? (
@@ -450,9 +478,15 @@ export default function PremiumExperience({
                                                 </p>
                                             </div>
                                             <p className="prm-serif mt-9 text-right text-lg italic">
-                                                {T.signOff},
-                                                <br />
-                                                <span className="text-xl not-italic">{from}</span>
+                                                {sender ? (
+                                                    <>
+                                                        {T.signOff},
+                                                        <br />
+                                                        <span className="text-xl not-italic">{sender}</span>
+                                                    </>
+                                                ) : (
+                                                    T.signOff
+                                                )}
                                             </p>
                                         </article>
                                     </Reveal>
@@ -470,7 +504,7 @@ export default function PremiumExperience({
                                     <h2 id="prm-reasons-title" className="prm-serif prm-h-act mb-4">
                                         {D.reasonsTitleMain} <span className="italic prm-accent">{D.reasonsTitleAccent}</span>
                                     </h2>
-                                    <p className="prm-lead mx-auto mb-10 max-w-xl">{customReasons.length ? `${customReasons.length === 1 ? 'One reason' : `${customReasons.length} reasons`}, in ${from}’s own words.` : D.reasonsSub}</p>
+                                    <p className="prm-lead mx-auto mb-10 max-w-xl">{customReasons.length ? `${customReasons.length === 1 ? 'One reason' : `${customReasons.length} reasons`}, ${sender ? `in ${sender}’s own words` : 'written just for you'}.` : D.reasonsSub}</p>
                                 </Reveal>
                                 <ol className="prm-reasons-track mx-auto grid max-w-5xl gap-4 px-5 sm:grid-cols-2 sm:gap-5 sm:px-8 lg:grid-cols-5">
                                     {reasonsList.map((r, i) => (
@@ -542,9 +576,11 @@ export default function PremiumExperience({
                                                 </span>
                                             ))}
                                         </div>
-                                        <p className="mt-8 text-sm font-medium uppercase tracking-[0.16em] text-[color:var(--prm-muted)]">
-                                            Made with all my heart by {from}
-                                        </p>
+                                        {sender ? (
+                                            <p className="mt-8 text-sm font-medium uppercase tracking-[0.16em] text-[color:var(--prm-muted)]">
+                                                Made with all my heart by {sender}
+                                            </p>
+                                        ) : null}
                                     </div>
                                 </div>
                             </section>
@@ -562,7 +598,7 @@ export default function PremiumExperience({
                                     </Reveal>
                                     <KeepsakeCard
                                         to={to}
-                                        from={from}
+                                        from={sender}
                                         photoUrl={photoUrl || (albumPhotos.length ? albumPhotos[0] : null)}
                                         dedication={customDedication || ''}
                                         occasionLabel={D.heroKicker}
@@ -578,7 +614,7 @@ export default function PremiumExperience({
                                     <div className="mx-auto max-w-xl rounded-[2rem] border border-[color:var(--prm-line)] bg-[color:var(--prm-bg1)] p-6 text-center sm:p-10">
                                         <p className="prm-eyebrow justify-center">Your turn</p>
                                         <h2 id="prm-yourturn-title" className="prm-serif mt-3 text-3xl font-semibold leading-tight text-[color:var(--prm-ink)] sm:text-4xl">
-                                            Make one back for {from}
+                                            {sender ? `Make one back for ${sender}` : 'Make one back'}
                                         </h2>
                                         <p className="prm-lead mx-auto mt-3 max-w-md">
                                             Your own letter, your reasons, your photos. Preview it free and see how it feels before you decide.
@@ -590,7 +626,7 @@ export default function PremiumExperience({
                                                 onClick={() => track('recipient_remix_click', { path: '/premium' })}
                                                 className={`${outlineBtn} w-full sm:w-auto`}
                                             >
-                                                {`Make one back for ${from}`}
+                                                {sender ? `Make one back for ${sender}` : 'Make one back'}
                                                 <ArrowRight size={18} {...I} />
                                             </Link>
                                             <Link href="/" prefetch={false} className={quietBtn}>
@@ -603,7 +639,7 @@ export default function PremiumExperience({
                         </>
                     )}
 
-                    {!cinemaPlayerOpen && mode === 'cinema' && !heroCtaVisible && (
+                    {!cinemaPlayerOpen && mode === 'cinema' && !heroCtaVisible && !editorVisible && (
                         <div className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[68px] z-30 ${stickyCtaVisible ? 'hidden sm:block' : ''}`}>
                             <button
                                 type="button"
@@ -620,9 +656,9 @@ export default function PremiumExperience({
             {cinemaPlayerOpen && (
                 <InstantCinemaPlayer
                     to={to}
-                    from={from}
+                    from={sender}
                     photoUrl={photoUrl}
-                    quote={customDedication}
+                    quote={captionQuote}
                     letter={letterText}
                     age={age}
                     theme={cinemaTheme}

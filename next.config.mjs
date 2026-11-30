@@ -1,5 +1,36 @@
+import { readFileSync } from 'node:fs';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants.js';
+
+/**
+ * Support contacts are public build-time values (/contact, the legal pages
+ * and the footer are static HTML). wrangler.jsonc sets them for the Worker at
+ * runtime only, which is too late for static pages, so the build reads the
+ * same `vars` when the shell does not set them.
+ */
+const SUPPORT_KEYS = ['NEXT_PUBLIC_SUPPORT_WHATSAPP', 'NEXT_PUBLIC_SUPPORT_EMAIL'];
+
+function wranglerVars() {
+    try {
+        const raw = readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8');
+        // Drop // and /* */ comments outside strings (JSONC → JSON).
+        const json = raw.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? '');
+        const vars = JSON.parse(json)?.vars;
+        return vars && typeof vars === 'object' ? vars : {};
+    } catch {
+        return {};
+    }
+}
+
+const deployVars = wranglerVars();
+const supportEnv = {};
+for (const key of SUPPORT_KEYS) {
+    const value = String(process.env[key] || deployVars[key] || '').trim();
+    if (value) supportEnv[key] = value;
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+    env: supportEnv,
     experimental: {
         agentUpgrade: 'security',
     },
@@ -73,8 +104,22 @@ const nextConfig = {
                     { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
                 ],
             },
+            {
+                // /premium URLs carry the unlock key, names and the letter.
+                // Only the origin leaves the page (Razorpay's website check
+                // still sees our domain). Later rules win for the same key.
+                source: '/premium',
+                headers: [{ key: 'Referrer-Policy', value: 'strict-origin' }],
+            },
         ];
     },
 };
 
-export default nextConfig;
+export default function config(phase) {
+    // A production build without any support contact would ship /contact and
+    // every "message us" line with nowhere to go.
+    if (phase === PHASE_PRODUCTION_BUILD && Object.keys(supportEnv).length === 0) {
+        throw new Error(`Set ${SUPPORT_KEYS.join(' or ')} (or keep it in wrangler.jsonc vars) before building for production.`);
+    }
+    return nextConfig;
+}

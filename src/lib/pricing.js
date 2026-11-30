@@ -294,6 +294,14 @@ export const REFUND_POLICY = {
     line: 'Not right? Full refund within 7 days. Just message us.',
 };
 
+/**
+ * The 7-day refund promise is live only once the owner has confirmed it
+ * (pricing.md: "The owner must confirm it before deploy"). Every surface that
+ * promises it (home FAQ + JSON-LD, /terms, /refund-policy, /anniversary FAQ,
+ * TrustRow) reads this flag, never REFUND_POLICY.enabled alone.
+ */
+export const REFUND_LIVE = REFUND_POLICY.enabled === true && REFUND_POLICY.ownerConfirmed === true;
+
 export const TRUST = {
     methods: 'UPI · GPay · PhonePe · Paytm',
     more: 'Cards · Netbanking',

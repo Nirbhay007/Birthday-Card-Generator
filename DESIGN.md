@@ -299,14 +299,15 @@ framer-motion springs (`SPRING` in motion.js):
   | create StepStrip | 56px, `top-16`, `z-40` |
   | bottom bars | 64–72px plus the safe area |
 
-  - **Only one bottom bar is ever visible.** The marketing sticky CTA hides while `#create` is in view, once creation has started, and while the keyboard is open (detected with `visualViewport`).
+  - **Only one bottom bar is ever visible.** The marketing sticky CTA hides while `#create` is in view, once creation has started, and while the keyboard is open (detected with `visualViewport`). It also steps aside over the final CTA (`[data-sticky-zone="hide"]`, which has the same two actions) and takes the velvet skin over the velvet band (`[data-sticky-zone="velvet"]`: velvet-outline "Create a free card", gold-outline plans chip).
+  - The phone nav menu does **not** lock scroll: locking `<body>` overflow turns `<body>` into the scroll container and the sticky header (with the menu inside it) sticks to `<body>` and leaves the screen. A press outside the header closes the menu; its scrim sits above the sticky bar (`z-[45]`).
 - **Toasts** appear top-centre below the nav on mobile and bottom-right on desktop.
 - **Sheets** open from the bottom on phones and can be dragged down to dismiss. They mount only while open.
 - **Horizontal rails** use scroll-snap, have 24px end padding, and show a progress affordance (dots or a bar). Never rely on a hidden overflow scroll.
 - **No hover-only affordances.** Anything shown on hover is also visible on touch.
 - **Viewport height:** use `100dvh` for full-screen gates (card gift gate, midnight countdown, `/premium` seal).
 - **Blur:** no `backdrop-filter` on large or scrolling surfaces on touch devices.
-  - SiteNav on touch is solid `paper/95`.
+  - SiteNav is solid `paper` at every pointer (a translucent bar turns grey over the velvet rooms).
   - `.theme-card` blur is at most 8px, and is off on the low tier.
 - **Layout:** wide tables become stacked cards below `md`. Long below-the-fold sections (wish library, comparison, FAQ) use `content-visibility: auto; contain-intrinsic-size: auto 900px`.
 
@@ -322,6 +323,8 @@ framer-motion springs (`SPRING` in motion.js):
 | CLS | under 0.05 |
 | INP | under 200ms (target 150ms) |
 | First-load JS (excluding the lazily loaded generator chunk) | at most 170KB gzip |
+| Generator chunk (~110KB gzip with framer-motion) | never in the first seconds: loaded on intent (hero-name focus, a prefill CTA, `#create` deep links, `#create` within 15% of a screen), else warmed at idle after `load` (5s later on `html[data-tier=low]` or below 4g; never under Data Saver or 2g) |
+| Decorative images | sized to their slot: the sample photo ships as a 240px WebP (`/sample-memory-240.webp`, 12KB) for ≤120px thumbnails |
 | GSAP and framer-motion | not in the first load |
 
 **Card `/b/[id]`:**

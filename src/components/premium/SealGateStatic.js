@@ -11,6 +11,8 @@
  * Also exports the shared velvet primitives: WaxSeal, Monogram, initialsOf.
  */
 
+import { ArrowRight, X } from 'lucide-react';
+
 /** 'Priya Sharma' → 'PS', 'aisha' → 'A', '' → '♥'. */
 export function initialsOf(name, max = 2) {
     const parts = String(name || '')
@@ -79,14 +81,58 @@ export function Monogram({ name, className = '', size = 'lg', label }) {
 }
 
 /**
- * SealGateStatic({ to, from, studio, seal, backdrop, hint })
- * - studio: reserves the 48px StudioBar row so the client swap has no shift.
- * - seal / backdrop / hint: slots the client gate fills (interactive seal,
- *   starfield canvas, live hint). Without them it renders the static art.
+ * GateNote: the studio's one-line note above the gate (never in gift views).
+ * Tells the giver what this screen is ("Free preview", or "Your universe"
+ * once unlocked) with one action, or offers the saved universe to continue.
+ * A single 44px row at every width, so swapping its content (the server's
+ * static copy → the client's live one) never moves the gate.
+ * Without onAction it renders the static, server-side version.
  */
-export default function SealGateStatic({ to = 'Aisha', from = 'Your Person', studio = false, seal = null, backdrop = null, hint = null, sectionRef }) {
-    const name = String(to || '').trim() || 'Aisha';
-    const sender = String(from || '').trim() || 'Someone';
+export function GateNote({ label = 'Free preview', action = 'Add their name', onAction = null, saved = null, onDismissSaved = null }) {
+    if (saved?.href) {
+        return (
+            <div className="prm-gate-note" role="region" aria-label="Your saved universe">
+                <a href={saved.href} className="prm-gate-note-action min-w-0">
+                    <span className="truncate">{`Continue ${saved.to}’s universe`}</span>
+                    <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+                </a>
+                {onDismissSaved ? (
+                    <button type="button" onClick={onDismissSaved} className="prm-gate-note-close" aria-label="Start a new one instead">
+                        <X size={16} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                ) : null}
+            </div>
+        );
+    }
+    return (
+        <p className="prm-gate-note">
+            <span className="prm-gate-note-text">{label}</span>
+            {onAction ? (
+                <button type="button" onClick={onAction} className="prm-gate-note-action">
+                    {action}
+                </button>
+            ) : (
+                <span className="prm-gate-note-action">{action}</span>
+            )}
+        </p>
+    );
+}
+
+/**
+ * SealGateStatic({ to, from, studio, seal, backdrop, hint, note })
+ * - to: the recipient. Empty in an unnamed studio preview: the gate then
+ *   speaks to "you" (never a stranger's sample name).
+ * - from: the sender. Empty means unknown: that sentence is dropped (never a
+ *   placeholder like "Your Person").
+ * - studio: reserves the 48px StudioBar row so the client swap has no shift,
+ *   and shows the GateNote row.
+ * - seal / backdrop / hint / note: slots the client gate fills (interactive
+ *   seal, starfield canvas, live hint, live note). Without them it renders
+ *   the static art.
+ */
+export default function SealGateStatic({ to = '', from = '', studio = false, seal = null, backdrop = null, hint = null, note = null, sectionRef }) {
+    const name = String(to || '').trim();
+    const sender = String(from || '').trim();
     return (
         <>
             {studio && !seal ? <div className="prm-bar sticky top-0 z-40" aria-hidden="true" /> : null}
@@ -95,12 +141,13 @@ export default function SealGateStatic({ to = 'Aisha', from = 'Your Person', stu
                     {backdrop}
                 </div>
                 <div className="relative z-10 mx-auto w-full max-w-xl">
+                    {studio ? note || <GateNote label="Free preview" action={name ? 'Edit' : 'Add their name'} /> : null}
                     <p className="prm-eyebrow mb-6 justify-center">A letter, sealed for you</p>
                     <h1 id="prm-gate-title" className="prm-serif prm-gate-title text-[color:var(--prm-ink)]">
-                        {name}, this was made just for you.
+                        {name ? `${name}, this was made just for you.` : 'This was made just for you.'}
                     </h1>
                     <p className="prm-lead mx-auto mt-5 max-w-md">
-                        {sender} wrote you something. Find a quiet minute, then break the seal.
+                        {sender ? `${sender} wrote you something. ` : ''}Find a quiet minute, then break the seal.
                     </p>
                     <div className="mt-10 flex flex-col items-center sm:mt-12">
                         {seal || (

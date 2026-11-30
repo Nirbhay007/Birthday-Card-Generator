@@ -53,7 +53,11 @@ export function formatMoney(amount, currency) {
     return formatMinor(n, code === 'USD' ? 'USD' : 'INR');
 }
 
-export function formatDate(value, { withYear = true } = {}) {
+/**
+ * '1 December 2026'. Date-only values (birthdays) are stored at UTC midnight,
+ * so UTC is the default; an instant such as paidAt passes the buyer's zone.
+ */
+export function formatDate(value, { withYear = true, timeZone = 'UTC' } = {}) {
     if (!value) return '';
     const date = value instanceof Date ? value : new Date(value);
     if (Number.isNaN(date.getTime())) return '';
@@ -62,7 +66,7 @@ export function formatDate(value, { withYear = true } = {}) {
             day: 'numeric',
             month: 'long',
             ...(withYear ? { year: 'numeric' } : {}),
-            timeZone: 'UTC',
+            timeZone,
         }).format(date);
     } catch {
         return '';
@@ -260,6 +264,8 @@ function receiptCopy({ tier, name, fromPlanName }) {
  *
  * cardUrl: the card link (Premiere receipts pass /b/{id}?vip=1).
  * contributorUrl: /b/{id}/add for group cards.
+ * editLink: the universe's owner edit link (magic link + &edit=1), for the
+ *   buyer only: it reopens the studio for the same recipient on any device.
  * fromPlan: 'vip' | 'premiere' for pay-the-difference upgrades.
  */
 export function renderReceiptEmail({
@@ -273,15 +279,19 @@ export function renderReceiptEmail({
     cardUrl = '',
     contributorUrl = '',
     magicLink = '',
+    editLink = '',
     supportUrl = '',
     fromPlan = null,
 } = {}) {
     const safeTier = TIERS[tier] ? tier : 'universe';
     const isCard = !!TIERS[safeTier].plan;
     const isGroup = safeTier === 'group_card';
+    const ownerEdit = !isCard && magicLink && editLink ? editLink : '';
     const name = String(recipientName || '').trim();
     const money = formatMoney(amount, currency);
-    const date = formatDate(paidAt);
+    // Rupee buyers pay in India: a 1:30 AM IST payment is dated that day, not
+    // the UTC day before. Other currencies keep UTC.
+    const date = formatDate(paidAt, { timeZone: String(currency).toUpperCase() === 'INR' ? 'Asia/Kolkata' : 'UTC' });
     const planName = planNameFor(safeTier);
     const fromPlanName = fromPlan && PLANS[fromPlan] ? PLANS[fromPlan].name : '';
     const copy = receiptCopy({ tier: safeTier, name, fromPlanName });
@@ -312,6 +322,8 @@ export function renderReceiptEmail({
           ${secondary}
           ${isGroup && contributorUrl ? linkBox('Contributor link · share with the group', contributorUrl) : ''}
           ${!isCard && magicLink ? linkBox('Your magic link', magicLink, { gold: true }) : ''}
+          ${ownerEdit ? `<p style="margin:12px 0 0;">${button(ownerEdit, 'Edit your universe', { secondary: true })}</p>` : ''}
+          ${ownerEdit ? paragraph('Keep the edit link for yourself: it reopens your studio on any phone. Send them the magic link above.', { size: 13, color: SUBTLE, top: 8 }) : ''}
           ${checklist(copy.listTitle, copy.list)}
           ${detailsTable(details)}
           ${paragraph('One-time payment. No subscription, no recurring charge, no account needed.', { size: 13, color: SUBTLE, top: 18 })}
@@ -338,6 +350,7 @@ export function renderReceiptEmail({
     if (primaryLink) textLines.push(`${copy.cta}: ${primaryLink}`);
     if (isGroup && cardUrl && contributorUrl) textLines.push(`Open the card: ${cardUrl}`);
     if (!isCard && magicLink) textLines.push(`Magic link: ${magicLink}`);
+    if (ownerEdit) textLines.push(`Edit your universe (keep this one for yourself): ${ownerEdit}`);
     if (copy.list.length) {
         textLines.push('', `${copy.listTitle}:`, ...copy.list.map((item) => `- ${item}`));
     }

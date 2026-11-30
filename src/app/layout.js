@@ -6,7 +6,7 @@ import { getWebSiteSchema, getOrganizationSchema, getWebApplicationSchema, seria
 
 import HydrationMarker from "@/components/HydrationMarker";
 import AttributionCapture from "@/components/AttributionCapture";
-import { Toaster } from "@/components/ui/toast";
+import ToasterLazy from "@/components/ui/ToasterLazy";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
 
@@ -84,17 +84,10 @@ export const metadata = {
     shortcut: "/icon.svg",
     apple: "/icon.svg",
   },
-  alternates: {
-    canonical: "/",
-    // Self-referential hreflang only on the homepage. Subpages set their own
-    // canonicals; emitting root hreflang globally would point every page's
-    // alternates at "/" which conflicts with their canonicals.
-    languages: {
-      'en-IN': '/',
-      'en': '/',
-      'x-default': '/',
-    },
-  },
+  // No `alternates` here: the root layout's metadata is inherited by every
+  // route, so a page without its own canonical (404s, /unsubscribe) would
+  // canonicalize to the homepage. The homepage sets its canonical and
+  // hreflang in page.js.
   openGraph: {
     title: "BirthdayGen | Free Birthday Website Maker",
     description: "Design a beautiful, personalized birthday website with custom message, music, photos, and virtual candles. Free, no signup.",
@@ -118,6 +111,8 @@ export const metadata = {
     creator: "@birthdaygen",
     images: ["/api/og?name=Friend&theme=fun"],
   },
+  // Inherited by every page that does not set its own (hubs, /premium), so
+  // they keep the large-image-preview directive.
   robots: {
     index: true,
     follow: true,
@@ -184,13 +179,21 @@ export default function RootLayout({ children }) {
               src={`https://www.googletagmanager.com/gtag/js?id=${process.env.NEXT_PUBLIC_GA_ID}`}
               strategy="afterInteractive"
             />
+            {/* Page URLs only, never the query string: /premium links carry
+                the unlock key, names and the letter itself, and a card's
+                address bar can hold one-shot flags. The referrer is cut to
+                its origin for the same reason. */}
             <Script id="google-analytics" strategy="afterInteractive">
               {`
                 window.dataLayer = window.dataLayer || [];
                 function gtag(){dataLayer.push(arguments);}
                 gtag('js', new Date());
+                var bgenRef = '';
+                try { bgenRef = document.referrer ? new URL(document.referrer).origin + '/' : ''; } catch (e) {}
                 gtag('config', '${process.env.NEXT_PUBLIC_GA_ID}', {
-                  page_path: window.location.pathname,
+                  page_location: location.origin + location.pathname,
+                  page_referrer: bgenRef,
+                  send_page_view: true,
                 });
               `}
             </Script>
@@ -204,7 +207,7 @@ export default function RootLayout({ children }) {
           data-cf-beacon='{"token": "59ceaa3fbfc34f339c861188d2d6a2a7"}'
         />
 
-        <Toaster />
+        <ToasterLazy />
       </body>
     </html>
   );

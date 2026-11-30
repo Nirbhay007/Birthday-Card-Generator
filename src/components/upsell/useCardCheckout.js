@@ -19,25 +19,36 @@ import { toast } from '@/components/ui/toast';
 /**
  * One checkout implementation for every plan button in the post-create sheet.
  *
- * States: idle → creating → checkout → verifying → success | failed | pending
+ * States: idle → creating → checkout → verifying → success | failed | pending | stuck
  *   - creating / checkout / verifying: every plan button is disabled (fixes the
  *     old double-order bug); the active button shows a FlameSpinner.
- *   - pending: money may have moved (UPI round-trip, VERIFY_UNKNOWN, a grant
- *     that has not landed yet). We never invite a retry here; we keep checking.
+ *   - pending: Razorpay said the payment went through, but the upgrade has not
+ *     switched on yet (verify hiccup, VERIFY_UNKNOWN, a grant still landing).
+ *     We never invite a retry here; we poll the order status, which also
+ *     retries the grant server-side.
+ *   - stuck: still not switched on after that polling. Shows the payment ID
+ *     and support; plan buttons stay locked (money moved), View card works.
  *
- * Storage contracts kept: localStorage bgen_pending_vip_<id> (UPI recovery),
- * sessionStorage bgen_vip_<id>, bgen_owner_<id>; window bgen:vip_activated
- * now carries { track, cardId, plan }.
+ * One order per plan: a retry for the same plan (after closing Razorpay, a
+ * decline, a reload) reopens the same unpaid order instead of creating a
+ * second one, so a late UPI approval and a retry can never both be charged.
+ * Every order this sheet opened keeps being watched until it settles.
+ *
+ * Storage contracts kept: localStorage bgen_pending_vip_<id> (UPI recovery;
+ * the top level is the latest order { orderId, pollToken, tier, time } and
+ * `orders` lists every recent one), sessionStorage bgen_vip_<id>,
+ * bgen_owner_<id>; window bgen:vip_activated carries { track, cardId, plan }.
  */
 
 export const BUSY_STATES = ['creating', 'checkout', 'verifying'];
-const LOCKED_STATES = [...BUSY_STATES, 'pending'];
-const GRACE_MS = 15_000; // UPI apps often confirm a few seconds after the modal closes
+const LOCKED_STATES = [...BUSY_STATES, 'pending', 'stuck'];
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const POLL_INTERVAL_MS = 3000;
+const MAX_PENDING_ORDERS = 6;
 
-export const PENDING_COPY = 'If money left your account, your upgrade turns on by itself. You can close this; we keep checking.';
+export const PENDING_COPY = 'Payment received by Razorpay. Switching your upgrade on…';
 export const GRANTING_COPY = 'Payment received. Switching it on…';
+export const DISMISSED_NOTICE = 'Checkout closed. Nothing is charged unless you finished paying. If you approved it in your UPI app, it switches on here by itself.';
 
 /** Per-card analytics path: '/b/[id]' plus a plan hash for plan events. */
 export function planPath(plan) {
@@ -91,6 +102,7 @@ export async function fetchOwnerCard(cardId) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const regionOfCurrency = (currency) => (String(currency || '').toUpperCase() === 'INR' ? 'IN' : 'INTL');
 
 function cleanReason(err) {
     const raw = String(err?.razorpay?.description || err?.message || 'Payment failed')
@@ -101,20 +113,105 @@ function cleanReason(err) {
     return raw || 'Payment failed';
 }
 
-function markOwnerPaid(cardId) {
+/* ── Pending orders (localStorage bgen_pending_vip_<id>) ─────────────────── */
+
+function pendingKey(cardId) {
+    return `bgen_pending_vip_${cardId}`;
+}
+
+/** Every recent order for this card, newest first. */
+export function readPendingOrders(cardId) {
+    if (!cardId || typeof window === 'undefined') return [];
+    let raw = null;
     try {
-        window.localStorage.setItem(`bgen_owner_${cardId}`, '1');
-        window.sessionStorage.setItem(`bgen_vip_${cardId}`, '1');
-        window.localStorage.removeItem(`bgen_pending_vip_${cardId}`);
+        raw = JSON.parse(window.localStorage.getItem(pendingKey(cardId)) || 'null');
+    } catch {
+        return [];
+    }
+    if (!raw || typeof raw !== 'object') return [];
+    const list = Array.isArray(raw.orders) && raw.orders.length ? raw.orders : [raw];
+    const now = Date.now();
+    return list.filter((o) => o && typeof o.orderId === 'string' && typeof o.pollToken === 'string' && o.pollToken
+        && now - (Number(o.time) || 0) <= PENDING_TTL_MS);
+}
+
+function writePendingOrders(cardId, orders) {
+    try {
+        const list = orders.slice(0, MAX_PENDING_ORDERS);
+        if (!list.length) {
+            window.localStorage.removeItem(pendingKey(cardId));
+            return;
+        }
+        const [latest] = list;
+        // Top level stays the latest order: the card page reads it as-is.
+        window.localStorage.setItem(pendingKey(cardId), JSON.stringify({
+            orderId: latest.orderId,
+            pollToken: latest.pollToken,
+            tier: latest.tier,
+            time: latest.time,
+            orders: list,
+        }));
     } catch { }
 }
 
-const IDLE = { state: 'idle', tier: null, error: null, notice: null, pendingCopy: null, returnWait: false, granted: null, testMode: false };
+function rememberOrder(cardId, entry) {
+    const others = readPendingOrders(cardId).filter((o) => o.orderId !== entry.orderId);
+    writePendingOrders(cardId, [entry, ...others]);
+}
+
+/** One status read (the route also retries a grant that has not landed). → { paid, plan } | null */
+async function readOrderStatus(order) {
+    if (!order?.orderId || !order?.pollToken) return null;
+    try {
+        const res = await fetch(`/api/premium/order/status?orderId=${encodeURIComponent(order.orderId)}&token=${encodeURIComponent(order.pollToken)}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        return data && typeof data === 'object' ? data : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Can this saved order be reopened as-is? Asks /api/premium/order/resume
+ * (same pollToken). → { paid } | { reusable, order, keyId } | null
+ */
+async function checkSavedOrder(saved, { cardId, tier, region }) {
+    try {
+        const res = await fetch(`/api/premium/order/resume?orderId=${encodeURIComponent(saved.orderId)}&rt=${encodeURIComponent(saved.pollToken)}`, { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (!data?.success) return null;
+        if (data.paid) return { paid: true };
+        const o = data.order || {};
+        if (!data.keyId || o.tier !== tier || (o.pageId && o.pageId !== cardId) || o.included || o.repriced) return null;
+        if (regionOfCurrency(o.currency) !== region || !(Number(o.amount) > 0)) return null;
+        return {
+            reusable: true,
+            keyId: data.keyId,
+            order: { orderId: saved.orderId, amount: o.amount, currency: o.currency, pollToken: saved.pollToken, tier },
+        };
+    } catch {
+        return null;
+    }
+}
+
+function markOwnerPaid(cardId) {
+    try {
+        // Only the browser that made the card (it holds the edit token) is
+        // the owner. A buyer paying from a recovery link on another device
+        // gets the paid card, not creator controls that would 403.
+        if (readEditToken(cardId)) window.localStorage.setItem(`bgen_owner_${cardId}`, '1');
+        window.sessionStorage.setItem(`bgen_vip_${cardId}`, '1');
+        window.localStorage.removeItem(pendingKey(cardId));
+    } catch { }
+}
+
+const IDLE = { state: 'idle', tier: null, error: null, notice: null, pendingCopy: null, returnWait: false, granted: null, testMode: false, paymentId: null };
 
 /**
  * useCardCheckout({ cardId, currentPlan, region, originalMusic, buyerNameFallback, getContact, onSuccess, onPlanSync })
  *
- * → { state, tier, error, notice, pendingCopy, returnWait, granted, emailError, busy, locked,
+ * → { state, tier, error, notice, pendingCopy, returnWait, granted, paymentId, emailError, busy, locked,
  *     start(tierId), resume(resumeInfo), dismissError() }
  *
  * getContact() returns the buyer's own receipt details { name, email, phone }
@@ -130,9 +227,11 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
     });
     const stateRef = useRef('idle');
     const tierRef = useRef(null);
-    const bgAbortRef = useRef(null);
+    // orderId → { abort, paid: Promise<status|null> } for every order still being watched.
+    const watchersRef = useRef(new Map());
     const runIdRef = useRef(0);
     const returnTrackedRef = useRef(-1);
+    const latePaidRef = useRef(null);
 
     const patch = useCallback((next) => {
         // Mirror the state into the refs right away: a state updater may run
@@ -150,10 +249,24 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         });
     }, []);
 
+    const stopWatching = useCallback((orderId) => {
+        const map = watchersRef.current;
+        if (orderId) {
+            map.get(orderId)?.abort.abort();
+            map.delete(orderId);
+            return;
+        }
+        map.forEach((w) => w.abort.abort());
+        map.clear();
+    }, []);
+
     const succeed = useCallback((plan, { testMode = false, tier = null } = {}) => {
+        if (stateRef.current === 'success') return;
         const { cardId: id, originalMusic: music, onSuccess: done } = latest.current;
         const granted = PLAN_RANK[plan] > 0 ? plan : TIER_TO_PLAN[tier] || 'vip';
-        bgAbortRef.current?.abort();
+        runIdRef.current += 1; // any run still in flight is over
+        stopWatching();
+        latePaidRef.current = null;
         markOwnerPaid(id);
         try {
             window.dispatchEvent(new CustomEvent('bgen:vip_activated', {
@@ -165,12 +278,17 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         if (granted === 'group') track('group_card_success', { path: planPath('group') });
         patch({ ...IDLE, state: 'success', tier: tier || PLAN_TO_TIER[granted], granted, testMode });
         done?.(granted, { testMode });
-    }, [patch]);
+    }, [patch, stopWatching]);
 
-    /** Poll the card until its plan reaches `target` (grant landed). */
-    const waitForPlan = useCallback(async (target, { attempts = 20, signal } = {}) => {
+    /**
+     * Poll until the card's plan reaches `target`: the order status first
+     * (it retries a grant that has not landed), the card itself as a backup.
+     */
+    const waitForGrant = useCallback(async (order, target, { attempts = 20, runId } = {}) => {
         for (let i = 0; i < attempts; i++) {
-            if (signal?.aborted) return false;
+            if (runId !== undefined && runId !== runIdRef.current) return false;
+            const st = await readOrderStatus(order);
+            if (st?.paid && PLAN_RANK[st.plan] >= PLAN_RANK[target]) return true;
             const data = await fetchOwnerCard(latest.current.cardId);
             if (data && PLAN_RANK[data.plan] >= PLAN_RANK[target]) return true;
             await sleep(POLL_INTERVAL_MS);
@@ -178,10 +296,83 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         return false;
     }, []);
 
-    /** After the Razorpay modal returns a payment: verify, then celebrate. */
-    const verifyAndFinish = useCallback(async (resp, tier, runId) => {
+    /**
+     * Money moved but the upgrade may not be on yet: poll the order (which
+     * retries the grant), then celebrate, or say plainly that it is stuck
+     * (payment ID + support; the order stays saved for a reload) and keep
+     * checking quietly.
+     */
+    const confirmGrant = useCallback(async (order, tier, runId, { paymentId = null, copy = GRANTING_COPY, attempts = 20 } = {}) => {
         const target = TIER_TO_PLAN[tier];
-        patch({ state: 'verifying', returnWait: false });
+        patch({ ...IDLE, state: 'pending', tier, pendingCopy: copy, paymentId });
+        const ok = await waitForGrant(order, target, { attempts, runId });
+        if (runId !== runIdRef.current) return;
+        if (ok) {
+            succeed(target, { tier });
+            return;
+        }
+        track('upgrade_order_failed', { path: planPath(target) });
+        patch((prev) => ({ ...prev, state: 'stuck', pendingCopy: null, paymentId: paymentId || prev.paymentId }));
+        const late = await waitForGrant(order, target, { attempts: 40, runId });
+        if (late && runId === runIdRef.current) succeed(target, { tier });
+    }, [patch, succeed, waitForGrant]);
+
+    /** The order status says paid: celebrate when the plan is on, else confirm the grant. */
+    const handlePaid = useCallback((result, order, tier, runId) => {
+        const target = TIER_TO_PLAN[tier];
+        if (result?.plan && PLAN_RANK[result.plan] >= PLAN_RANK[target]) {
+            succeed(target, { tier });
+            return;
+        }
+        confirmGrant(order, tier, runId);
+    }, [confirmGrant, succeed]);
+
+    /** A watched order was paid while this sheet was doing something else. */
+    const onLatePaid = useCallback((tier, result, order) => {
+        if (BUSY_STATES.includes(stateRef.current)) {
+            // Another checkout is open: handle it once that one settles.
+            latePaidRef.current = { tier, result, order };
+            const target = TIER_TO_PLAN[tier];
+            if (result?.plan && PLAN_RANK[result.plan] >= PLAN_RANK[target]) latest.current.onPlanSync?.(target);
+            return;
+        }
+        handlePaid(result, order, tier, ++runIdRef.current);
+    }, [handlePaid]);
+
+    /** Watch an order until it is paid (→ onLatePaid unless the caller handles it) or polling ends. */
+    const watchOrder = useCallback((order, tier) => {
+        const map = watchersRef.current;
+        if (!order?.orderId || !order.pollToken) return { paid: Promise.resolve(null) };
+        const existing = map.get(order.orderId);
+        if (existing) return existing;
+        const abort = new AbortController();
+        const paid = pollOrderStatus(order.orderId, { token: order.pollToken, signal: abort.signal, maxAttempts: 120, intervalMs: POLL_INTERVAL_MS })
+            .then((r) => (r?.paid ? r : null), () => null);
+        // claimed: an open checkout run handles this order's outcome itself.
+        const entry = { abort, paid, tier, claimed: false, result: null };
+        map.set(order.orderId, entry);
+        paid.then((r) => {
+            entry.result = r;
+            if (map.get(order.orderId) !== entry) return;
+            map.delete(order.orderId);
+            if (r && !entry.claimed && !abort.signal.aborted) onLatePaid(tier, r, order);
+        });
+        return entry;
+    }, [onLatePaid]);
+
+    /** After a run ends without success: a payment that landed meanwhile still celebrates. */
+    const settleLatePaid = useCallback(() => {
+        const late = latePaidRef.current;
+        if (!late) return false;
+        latePaidRef.current = null;
+        handlePaid(late.result, late.order, late.tier, ++runIdRef.current);
+        return true;
+    }, [handlePaid]);
+
+    /** After the Razorpay modal returns a payment: verify, then celebrate. */
+    const verifyAndFinish = useCallback(async (resp, tier, runId, order) => {
+        const paymentId = typeof resp?.razorpay_payment_id === 'string' ? resp.razorpay_payment_id.slice(0, 40) : null;
+        patch({ state: 'verifying', returnWait: false, paymentId });
         try {
             const res = await verifyPremiumPayment({
                 provider: 'razorpay',
@@ -193,52 +384,40 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
             });
             if (runId !== runIdRef.current) return;
             if (res?.grantFailed) {
-                patch({ state: 'pending', pendingCopy: GRANTING_COPY });
-                const ok = await waitForPlan(target);
-                if (runId !== runIdRef.current) return;
-                if (ok) succeed(target, { tier });
-                else patch({ state: 'pending', pendingCopy: PENDING_COPY });
+                await confirmGrant(order, tier, runId, { paymentId, copy: GRANTING_COPY });
                 return;
             }
-            succeed(res?.plan || target, { tier });
+            succeed(res?.plan || TIER_TO_PLAN[tier], { tier });
         } catch {
             // The payment may have gone through (VERIFY_UNKNOWN, or a server
-            // hiccup after Razorpay said yes). Never invite a retry: keep
-            // checking the order and the card instead.
+            // hiccup after Razorpay said yes). Never invite a retry: check the
+            // order (which retries the grant) and the card instead.
             if (runId !== runIdRef.current) return;
-            track('upgrade_order_failed', { path: planPath(target) });
-            patch({ state: 'pending', pendingCopy: PENDING_COPY });
-            const ok = await waitForPlan(target, { attempts: 40 });
-            if (runId !== runIdRef.current) return;
-            if (ok) succeed(target, { tier });
+            await confirmGrant(order, tier, runId, { paymentId, copy: PENDING_COPY });
         }
-    }, [patch, succeed, waitForPlan]);
+    }, [confirmGrant, patch, succeed]);
 
-    /** Open Razorpay for an order we already have (new or resumed). */
+    /** Open Razorpay for an order we already have (new, reused or resumed). */
     const runCheckout = useCallback(async ({ order, keyId, tier, contact, orderRegion, runId }) => {
         const id = latest.current.cardId;
         const target = TIER_TO_PLAN[tier];
 
-        try {
-            window.localStorage.setItem(`bgen_pending_vip_${id}`, JSON.stringify({
-                orderId: order.orderId,
-                pollToken: order.pollToken,
-                tier,
-                time: Date.now(),
-            }));
-        } catch { }
+        rememberOrder(id, {
+            orderId: order.orderId,
+            pollToken: order.pollToken,
+            tier,
+            time: Date.now(),
+            region: orderRegion,
+        });
 
-        patch({ state: 'checkout', tier, error: null, notice: null, pendingCopy: null, returnWait: false });
+        patch({ state: 'checkout', tier, error: null, notice: null, pendingCopy: null, returnWait: false, paymentId: null });
 
         // Background poll: mobile browsers often kill the Razorpay callback
-        // while the buyer approves the payment in their UPI app.
-        bgAbortRef.current?.abort();
-        const abort = new AbortController();
-        bgAbortRef.current = abort;
-        const poll = order.pollToken
-            ? pollOrderStatus(order.orderId, { token: order.pollToken, signal: abort.signal, maxAttempts: 120, intervalMs: POLL_INTERVAL_MS })
-            : Promise.resolve(null);
-        const pollPaid = poll.then((r) => (r?.paid ? { kind: 'paid' } : new Promise(() => { })));
+        // while the buyer approves the payment in their UPI app. Earlier
+        // orders keep their own watchers.
+        const watch = watchOrder(order, tier);
+        watch.claimed = true;
+        const pollPaid = watch.paid.then((r) => (r ? { kind: 'paid', result: r } : new Promise(() => { })));
 
         const modal = openRazorpayCheckout({
             order,
@@ -253,49 +432,49 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
 
         const first = await Promise.race([modal, pollPaid]);
         if (runId !== runIdRef.current) return;
+        if (first.kind === 'paid') {
+            // The order status won the race: keep the payment ID from the
+            // modal for the support line, should it still arrive.
+            modal.then((m) => {
+                const pid = m.kind === 'resp' && typeof m.resp?.razorpay_payment_id === 'string' ? m.resp.razorpay_payment_id.slice(0, 40) : null;
+                if (pid) patch((prev) => ((prev.state === 'pending' || prev.state === 'stuck') && !prev.paymentId ? { ...prev, paymentId: pid } : prev));
+            });
+        }
 
         if (first.kind === 'paid') {
-            abort.abort();
-            succeed(target, { tier });
+            handlePaid(first.result, order, tier, runId);
             return;
         }
         if (first.kind === 'resp') {
-            abort.abort();
-            await verifyAndFinish(first.resp, tier, runId);
+            stopWatching(order.orderId);
+            await verifyAndFinish(first.resp, tier, runId, order);
             return;
         }
 
         const err = first.err;
         if (err?.code === 'DISMISSED') {
-            // The modal closed without a callback. Give a UPI payment the
-            // grace window to land before handing the buttons back.
-            patch({ state: 'pending', pendingCopy: PENDING_COPY, returnWait: false });
-            const graced = await Promise.race([pollPaid, sleep(GRACE_MS).then(() => ({ kind: 'timeout' }))]);
-            if (runId !== runIdRef.current) return;
-            if (graced.kind === 'paid') {
-                abort.abort();
-                succeed(target, { tier });
+            // Most people close the modal to change their mind: hand the
+            // buttons straight back. The order stays watched (a UPI approval
+            // can land minutes later and still celebrates), and a retry for
+            // this plan reopens this same order instead of making a second.
+            track('upgrade_order_failed', { path: planPath(target) });
+            patch({ ...IDLE, tier, notice: DISMISSED_NOTICE });
+            watch.claimed = false;
+            if (watch.result?.paid) {
+                handlePaid(watch.result, order, tier, runId);
                 return;
             }
-            track('upgrade_order_failed', { path: planPath(target) });
-            patch({
-                ...IDLE,
-                tier,
-                notice: 'Checkout closed. If you paid in your UPI app, your upgrade switches on by itself in a minute or two.',
-            });
-            // Keep checking quietly: a late UPI confirmation still celebrates.
-            pollPaid.then(() => {
-                if (runId === runIdRef.current && stateRef.current === 'idle') succeed(target, { tier });
-            });
+            settleLatePaid();
             return;
         }
 
         // An explicit decline or a checkout that never loaded: nothing moved.
-        abort.abort();
+        // The order stays saved, so Try again reopens it.
+        stopWatching(order.orderId);
         track('upgrade_order_failed', { path: planPath(target) });
-        try { window.localStorage.removeItem(`bgen_pending_vip_${id}`); } catch { }
         patch({ ...IDLE, state: 'failed', tier, error: { reason: cleanReason(err), charged: false } });
-    }, [patch, succeed, verifyAndFinish]);
+        settleLatePaid();
+    }, [handlePaid, patch, settleLatePaid, stopWatching, verifyAndFinish, watchOrder]);
 
     const readContact = useCallback(() => {
         const raw = latest.current.getContact?.() || {};
@@ -321,6 +500,26 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
 
         const runId = ++runIdRef.current;
         patch({ ...IDLE, state: 'creating', tier });
+
+        // 1. An unpaid order for this plan from the last 30 minutes: never
+        //    make a second one. Paid already → celebrate; else reopen it.
+        const saved = readPendingOrders(id).find((o) => o.tier === tier && (!o.region || o.region === rgn));
+        if (saved) {
+            const check = await checkSavedOrder(saved, { cardId: id, tier, region: rgn });
+            if (runId !== runIdRef.current) return;
+            if (check?.paid) {
+                // The status read also switches on a grant that has not landed.
+                const st = await readOrderStatus(saved);
+                if (runId !== runIdRef.current) return;
+                handlePaid(st?.paid ? st : null, saved, tier, runId);
+                return;
+            }
+            if (check?.reusable) {
+                await runCheckout({ order: check.order, keyId: check.keyId, tier, contact, orderRegion: rgn, runId });
+                return;
+            }
+            // Not reusable (repriced, refunded, region switched): a fresh order.
+        }
 
         let order;
         try {
@@ -353,7 +552,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         }
         if (runId !== runIdRef.current) return;
         await runCheckout({ order, keyId: order.keyId, tier, contact, orderRegion: rgn, runId });
-    }, [patch, readContact, runCheckout, succeed]);
+    }, [handlePaid, patch, readContact, runCheckout, succeed]);
 
     /** Reopen the exact unpaid order from a recovery link (same Razorpay amount). */
     const resume = useCallback(async (info) => {
@@ -375,7 +574,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
             keyId: info.keyId,
             tier,
             contact,
-            orderRegion: info.currency === 'INR' ? 'IN' : 'INTL',
+            orderRegion: regionOfCurrency(info.currency),
         });
     }, [readContact, runCheckout]);
 
@@ -400,30 +599,27 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
     useEffect(() => {
         if (!cardId) return undefined;
         let alive = true;
-        let pending = null;
-        try {
-            pending = JSON.parse(window.localStorage.getItem(`bgen_pending_vip_${cardId}`) || 'null');
-        } catch { }
-        if (!pending?.orderId || !pending?.pollToken) return undefined;
-        if (Date.now() - (Number(pending.time) || 0) > PENDING_TTL_MS) {
-            try { window.localStorage.removeItem(`bgen_pending_vip_${cardId}`); } catch { }
-            return undefined;
-        }
-        fetch(`/api/premium/order/status?orderId=${encodeURIComponent(pending.orderId)}&token=${encodeURIComponent(pending.pollToken)}`)
-            .then((r) => r.json())
-            .then((data) => {
-                if (!alive || !data?.paid || stateRef.current === 'success') return;
-                succeed(TIER_TO_PLAN[pending.tier] || 'vip', { tier: pending.tier });
-            })
-            .catch(() => { });
+        const orders = readPendingOrders(cardId);
+        writePendingOrders(cardId, orders); // drops the expired ones
+        if (!orders.length) return undefined;
+        (async () => {
+            for (const order of orders) {
+                const data = await readOrderStatus(order);
+                if (!alive) return;
+                if (data?.paid) {
+                    if (stateRef.current === 'idle' && TIER_TO_PLAN[order.tier]) handlePaid(data, order, order.tier, ++runIdRef.current);
+                    return;
+                }
+            }
+        })();
         return () => { alive = false; };
-    }, [cardId, succeed]);
+    }, [cardId, handlePaid]);
 
     useEffect(() => () => {
         // Unmount: stop background polling. A payment in flight still lands
         // server-side and is picked up by the pending-order recovery above.
-        bgAbortRef.current?.abort();
-    }, []);
+        stopWatching();
+    }, [stopWatching]);
 
     return {
         ...status,

@@ -12,6 +12,7 @@ import HeroNameForm from '@/components/site/HeroNameForm';
 import HeroStage from '@/components/site/HeroStage';
 import ProofStrip from '@/components/site/ProofStrip';
 import CreateIsland from '@/components/site/CreateIsland';
+import GeneratorSkeleton from '@/components/site/GeneratorSkeleton';
 import ThemesRail from '@/components/site/ThemesRail';
 import JourneyPin from '@/components/site/JourneyPin';
 import PricingLadder from '@/components/site/PricingLadder';
@@ -22,11 +23,24 @@ import StickyCreateBar from '@/components/site/StickyCreateBar';
 import InViewMark from '@/components/site/InViewMark';
 import { cn } from '@/lib/utils';
 import { getSoftwareApplicationSchema, getFAQSchema, getHowToSchema, getVideoObjectSchema, serializeJsonLd } from '@/lib/seo';
-import { COUNTS, PLANS, PREMIERE_ENABLED, REFUND_POLICY, priceOf } from '@/lib/pricing';
+import { COUNTS, PLANS, PREMIERE_ENABLED, REFUND_LIVE, REFUND_POLICY, priceOf } from '@/lib/pricing';
 import { WISH_CATEGORIES } from '@/lib/wishesData';
 import styles from './page.module.css';
 
 export const revalidate = 86400;
+
+// The homepage's own canonical and hreflang (deliberately not in the root
+// layout, which every route inherits).
+export const metadata = {
+    alternates: {
+        canonical: '/',
+        languages: {
+            'en-IN': '/',
+            en: '/',
+            'x-default': '/',
+        },
+    },
+};
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
 
@@ -98,7 +112,7 @@ const FAQS = [
         question: 'Are user photos and data private?',
         answer: 'Yes. Your card lives at a private link that is kept out of search engines. Photos are stored in Cloudflare R2, and on free cards they are removed 7 days after the birthday unless the yearly reminder is on. We never sell your data, and payments run through Razorpay.',
     },
-    ...(REFUND_POLICY.enabled
+    ...(REFUND_LIVE
         ? [{
             question: 'What’s your refund policy?',
             answer: `${REFUND_POLICY.line} Read the full refund policy.`,
@@ -216,7 +230,9 @@ export default function Home() {
                                 <h2 id="create-title" className="font-display text-display-l text-balance text-ink">Make their surprise</h2>
                                 <p className="mt-3 text-body-l text-muted text-pretty">Three short steps. Free to make and share, nothing to install.</p>
                             </div>
-                            <CreateIsland />
+                            <CreateIsland>
+                                <GeneratorSkeleton />
+                            </CreateIsland>
                         </div>
                     </section>
 
@@ -227,7 +243,7 @@ export default function Home() {
                     <JourneyPin />
 
                     {/* ── 6. Velvet band: Premiere showcase + pricing room ── */}
-                    <div className={cn('room-velvet text-velvet-ink', styles.velvetBand)}>
+                    <div data-sticky-zone="velvet" className={cn('room-velvet text-velvet-ink', styles.velvetBand)}>
                         {PREMIERE_ENABLED ? <CinemaShowcase /> : null}
                         <PricingLadder />
                     </div>
@@ -264,7 +280,7 @@ export default function Home() {
                                         {[{ fan: '-11deg', fx: '-58px' }, { fan: '11deg', fx: '58px' }, { fan: '0deg', fx: '0px' }].map((f, i) => (
                                             <span key={i} className={styles.fanCard} style={{ '--fan': f.fan, '--fx': f.fx, '--i': i }}>
                                                 <img
-                                                    src="/sample-memory.jpg"
+                                                    src="/sample-memory-240.webp"
                                                     alt=""
                                                     width={84}
                                                     height={84}
@@ -310,7 +326,8 @@ export default function Home() {
                                 {/* Midnight (Premiere) */}
                                 {PREMIERE_ENABLED ? (
                                     <InViewMark as="article" className="room-velvet flex flex-col justify-between gap-6 overflow-hidden rounded-card border border-velvet-line p-6 text-velvet-ink md:col-span-3 lg:col-span-5 lg:p-8">
-                                        <div className="flex items-center gap-5" aria-hidden="true">
+                                        {/* The chip never wraps inside its pill; on narrow phones it drops below the clock instead. */}
+                                        <div className="flex flex-wrap items-center gap-x-5 gap-y-3" aria-hidden="true">
                                             <span className={styles.clock}>
                                                 {[0, 90, 180, 270].map((deg) => (
                                                     <span key={deg} className={styles.tick} style={{ transform: `rotate(${deg}deg)`, transformOrigin: '50% 40px' }} />
@@ -318,7 +335,7 @@ export default function Home() {
                                                 <span className={cn(styles.hand, styles.handHour)} />
                                                 <span className={cn(styles.hand, styles.handMin)} />
                                             </span>
-                                            <span className={cn(styles.delivered, 'inline-flex h-8 items-center gap-1.5 rounded-full bg-gold-400 px-3 text-sm font-semibold text-ink')}>
+                                            <span className={cn(styles.delivered, 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gold-400 px-3 text-sm font-semibold text-ink')}>
                                                 <Check size={14} strokeWidth={2} /> Delivered at 12:00 AM
                                             </span>
                                         </div>
@@ -341,7 +358,7 @@ export default function Home() {
                                     )}
                                 >
                                     <div className={cn(styles.keepsake, 'mx-auto w-[124px] rounded-md border-2 border-gold-600 bg-surface p-2 shadow-soft')} aria-hidden="true">
-                                        <img src="/sample-memory.jpg" alt="" width={104} height={78} loading="lazy" decoding="async" className="block aspect-[4/3] w-full rounded-sm object-cover" />
+                                        <img src="/sample-memory-240.webp" alt="" width={104} height={78} loading="lazy" decoding="async" className="block aspect-[4/3] w-full rounded-sm object-cover" />
                                         <span className="mt-1.5 block text-center font-display text-xs font-bold text-gold-800">Happy Birthday, Ananya</span>
                                     </div>
                                     <div>
@@ -430,7 +447,7 @@ export default function Home() {
                 </main>
             </PageTransition>
 
-            <SiteFooter />
+            <SiteFooter afterVelvet />
             <StickyCreateBar />
         </>
     );

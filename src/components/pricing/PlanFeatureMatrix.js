@@ -48,15 +48,20 @@ function Cell({ value, t }) {
 }
 
 function NewTag({ t }) {
-    return <span className={cn('ml-2 inline-flex rounded-full px-1.5 py-0.5 align-middle text-[11px] font-semibold uppercase tracking-wide', t.newTag)}>New</span>;
+    return <span className={cn('ml-2 inline-flex rounded-full px-1.5 py-0.5 align-middle text-xs font-semibold uppercase tracking-wide', t.newTag)}>New</span>;
 }
 
 /**
  * PlanFeatureMatrix({ tone = 'velvet'|'paper', plans = ['free','vip','premiere','group'], highlight = 'premiere' })
  *
- * Hook-free. A <table> from md; stacked per-plan lists below md (wide tables
- * become stacked cards on phones). Driven by FEATURE_MATRIX in pricing.js.
- * Premiere is dropped automatically when PREMIERE_ENABLED is false.
+ * Hook-free. A <table> from md; below md (wide tables become stacked cards
+ * on phones) one card per plan that lists only what it adds: the first plan
+ * lists what it includes, every later one starts with "Everything in
+ * {previous}, plus:" and then the rows whose value differs from the previous
+ * plan. So each feature (and its NEW tag) appears once, in the plan that
+ * introduces it, the way the plan cards already read.
+ * Driven by FEATURE_MATRIX in pricing.js. Premiere is dropped automatically
+ * when PREMIERE_ENABLED is false.
  */
 export default function PlanFeatureMatrix({ tone = 'velvet', plans = ['free', 'vip', 'premiere', 'group'], highlight = 'premiere', className }) {
     const t = TONES[tone] || TONES.velvet;
@@ -98,11 +103,15 @@ export default function PlanFeatureMatrix({ tone = 'velvet', plans = ['free', 'v
             </table>
 
             <div className="flex flex-col gap-4 md:hidden">
-                {cols.map((id) => {
-                    const rows = FEATURE_MATRIX.filter((row) => row[id]);
+                {cols.map((id, i) => {
+                    const prev = i > 0 ? cols[i - 1] : null;
+                    const rows = FEATURE_MATRIX.filter((row) => row[id] && (!prev || row[id] !== row[prev]));
                     return (
                         <section key={id} aria-label={`${PLANS[id].name} includes`} className={cn('p-5', t.card, id === highlight && 'shadow-glow-gold')}>
                             <p className={cn('font-display text-lg font-bold', id === highlight && t.hiHead)}>{PLANS[id].name}</p>
+                            {prev ? (
+                                <p className={cn('mt-1 text-sm font-semibold', t.sub)}>Everything in {PLANS[prev].name}, plus:</p>
+                            ) : null}
                             <ul className="mt-3 flex flex-col gap-2">
                                 {rows.map((row) => (
                                     <li key={row.id} className="flex items-start gap-2.5 text-[15px] leading-snug">

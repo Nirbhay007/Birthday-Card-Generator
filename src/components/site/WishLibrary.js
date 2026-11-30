@@ -26,6 +26,27 @@ function sampleLine(cat) {
  * collections as rich cards, a chip row with every other collection, and the
  * milestone-age chips. Counts and the age range are derived from the data.
  */
+/**
+ * Split the chips into three consecutive rows of near-equal width (the
+ * split that minimises the widest row, by an estimate of each chip's width:
+ * 14px text, 16px side padding, 8px gap), so on phones each row packs
+ * tightly instead of sharing grid columns sized by the widest chip.
+ */
+function chipRows(list) {
+    const widths = list.map((c) => Array.from(c.navTitle || '').length * 7.25 + 42);
+    const sum = (a, b) => widths.slice(a, b).reduce((t, w) => t + w, 0);
+    const n = list.length;
+    if (n < 3) return [list];
+    let best = null;
+    for (let i = 1; i < n - 1; i++) {
+        for (let j = i + 1; j < n; j++) {
+            const widest = Math.max(sum(0, i), sum(i, j), sum(j, n));
+            if (!best || widest < best.widest) best = { i, j, widest };
+        }
+    }
+    return [list.slice(0, best.i), list.slice(best.i, best.j), list.slice(best.j)];
+}
+
 export default function WishLibrary() {
     const bySlug = new Map(WISH_CATEGORIES.map((c) => [c.slug, c]));
     const featured = FEATURED.map((f) => ({ ...f, cat: bySlug.get(f.slug) })).filter((f) => f.cat);
@@ -78,18 +99,28 @@ export default function WishLibrary() {
                         <h3 className="font-display text-xl font-bold tracking-[-0.01em] text-ink">All {WISH_CATEGORIES.length} collections</h3>
                         <p className="text-sm text-subtle sm:hidden">Swipe for more</p>
                     </div>
-                    <ul className="no-scrollbar -mx-4 mt-4 grid auto-cols-max grid-flow-col grid-rows-3 gap-2 overflow-x-auto px-4 [mask-image:linear-gradient(to_right,#000_calc(100%-40px),transparent)] sm:mx-0 sm:flex sm:flex-wrap sm:overflow-visible sm:px-0 sm:[mask-image:none]">
-                        {rest.map((c) => (
-                            <li key={c.slug}>
-                                <Link
-                                    href={`/wishes/${c.slug}`}
-                                    className="press inline-flex h-11 items-center rounded-full border border-line bg-surface px-4 text-sm font-medium text-ink transition-colors duration-160 hover:border-brand-300 hover:text-brand-700"
-                                >
-                                    {c.navTitle}
-                                </Link>
-                            </li>
-                        ))}
-                    </ul>
+                    {/* Phones: three tightly packed rows that scroll together
+                        (the end padding is wider than the 40px edge fade, so
+                        the last chip is crisp at the end). From sm the rows
+                        dissolve (display: contents) into one wrapping list. */}
+                    <div className="no-scrollbar -mx-4 mt-4 overflow-x-auto [mask-image:linear-gradient(to_right,#000_calc(100%-40px),transparent)] sm:mx-0 sm:overflow-visible sm:[mask-image:none]">
+                        <div className="flex w-max flex-col gap-2 pl-4 pr-12 sm:w-auto sm:flex-row sm:flex-wrap sm:px-0">
+                            {chipRows(rest).map((row) => (
+                                <ul key={row[0].slug} className="flex gap-2 sm:contents">
+                                    {row.map((c) => (
+                                        <li key={c.slug}>
+                                            <Link
+                                                href={`/wishes/${c.slug}`}
+                                                className="press inline-flex h-11 items-center whitespace-nowrap rounded-full border border-line bg-surface px-4 text-sm font-medium text-ink transition-colors duration-160 hover:border-brand-300 hover:text-brand-700"
+                                            >
+                                                {c.navTitle}
+                                            </Link>
+                                        </li>
+                                    ))}
+                                </ul>
+                            ))}
+                        </div>
+                    </div>
                 </div>
 
                 <div className="mt-12">

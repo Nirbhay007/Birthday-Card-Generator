@@ -1,12 +1,12 @@
-'use client';
-
-import { useEffect, useRef, useState } from 'react';
 import { Heart, Mic } from 'lucide-react';
 import CardPreview from '@/components/card-preview/CardPreview';
 import { cn } from '@/lib/utils';
 import styles from '@/app/page.module.css';
+import JourneyPlayer from './JourneyPlayer';
 
-const PHOTOS = ['/sample-memory.jpg', '/sample-memory.jpg', '/sample-memory.jpg'];
+// A 240px WebP (12 KB): these slots are at most ~120px wide, so the 1024px
+// original (823 KB) was the heaviest asset on the homepage.
+const PHOTOS = ['/sample-memory-240.webp', '/sample-memory-240.webp', '/sample-memory-240.webp'];
 
 const SCENES = [
     {
@@ -71,42 +71,10 @@ const SCENES = [
  * - Phones (motion allowed): an 86vw snap carousel with progress dots.
  * - Reduced motion: static stacked cards.
  * Each scene's mini loop plays only while it is >= 60% visible.
- * No GSAP.
+ * No GSAP. A server component: only JourneyPlayer (the observer that sets
+ * data-playing and lights the progress dots) ships as client JS.
  */
 export default function JourneyPin() {
-    const listRef = useRef(null);
-    const [active, setActive] = useState(0);
-
-    useEffect(() => {
-        const list = listRef.current;
-        if (!list) return undefined;
-        const slides = Array.from(list.children);
-        if (typeof IntersectionObserver !== 'function') {
-            slides.forEach((s) => { s.dataset.playing = 'true'; });
-            return undefined;
-        }
-        // In the md+ sticky stack a later scene covers the earlier ones, which
-        // still count as "visible" to IntersectionObserver. So only the
-        // top-most scene that is >= 60% in view plays its mini loop.
-        const inView = new Set();
-        const io = new IntersectionObserver(
-            (entries) => {
-                for (const e of entries) {
-                    const i = slides.indexOf(e.target);
-                    if (i < 0) continue;
-                    if (e.isIntersecting && e.intersectionRatio >= 0.6) inView.add(i);
-                    else inView.delete(i);
-                }
-                const top = inView.size ? Math.max(...inView) : -1;
-                slides.forEach((s, i) => { s.dataset.playing = i === top ? 'true' : 'false'; });
-                if (top >= 0) setActive(top);
-            },
-            { threshold: [0, 0.6, 1] },
-        );
-        slides.forEach((s) => io.observe(s));
-        return () => io.disconnect();
-    }, []);
-
     return (
         <section id="how-it-works" aria-labelledby="journey-title" className="scroll-mt-20 max-md:scroll-mt-0 py-12 lg:py-16">
             <div className="mx-auto mb-8 max-w-6xl px-4 sm:px-6 lg:mb-12">
@@ -120,7 +88,7 @@ export default function JourneyPin() {
                 </div>
             </div>
 
-            <ol ref={listRef} className={styles.journey}>
+            <ol id="journey-list" className={styles.journey}>
                 {SCENES.map((scene) => (
                     <li key={scene.id} className={styles.slide} data-playing="false">
                         <div className={styles.scene}>
@@ -139,11 +107,7 @@ export default function JourneyPin() {
                 ))}
             </ol>
 
-            <div className={styles.journeyDots} aria-hidden="true">
-                {SCENES.map((scene, i) => (
-                    <span key={scene.id} className={styles.journeyDot} data-on={i === active ? 'true' : 'false'} />
-                ))}
-            </div>
+            <JourneyPlayer listId="journey-list" count={SCENES.length} />
         </section>
     );
 }

@@ -8,7 +8,7 @@
  * Every storage call is wrapped: Safari private mode and locked-down WebViews
  * throw on sessionStorage access.
  */
-import { prefersReducedMotion } from './motion';
+import { prefersReducedMotion } from './reducedMotion';
 
 export const PREFILL_KEY = 'bgen-prefill'; // sessionStorage JSON
 export const PREFILL_EVENT = 'bgen:prefill'; // window CustomEvent, detail = merged prefill object

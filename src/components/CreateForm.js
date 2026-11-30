@@ -21,6 +21,7 @@ import { runPool, uploadFile } from '@/lib/upload';
 import { ALL_TRACKS, getTrackName, stopAllAudioPreviews } from '@/lib/music';
 import PhotoUploader from './PhotoUploader';
 import StickyActionBar from './ui/StickyActionBar';
+import FlameSpinner from './ui/FlameSpinner';
 import { toast } from './ui/toast';
 import { Price } from './ui/Price';
 import RelationshipPicker, { RELATIONSHIPS } from './create/RelationshipPicker';
@@ -31,10 +32,13 @@ import VipExplainerSheet from './create/VipExplainerSheet';
 import WrapOverlay from './create/WrapOverlay';
 import { StepRibbon, STEP_TITLES } from './create/StepStrip';
 import useUndoStack from './create/useUndoStack';
+import { DRAFT_KEY, EMPTY_FORM } from './create/formState';
 
 const WishInspirationModal = dynamic(() => import('./WishInspirationModal'), { ssr: false });
 
-const DRAFT_KEY = 'birthdaygen-draft-v1';
+// Older drafts are dropped: by then the birthday has usually passed, and an
+// old message must never ride along on a card for someone else.
+const DRAFT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MESSAGE_MAX = 2000;
 const MESSAGE_COUNTER_FROM = 1500;
 const AGE_CHIPS = [18, 21, 25, 30, 40, 50];
@@ -85,13 +89,33 @@ const labelCls = 'block text-[15px] font-semibold leading-6 text-ink';
 const optionalCls = 'font-normal text-muted';
 const primaryCta = 'press inline-flex h-14 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-brand-600 px-5 text-base font-semibold text-white fine:hover:bg-brand-700 fine:hover:shadow-glow-flame disabled:cursor-not-allowed';
 
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Lower-case the first letter of a sentence we prefix, unless it is "I", an acronym or a name. */
+function lowerLead(text, name) {
+    const first = (text.match(/^\S+/) || [''])[0];
+    if (!first) return text;
+    if (/^I(\b|['’])/.test(first)) return text;
+    if (first.length > 1 && /[A-Z]/.test(first[1])) return text;
+    if (name && first.replace(/[^\p{L}\p{N}'’-]/gu, '').toLowerCase() === name.split(/\s+/)[0].toLowerCase()) return text;
+    return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+// "Warmer" is idempotent: its own opener counts as warm, so a second tap
+// never stacks another "from the bottom of my heart".
+const WARM_RE = /love|dear|special|grateful|thank|bottom of my heart/i;
+
 function applyTone(message, tone, name) {
     const base = (message || '').trim();
     if (tone === 'warmer') {
         if (!base) return `${name ? `${name}, you` : 'You'} mean more to me than words can say. Today is all about celebrating your kindness, your laughter, and everything that makes you you. I hope this year wraps you in as much love as you give away every day. 💜`;
         let out = base;
-        if (!/love|dear|special|grateful|thank/i.test(out)) {
-            out = `${name ? `${name}, ` : ''}from the bottom of my heart, ${out.charAt(0).toLowerCase() + out.slice(1)}`;
+        if (!WARM_RE.test(out)) {
+            // Already opens with their name ("Riya, happy birthday…"): keep it
+            // once, in front, instead of "Riya, from…, riya, happy…".
+            const lead = name ? new RegExp(`^${escapeRe(name)}(?![\\p{L}\\p{N}])\\s*[,!.:—-]?\\s*`, 'iu') : null;
+            const body = lead && lead.test(out) ? out.replace(lead, '') : out;
+            out = `${name ? `${name}, ` : ''}from the bottom of my heart, ${lowerLead(body || out, name)}`;
         }
         if (!/💜|❤️|😘|🤗/.test(out)) out += ' 💜';
         return out;
@@ -109,6 +133,8 @@ function applyTone(message, tone, name) {
 }
 
 const TONE_MSG = { warmer: 'Made it warmer', funnier: 'Added some giggles', shorter: 'Trimmed it short' };
+// Shown (muted, no Undo) when a tone tap would change nothing.
+const TONE_SAME = { warmer: 'It’s already warm', funnier: 'It already has a giggle', shorter: 'It’s already short and sweet' };
 
 const STEP_VARIANTS = {
     initial: (dir) => stepVariants(dir).initial,
@@ -143,9 +169,9 @@ function trackOnce(event) {
 
 /**
  * Pure read of the autosaved draft (birthdaygen-draft-v1). Skipped when the
- * visit carries a ?wish or ?remix hand-off, which always wins. Photos can
- * never be restored (they only live in memory until Generate), so the draft
- * records how many there were.
+ * visit carries a ?wish or ?remix hand-off, which always wins, and dropped
+ * once it is older than DRAFT_MAX_AGE_MS. Photos can never be restored (they
+ * only live in memory until Generate), so the draft records how many there were.
  * → null | { fields, step, photosCount }
  */
 export function loadDraft() {
@@ -157,6 +183,11 @@ export function loadDraft() {
         if (!raw) return null;
         const d = JSON.parse(raw);
         if (!d || typeof d !== 'object' || !(d.recipientName || d.message)) return null;
+        const savedAt = Number(d.savedAt) || 0;
+        if (savedAt && Date.now() - savedAt > DRAFT_MAX_AGE_MS) {
+            window.localStorage.removeItem(DRAFT_KEY);
+            return null;
+        }
         const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
         const age = Number.parseInt(d.age, 10);
         const fields = {
@@ -200,11 +231,14 @@ function draftOf(formData, step) {
     };
 }
 
-function Notice({ children, onDismiss }) {
+function Notice({ children, action = null, onDismiss }) {
     return (
         <div className="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50 py-2 pl-4 pr-1 text-ink">
             <Sparkles size={18} strokeWidth={1.75} aria-hidden="true" className="mt-[11px] shrink-0 text-brand-600" />
-            <p className="min-w-0 flex-1 py-2 text-[15px] leading-relaxed">{children}</p>
+            <div className="min-w-0 flex-1 py-2">
+                <p className="text-[15px] leading-relaxed">{children}</p>
+                {action}
+            </div>
             <button
                 type="button"
                 onClick={onDismiss}
@@ -217,8 +251,12 @@ function Notice({ children, onDismiss }) {
     );
 }
 
-/** Generate: arms ~800ms after step 3 opens and shows it by filling 60% → 100%. */
-function GenerateButton({ busy, onArmedClick }) {
+/**
+ * Generate: arms ~800ms after step 3 opens and shows it by filling 60% → 100%.
+ * While photos are still being prepared on the device (`preparing`), it waits
+ * for them: a card created mid-batch would silently miss the rest.
+ */
+function GenerateButton({ busy, preparing = null, onArmedClick }) {
     const reduce = useReducedMotion();
     const shownAt = useRef(0);
     useEffect(() => {
@@ -234,8 +272,8 @@ function GenerateButton({ busy, onArmedClick }) {
             <button
                 id="generate-btn"
                 type="submit"
-                disabled={busy}
-                aria-busy={busy || undefined}
+                disabled={busy || !!preparing}
+                aria-busy={busy || !!preparing || undefined}
                 onClick={(event) => {
                     // The bar's Continue sat exactly here: a double-tap on Continue
                     // must not land its second tap on Generate.
@@ -247,8 +285,17 @@ function GenerateButton({ busy, onArmedClick }) {
                 }}
                 className={primaryCta}
             >
-                <Sparkles size={18} strokeWidth={1.75} aria-hidden="true" className="hidden shrink-0 min-[380px]:block" />
-                <span className="truncate">Generate Free Birthday Page</span>
+                {preparing ? (
+                    <>
+                        <FlameSpinner size={18} className="!text-white" />
+                        <span className="truncate">Finishing photo {Math.min(preparing.done + 1, preparing.total)} of {preparing.total}…</span>
+                    </>
+                ) : (
+                    <>
+                        <Sparkles size={18} strokeWidth={1.75} aria-hidden="true" className="hidden shrink-0 min-[380px]:block" />
+                        <span className="truncate">Generate Free Birthday Page</span>
+                    </>
+                )}
             </button>
         </motion.div>
     );
@@ -278,7 +325,7 @@ function GetsRow({ icon: Icon, kind, children }) {
     );
 }
 
-export default function CreateForm({ formData, setFormData, step, direction = 1, goToStep, restoredPhotos = 0 }) {
+export default function CreateForm({ formData, setFormData, step, direction = 1, goToStep, restoredPhotos = 0, restoredFor = '' }) {
     const router = useRouter();
     const searchParams = useSearchParams();
     const reduce = useReducedMotion();
@@ -286,8 +333,14 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
 
     const [nameError, setNameError] = useState('');
     const [dateError, setDateError] = useState('');
-    const [toneMsg, setToneMsg] = useState('');
+    const [toneMsg, setToneMsg] = useState({ text: '', muted: false });
     const [notice, setNotice] = useState(null);
+    // "Welcome back" banner for a restored draft, with "Start a new card".
+    const [restoreNotice, setRestoreNotice] = useState(() => (restoredFor ? { name: restoredFor.trim() } : null));
+    // Photos still being prepared on the device ({ done, total } | null).
+    const [photoJob, setPhotoJob] = useState(null);
+    // A history id for this mount: popstate only acts on entries it pushed.
+    const [flowId] = useState(() => `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`);
     const [inspirationOpen, setInspirationOpen] = useState(false);
     const [wishMounted, setWishMounted] = useState(false);
     const [vipSheetOpen, setVipSheetOpen] = useState(false);
@@ -311,6 +364,20 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
     const prevStepRef = useRef(null);
     // The voice note's uploaded URL, kept across Try again so it is sent once.
     const voiceUploadRef = useRef({ blob: null, url: null });
+    // Latest committed values for async paths (prefill events, Generate
+    // waiting on a voice note or photos, popstate).
+    const latestRef = useRef({ formData, step });
+    useEffect(() => {
+        latestRef.current = { formData, step };
+    });
+    // Where focus goes once the next step has entered: the step title, or a
+    // field id (a validation jump). Never on the lazy first mount.
+    const pendingFocusRef = useRef(null);
+    const headingRef = useRef(null);
+    // Browser history: entries this mount pushed above the base entry.
+    const depthRef = useRef(0);
+    const pendingJumpRef = useRef(null);
+    const startOverRef = useRef(null);
 
     const photos = useMemo(() => formData.photos || [], [formData.photos]);
     const name = (formData.recipientName || '').trim();
@@ -334,18 +401,168 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         setFormData((prev) => ({ ...prev, ...patch }));
     }, [markStarted, setFormData]);
 
-    // ── Prefill hand-off (hero, try-on, pricing, remix…) ─────────────────
-    const applyPrefill = useCallback((p) => {
-        if (!p || typeof p !== 'object') return false;
-        setFormData((prev) => {
-            const patch = {};
-            const incoming = typeof p.recipientName === 'string' ? p.recipientName.trim() : '';
-            if (incoming && (!prev.recipientName.trim() || p.source === 'hero')) patch.recipientName = incoming.slice(0, 80);
-            if (p.source === 'remix' && typeof p.senderName === 'string' && p.senderName.trim()) patch.senderName = p.senderName.trim().slice(0, 80);
-            if (RELATIONSHIPS.includes(p.relationship)) patch.relationship = p.relationship;
-            if (PICKER_THEMES.includes(p.theme)) patch.theme = p.theme;
-            return Object.keys(patch).length ? { ...prev, ...patch } : prev;
+    const scrollToFormTop = useCallback(() => {
+        const el = topRef.current;
+        if (!el) return;
+        const top = el.getBoundingClientRect().top;
+        if (top >= 112 && top < window.innerHeight * 0.5) return;
+        el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    }, [reduce]);
+
+    // ── Voice note in progress ───────────────────────────────────────────
+    // A take only reaches formData when its recording stops; unmounting the
+    // recorder mid-take (Generate, Back, collapsing the extras) would drop
+    // it. Stop it through its own Stop button and wait for the take to land.
+    const settleVoice = useCallback(async () => {
+        if (typeof document === 'undefined') return true;
+        const live = document.querySelector('[data-create-flow] [data-voice-recorder="recording"]');
+        if (!live) return true;
+        const stop = live.querySelector('button[aria-label="Stop recording"]');
+        // A re-record keeps the previous take in the form until the new one
+        // lands, so wait for a different value, not just any value.
+        const before = latestRef.current.formData.voice || null;
+        try { stop?.click(); } catch { }
+        for (let i = 0; i < 60; i++) {
+            await new Promise((resolve) => { setTimeout(resolve, 50); });
+            const voice = latestRef.current.formData.voice;
+            if (voice?.blob && voice !== before) return true;
+            if (!document.querySelector('[data-create-flow] [data-voice-recorder="recording"]') && i > 10) break;
+        }
+        return !!latestRef.current.formData.voice?.blob;
+    }, []);
+
+    // ── Browser history: one entry per forward step ──────────────────────
+    // Continue pushes an entry, so a phone's back gesture steps back through
+    // the flow instead of leaving the page (and dropping photos). Entries
+    // carry { bgenStep, bgenFlow, bgenDepth } and keep Next's own router
+    // state. Invariant: the entry at depth d shows step (base step + d).
+    const writeHistory = useCallback((kind, stepValue) => {
+        try {
+            const cur = window.history.state;
+            const data = { ...(cur && typeof cur === 'object' ? cur : {}), bgenStep: stepValue, bgenFlow: flowId, bgenDepth: depthRef.current };
+            if (kind === 'push') window.history.pushState(data, '');
+            else window.history.replaceState(data, '');
+        } catch { }
+    }, [flowId]);
+
+    const navigateStep = useCallback((target) => {
+        const current = latestRef.current.step;
+        if (target === current) return;
+        // They are working in the restored card now: the banner has done its job.
+        setRestoreNotice(null);
+        let owned = false;
+        try { owned = window.history.state?.bgenFlow === flowId && window.history.state?.bgenStep === current; } catch { }
+        if (target > current) {
+            if (!owned) {
+                depthRef.current = 0;
+                writeHistory('replace', current);
+            }
+            goToStep(target);
+            depthRef.current += 1;
+            writeHistory('push', target);
+            return;
+        }
+        const back = current - target;
+        if (owned && depthRef.current >= back) {
+            // popstate applies the step.
+            window.history.go(-back);
+            return;
+        }
+        if (owned && depthRef.current > 0) {
+            pendingJumpRef.current = target;
+            window.history.go(-depthRef.current);
+            return;
+        }
+        goToStep(target);
+        writeHistory('replace', target);
+    }, [flowId, goToStep, writeHistory]);
+
+    useEffect(() => {
+        const onPop = async (event) => {
+            const s = event.state;
+            if (!s || s.bgenFlow !== flowId) return;
+            depthRef.current = Number(s.bgenDepth) || 0;
+            let target = [1, 2, 3].includes(s.bgenStep) ? s.bgenStep : 1;
+            if (pendingJumpRef.current != null) {
+                target = pendingJumpRef.current;
+                pendingJumpRef.current = null;
+                writeHistory('replace', target);
+            }
+            if (submittingRef.current || target === latestRef.current.step) return;
+            await settleVoice();
+            goToStep(target);
+            scrollToFormTop();
+        };
+        window.addEventListener('popstate', onPop);
+        return () => window.removeEventListener('popstate', onPop);
+    }, [flowId, goToStep, writeHistory, settleVoice, scrollToFormTop]);
+
+    // ── Start a new card (restored draft, or a hero name for someone else) ─
+    const { clear: clearUndo } = undo;
+    const startNewCard = useCallback(({ keep = {}, title, description }) => {
+        const snapshot = { formData: latestRef.current.formData, step: latestRef.current.step };
+        startOverRef.current = snapshot;
+        setFormData({ ...EMPTY_FORM, ...keep });
+        try { window.localStorage.removeItem(DRAFT_KEY); } catch { }
+        clearUndo();
+        wishTextRef.current = '';
+        voiceUploadRef.current = { blob: null, url: null };
+        setRestoreNotice(null);
+        setNameError('');
+        setDateError('');
+        if (snapshot.step !== 1) {
+            pendingFocusRef.current = 'recipientName';
+            navigateStep(1);
+        } else {
+            setTimeout(() => {
+                const field = document.getElementById('recipientName');
+                try { field?.focus({ preventScroll: true }); } catch { field?.focus(); }
+            }, 60);
+        }
+        toast({
+            title,
+            description,
+            durationMs: 9000,
+            action: {
+                label: 'Undo',
+                onClick: () => {
+                    const prev = startOverRef.current;
+                    if (!prev) return;
+                    startOverRef.current = null;
+                    setFormData(prev.formData);
+                    if (prev.step !== latestRef.current.step) {
+                        goToStep(prev.step);
+                        writeHistory('replace', prev.step);
+                    }
+                },
+            },
         });
+    }, [clearUndo, goToStep, navigateStep, setFormData, writeHistory]);
+
+    // ── Prefill hand-off (hero, try-on, pricing, remix…) ─────────────────
+    // `extra` holds deep-link values applied in the same pass (kept when the
+    // prefill starts a new card).
+    const applyPrefill = useCallback((p, extra = {}) => {
+        if (!p || typeof p !== 'object') return false;
+        const prev = latestRef.current.formData;
+        const incoming = typeof p.recipientName === 'string' ? p.recipientName.trim().slice(0, 80) : '';
+        const current = (prev.recipientName || '').trim();
+        const patch = {};
+        if (p.source === 'remix' && typeof p.senderName === 'string' && p.senderName.trim()) patch.senderName = p.senderName.trim().slice(0, 80);
+        if (RELATIONSHIPS.includes(p.relationship)) patch.relationship = p.relationship;
+        if (PICKER_THEMES.includes(p.theme)) patch.theme = p.theme;
+        if (incoming && current && incoming.toLowerCase() !== current.toLowerCase()) {
+            // A different person: never hand them the old card's message,
+            // date and secret gift. Start fresh, with Undo.
+            startNewCard({
+                keep: { ...extra, ...patch, recipientName: incoming },
+                title: `New card for ${incoming}`,
+                description: `Your card for ${current} is set aside.`,
+            });
+        } else {
+            if (incoming && !current) patch.recipientName = incoming;
+            if (Object.keys(patch).length) setFormData((f) => ({ ...f, ...patch }));
+        }
         if (PLAN_PARAMS.includes(p.plan)) {
             setPlanIntent(p.plan);
             if (p.plan === 'premiere') setExtrasOpen(true);
@@ -356,7 +573,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         }
         consumePrefill();
         return true;
-    }, [setFormData]);
+    }, [setFormData, startNewCard]);
 
     useEffect(() => {
         const onPrefill = (event) => applyPrefill(event.detail || readPrefill());
@@ -381,7 +598,9 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
             wishTextRef.current = patch.message;
             if (fromParam && FROM_MAP[fromParam]) {
                 patch.relationship = FROM_MAP[fromParam].relationship;
-                patch.theme = FROM_MAP[fromParam].theme;
+                // Never pre-pick a paid look the creator did not choose: the
+                // look picker still suggests it ("For Mom"), unselected.
+                if (!isVipTheme(FROM_MAP[fromParam].theme)) patch.theme = FROM_MAP[fromParam].theme;
             } else if (fromParam) {
                 const ageMatch = fromParam.match(/^ages\/(\d+)$/);
                 if (ageMatch) patch.age = parseInt(ageMatch[1], 10);
@@ -416,7 +635,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         }
 
         // Marketing hand-off written before this chunk loaded.
-        const prefilled = firstRun ? applyPrefill(readPrefill()) : false;
+        const prefilled = firstRun ? applyPrefill(readPrefill(), patch) : false;
 
         const cameFromCta = firstRun && typeof window !== 'undefined' && window.location.hash === '#create';
         if (arrived || prefilled || cameFromCta) {
@@ -460,6 +679,19 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         track('photo_cap_hit');
     }, [photos.length]);
 
+    /** Focus whatever the last step change asked for (once). */
+    const flushFocus = useCallback(() => {
+        const target = pendingFocusRef.current;
+        pendingFocusRef.current = null;
+        if (!target) return;
+        // Never pull focus out of a field they already tapped on the new step.
+        const active = document.activeElement;
+        if (target === 'heading' && active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+        const el = target === 'heading' ? headingRef.current : document.getElementById(target);
+        if (!el) return;
+        try { el.focus({ preventScroll: true }); } catch { el.focus(); }
+    }, []);
+
     // ── Step side effects ────────────────────────────────────────────────
     useEffect(() => {
         armedSubmit.current = false;
@@ -470,6 +702,10 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
             if (prevStepRef.current !== null) {
                 stopAllAudioPreviews();
                 try { document.activeElement?.blur?.(); } catch { }
+                // …then land on the new step's title once it has entered, so
+                // keyboard and screen-reader users hear where they are.
+                if (!pendingFocusRef.current) pendingFocusRef.current = 'heading';
+                setTimeout(flushFocus, reduce ? 60 : 900);
             }
             prevStepRef.current = step;
         }
@@ -485,6 +721,20 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         if (toneTimer.current) clearTimeout(toneTimer.current);
     }, []);
 
+    // Warn before a reload or tab close would drop photos or a voice note
+    // that only live in this tab until Generate.
+    const hasLocalMedia = photos.some((p) => p && typeof p === 'object' && p.file && !p.url) || !!formData.voice?.blob;
+    useEffect(() => {
+        if (!hasLocalMedia) return undefined;
+        const onBeforeUnload = (event) => {
+            if (submittingRef.current) return;
+            event.preventDefault();
+            event.returnValue = '';
+        };
+        window.addEventListener('beforeunload', onBeforeUnload);
+        return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    }, [hasLocalMedia]);
+
     // Message grows from 4 to 10 rows.
     useLayoutEffect(() => {
         const el = messageRef.current;
@@ -493,25 +743,17 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         el.style.height = `${Math.min(el.scrollHeight + 2, 266)}px`;
     }, [formData.message, step]);
 
-    const scrollToFormTop = () => {
-        const el = topRef.current;
-        if (!el) return;
-        const top = el.getBoundingClientRect().top;
-        if (top >= 112 && top < window.innerHeight * 0.5) return;
-        el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    };
-
-    const validateStep1 = () => {
-        if (!formData.recipientName.trim()) {
+    const validateStep1 = (fd = formData) => {
+        if (!(fd.recipientName || '').trim()) {
             setNameError(NAME_ERROR);
             return 'recipientName';
         }
-        if (formData.birthdayDate) {
-            if (formData.birthdayDate < minDate) {
+        if (fd.birthdayDate) {
+            if (fd.birthdayDate < minDate) {
                 setDateError('That date is more than 30 days ago. Belated wishes work up to 30 days late.');
                 return 'birthdayDate';
             }
-            if (formData.birthdayDate > maxDate) {
+            if (fd.birthdayDate > maxDate) {
                 setDateError('Please pick a birthday within the next 12 months.');
                 return 'birthdayDate';
             }
@@ -533,20 +775,22 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         haptic('tap');
         markStarted();
         markStep(step);
-        goToStep(Math.min(3, step + 1));
+        navigateStep(Math.min(3, step + 1));
         scrollToFormTop();
     };
 
-    const goBack = () => {
+    const goBack = async () => {
         haptic('tap');
-        goToStep(Math.max(1, step - 1));
+        await settleVoice();
+        navigateStep(Math.max(1, step - 1));
         scrollToFormTop();
     };
 
-    const goToDate = () => {
-        goToStep(1);
+    const goToDate = async () => {
+        await settleVoice();
+        pendingFocusRef.current = 'birthdayDate';
+        navigateStep(1);
         scrollToFormTop();
-        setTimeout(() => document.getElementById('birthdayDate')?.focus(), reduce ? 50 : 420);
     };
 
     // Enter in a text field moves forward instead of submitting the form.
@@ -560,16 +804,23 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
     };
 
     // ── Message tools ─────────────────────────────────────────────────────
-    const flashTone = (text) => {
-        setToneMsg(text);
+    const flashTone = (text, muted = false) => {
+        setToneMsg({ text, muted });
         if (toneTimer.current) clearTimeout(toneTimer.current);
-        toneTimer.current = setTimeout(() => setToneMsg(''), 2600);
+        toneTimer.current = setTimeout(() => setToneMsg({ text: '', muted: false }), 2600);
     };
 
     const handleTone = (tone) => {
         haptic('tap');
-        undo.push(formData.message || '');
-        set({ message: applyTone(formData.message, tone, name).slice(0, MESSAGE_MAX) });
+        const current = formData.message || '';
+        const next = applyTone(current, tone, name).slice(0, MESSAGE_MAX);
+        if (next.trim() === current.trim()) {
+            // Nothing to change: say so, and leave no Undo behind.
+            flashTone(current.trim() ? TONE_SAME[tone] : 'Write a few words first, or pick a wish', true);
+            return;
+        }
+        undo.push(current);
+        set({ message: next });
         flashTone(TONE_MSG[tone]);
     };
 
@@ -611,31 +862,45 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         setFormData((prev) => ({ ...prev, photos: typeof next === 'function' ? next(prev.photos || []) : next }));
     }, [markStarted, setFormData]);
 
-    const toggleExtras = (open) => {
+    const toggleExtras = async (open) => {
+        // Collapsing unmounts the recorder: keep a take that is mid-recording.
+        if (!open) await settleVoice();
         setExtrasOpen(open);
         if (open) trackOnce('premiere_extras_open');
     };
 
+    // Photo preparation (HEIC conversion, downscaling) reported by PhotoUploader.
+    const photoJobRef = useRef(null);
+    const onPhotoProcessing = useCallback((job) => {
+        photoJobRef.current = job;
+        setPhotoJob(job);
+    }, []);
+
+    const waitForPhotos = async () => {
+        for (let i = 0; photoJobRef.current && i < 1800; i++) {
+            await new Promise((resolve) => { setTimeout(resolve, 50); });
+        }
+    };
+
+    // 'Create now, unlock next' creates the card now (free first), with the
+    // VIP intent recorded so the post-create sheet opens on VIP.
     const commitVip = () => {
         setPlanIntent('vip');
         setVipSheetOpen(false);
-        setTimeout(() => {
-            const btn = document.getElementById('generate-btn');
-            if (!btn) return;
-            try { btn.focus({ preventScroll: true }); } catch { btn.focus(); }
-            btn.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
-        }, 80);
+        // Let the sheet close (and hand focus back) before the wrap overlay opens.
+        setTimeout(() => { runSubmit(); }, reduce ? 60 : 280);
     };
 
     // ── Submit ────────────────────────────────────────────────────────────
     const runSubmit = async ({ skipPhotos = false } = {}) => {
         // One submission at a time (a double tap on Try again must not create two cards).
         if (submittingRef.current) return;
-        const bad = validateStep1();
+        const bad = validateStep1(latestRef.current.formData);
         if (bad) {
-            goToStep(1);
+            pendingFocusRef.current = bad;
+            if (latestRef.current.step === 1) flushFocus();
+            else navigateStep(1);
             scrollToFormTop();
-            setTimeout(() => document.getElementById(bad)?.focus(), reduce ? 50 : 420);
             return;
         }
         markStarted();
@@ -643,14 +908,25 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         track('create_submit');
         stopAllAudioPreviews();
         submittingRef.current = true;
+        setWrap({ open: true, phase: 'ribbon', uploaded: 0, total: 0, error: null });
 
-        const raw = skipPhotos ? [] : photos;
+        // A voice note still recording and photos still being prepared are
+        // part of this card: finish them first instead of dropping them.
+        const hadLiveVoice = !!document.querySelector('[data-create-flow] [data-voice-recorder="recording"]');
+        const voiceOk = await settleVoice();
+        if (hadLiveVoice && !voiceOk) {
+            toast({ title: 'Your voice note didn’t save', description: 'Your card is being created without it. You can record it again from the card.' });
+        }
+        if (!skipPhotos) await waitForPhotos();
+        const fd = latestRef.current.formData;
+
+        const raw = skipPhotos ? [] : (fd.photos || []);
         // Photos already uploaded on an earlier attempt keep their url and are
         // not sent twice; only local files that still need a home are queued.
         const jobs = raw
             .map((item, index) => ({ item, index }))
             .filter(({ item }) => item && typeof item === 'object' && item.file && !item.url);
-        setWrap({ open: true, phase: jobs.length ? 'upload' : 'ribbon', uploaded: 0, total: jobs.length, error: null });
+        setWrap((w) => ({ ...w, phase: jobs.length ? 'upload' : 'ribbon', uploaded: 0, total: jobs.length }));
 
         try {
             const results = await runPool(
@@ -693,7 +969,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
             setWrap((w) => ({ ...w, phase: 'ribbon', uploaded: w.total }));
 
             let voiceUrl = null;
-            const voiceBlob = PREMIERE_ENABLED ? formData.voice?.blob : null;
+            const voiceBlob = PREMIERE_ENABLED ? fd.voice?.blob : null;
             if (voiceBlob && voiceUploadRef.current.blob === voiceBlob && voiceUploadRef.current.url) {
                 voiceUrl = voiceUploadRef.current.url;
             } else if (voiceBlob) {
@@ -706,24 +982,24 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                 }
             }
 
-            const revealAt = PREMIERE_ENABLED && formData.revealAtMidnight && isFutureBirthday(formData.birthdayDate)
-                ? new Date(`${formData.birthdayDate}T00:00:00`).toISOString()
+            const revealAt = PREMIERE_ENABLED && fd.revealAtMidnight && isFutureBirthday(fd.birthdayDate)
+                ? new Date(`${fd.birthdayDate}T00:00:00`).toISOString()
                 : null;
-            const secretGift = PREMIERE_ENABLED ? (formData.secretGift || '').trim().slice(0, 140) : '';
+            const secretGift = PREMIERE_ENABLED ? (fd.secretGift || '').trim().slice(0, 140) : '';
 
             // First-touch campaign/referrer attribution when no internal
             // wish/age page already claimed the source. Server allowlists it.
-            const source = formData.source || getAttributionSource();
+            const source = fd.source || getAttributionSource();
             // Explicit allowlist: reminder fields are never sent from here.
             const body = {
-                recipientName: formData.recipientName.trim(),
-                relationship: formData.relationship || '',
-                birthdayDate: formData.birthdayDate || '',
-                age: formData.age === '' || formData.age == null ? '' : formData.age,
-                senderName: (formData.senderName || '').trim(),
-                message: formData.message || '',
-                theme: normalizeTheme(formData.theme),
-                music: formData.music || 'classic',
+                recipientName: fd.recipientName.trim(),
+                relationship: fd.relationship || '',
+                birthdayDate: fd.birthdayDate || '',
+                age: fd.age === '' || fd.age == null ? '' : fd.age,
+                senderName: (fd.senderName || '').trim(),
+                message: fd.message || '',
+                theme: normalizeTheme(fd.theme),
+                music: fd.music || 'classic',
                 photos: photoUrls,
                 ...(source ? { source } : {}),
                 ...(voiceUrl ? { voiceUrl } : {}),
@@ -802,7 +1078,10 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
 
     return (
         <>
-            <div ref={topRef} className="scroll-mt-[136px]" aria-hidden="true" />
+            {/* Phones: html already carries scroll-padding-top (nav + step strip),
+                so only a small gap here. Wider screens have no root padding:
+                clear the nav (+ the step strip below 1024px) here. */}
+            <div ref={topRef} className="scroll-mt-2 md:scroll-mt-[136px] lg:scroll-mt-[88px]" aria-hidden="true" />
             <form
                 inert={wrap.open || undefined}
                 onSubmit={handleSubmit}
@@ -813,6 +1092,30 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
             >
                 <StepRibbon step={step} className="mb-6 hidden lg:grid" />
 
+                {restoreNotice ? (
+                    <div className="mb-5">
+                        <Notice
+                            onDismiss={() => setRestoreNotice(null)}
+                            action={(
+                                <button
+                                    type="button"
+                                    onClick={() => startNewCard({
+                                        title: 'Started a new card',
+                                        description: restoreNotice.name ? `Your card for ${restoreNotice.name} is set aside.` : 'Your earlier card is set aside.',
+                                    })}
+                                    className="press -ml-3 mt-0.5 inline-flex min-h-[44px] items-center rounded-full px-3 text-[15px] font-semibold text-brand-700 underline decoration-brand-700/30 underline-offset-4 fine:hover:decoration-brand-700"
+                                >
+                                    Start a new card
+                                </button>
+                            )}
+                        >
+                            {restoreNotice.name
+                                ? <>Welcome back. Your card for <strong className="font-semibold">{restoreNotice.name}</strong> is just as you left it.</>
+                                : 'Welcome back. Your card is just as you left it.'}
+                        </Notice>
+                    </div>
+                ) : null}
+
                 <div className="min-h-[440px]">
                     <AnimatePresence mode="wait" initial={false} custom={direction}>
                         <motion.div
@@ -822,10 +1125,19 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                             initial="initial"
                             animate="animate"
                             exit="exit"
+                            onAnimationComplete={(definition) => {
+                                if (definition === 'animate') flushFocus();
+                            }}
                         >
                             <header className="mb-6">
-                                <p className="hidden text-sm font-medium text-muted lg:block">Step {step} of 3</p>
-                                <h3 className="font-display text-display-m text-ink [text-wrap:balance] lg:mt-1">
+                                <p className="hidden text-sm font-medium text-muted lg:block" aria-hidden="true">Step {step} of 3</p>
+                                <h3
+                                    id="create-step-title"
+                                    ref={headingRef}
+                                    tabIndex={-1}
+                                    className="font-display text-display-m text-ink outline-none [text-wrap:balance] lg:mt-1"
+                                >
+                                    <span className="sr-only">{`Step ${step} of 3: `}</span>
                                     {step === 3 ? 'Add favorite photos' : STEP_TITLES[step]}
                                 </h3>
                                 <p className="mt-1 text-[15px] leading-relaxed text-muted">
@@ -1023,10 +1335,10 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                         <div
                                             className={cn(
                                                 'mt-1 flex items-center justify-between gap-3 text-sm',
-                                                toneMsg || undo.canUndo || messageLength > MESSAGE_COUNTER_FROM ? 'min-h-[44px]' : 'min-h-[4px]',
+                                                toneMsg.text || undo.canUndo || messageLength > MESSAGE_COUNTER_FROM ? 'min-h-[44px]' : 'min-h-[4px]',
                                             )}
                                         >
-                                            <p aria-live="polite" className="font-medium text-success">{toneMsg}</p>
+                                            <p aria-live="polite" className={cn('font-medium', toneMsg.muted ? 'text-muted' : 'text-success')}>{toneMsg.text}</p>
                                             <div className="flex items-center gap-3">
                                                 {messageLength > MESSAGE_COUNTER_FROM ? (
                                                     <p className={cn('tabular-nums', messageLength >= MESSAGE_MAX ? 'font-medium text-danger' : 'text-muted')}>
@@ -1064,7 +1376,14 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                             {step === 3 ? (
                                 <div className="flex flex-col gap-6">
                                     <div>
-                                        <PhotoUploader photos={photos} setPhotos={setPhotos} maxPhotos={MAX_PHOTOS} freeLimit={FREE_PHOTO_LIMIT} />
+                                        <PhotoUploader
+                                            photos={photos}
+                                            setPhotos={setPhotos}
+                                            maxPhotos={MAX_PHOTOS}
+                                            freeLimit={FREE_PHOTO_LIMIT}
+                                            pending={photoJob}
+                                            onProcessingChange={onPhotoProcessing}
+                                        />
                                         {photos.length > FREE_PHOTO_LIMIT ? (
                                             <motion.div
                                                 initial={reduce ? false : { opacity: 0, y: 8 }}
@@ -1174,6 +1493,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                     <GenerateButton
                                         key="generate"
                                         busy={wrap.open && !wrap.error}
+                                        preparing={photoJob}
                                         onArmedClick={() => {
                                             armedSubmit.current = true;
                                         }}
@@ -1181,7 +1501,9 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                 )}
                             </div>
                             {step === 3 ? (
-                                <p className="text-center text-xs leading-4 text-muted lg:mt-2 lg:text-sm">Free · no signup · upgrade any time</p>
+                                <p className="text-center text-xs leading-4 text-muted lg:mt-2 lg:text-sm" aria-live="polite">
+                                    {photoJob ? 'Getting your photos ready. Generate unlocks in a moment.' : 'Free · no signup · upgrade any time'}
+                                </p>
                             ) : null}
                         </div>
                 </StickyActionBar>

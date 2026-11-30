@@ -37,7 +37,9 @@ const FIELD = {
     borderColor: HAIRLINE,
 };
 const SUB = { color: 'var(--text-secondary, #57534e)' };
-const ACCENT = { color: 'var(--accent-color, #c5401a)' };
+// --accent-ink is each look's text-safe accent (--accent-color can fail
+// contrast as text on the light looks).
+const ACCENT = { color: 'var(--accent-ink, var(--accent-color, #c5401a))' };
 
 function pad(n) {
     return String(n).padStart(2, '0');

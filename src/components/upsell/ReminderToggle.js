@@ -57,21 +57,39 @@ export function Switch({ checked, onChange, label, description, tone = 'velvet',
 const FIELD = 'h-[52px] w-full rounded-xl border border-velvet-line bg-velvet-3 px-4 text-base text-velvet-ink placeholder:text-velvet-muted/70 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-300';
 
 /**
- * ReminderToggle({ cardId, birthdayDate })
+ * ReminderToggle({ cardId, birthdayDate, saved = null })
  *
  * One switch, OFF by default: "Remind me before next year's birthday".
+ * `saved` ({ email, phone? }) is a reminder the card already has (from the
+ * owner GET): the switch starts ON with it, so turning it off really opts out.
  * Turning it on reveals the email (prefilled from this browser's receipt
  * details) and an optional WhatsApp number; the reminder saves itself once
  * the email is valid (PATCH with the edit token). Nothing is ever saved while
  * the switch is off, and closing the sheet never opts anyone in silently.
  */
-export default function ReminderToggle({ cardId, birthdayDate = null }) {
+export default function ReminderToggle({ cardId, birthdayDate = null, saved = null }) {
     const [on, setOn] = useState(false);
     const [email, setEmail] = useState('');
     const [phone, setPhone] = useState('');
     const [date, setDate] = useState(birthdayDate || '');
     const [status, setStatus] = useState({ phase: 'idle', message: '' });
     const savedRef = useRef(null); // last saved signature, or null when nothing is saved
+    const [touched, setTouched] = useState(false);
+
+    // A reminder the server already has: start ON from it (until they touch the switch).
+    const savedEmail = typeof saved?.email === 'string' ? saved.email.trim() : '';
+    const savedPhone = typeof saved?.phone === 'string' ? saved.phone.trim() : '';
+    const savedSig = savedEmail ? `${savedEmail}|${savedPhone}|${date}` : '';
+    const [appliedSig, setAppliedSig] = useState('');
+    if (savedSig && savedSig !== appliedSig && !touched) {
+        setAppliedSig(savedSig);
+        setOn(true);
+        setEmail(savedEmail);
+        setPhone(savedPhone);
+    }
+    useEffect(() => {
+        if (appliedSig && !savedRef.current) savedRef.current = appliedSig;
+    }, [appliedSig]);
     const timerRef = useRef(0);
     const emailId = useId();
     const phoneId = useId();
@@ -142,6 +160,7 @@ export default function ReminderToggle({ cardId, birthdayDate = null }) {
     }, []);
 
     const toggle = (next) => {
+        setTouched(true);
         setOn(next);
         if (next) {
             if (!email) {

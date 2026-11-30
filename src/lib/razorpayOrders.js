@@ -114,10 +114,20 @@ export function cleanPageId(value) {
  * Universe recipient binding: the normalised `to` a magic link belongs to.
  * NFKC, lowercased, letters / marks / digits kept in any script (so Hindi,
  * Tamil or Arabic names survive), punctuation and emoji dropped, whitespace
- * collapsed, max 60 characters. null when nothing is left.
+ * collapsed, max 60 characters. A name made only of emoji or symbols keeps
+ * its raw (NFKC, lowercased) text instead. null for an empty name.
  */
 export function normalizeBoundTo(value) {
     if (typeof value !== 'string') return null;
+    // A name with no letters or digits at all (emoji only, '★★'): bind to the
+    // raw text instead, so the link still opens only that recipient.
+    const raw = value
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60)
+        .trim();
     const clean = value
         .normalize('NFKC')
         .toLowerCase()
@@ -130,7 +140,37 @@ export function normalizeBoundTo(value) {
         .trim()
         .slice(0, 60)
         .trim();
-    return clean || null;
+    return clean || raw || null;
+}
+
+// PremiumOrder.snapshotUrl is TEXT. A full universe (letter, reasons, vows,
+// 12 photos) is a few thousand characters; this cap only stops abuse.
+export const SNAPSHOT_MAX = 32000;
+
+/**
+ * A checkout snapshot URL kept whole (→ string | null). Over the cap, whole
+ * trailing query parameters are dropped: a value is never cut mid-way (a
+ * cut inside `vs` used to lose pics, photo and mode from the paid link).
+ */
+export function fitSnapshotUrl(value, max = SNAPSHOT_MAX) {
+    if (typeof value !== 'string') return null;
+    const raw = value.trim();
+    if (!raw) return null;
+    if (raw.length <= max) return raw;
+    try {
+        const url = new URL(raw);
+        const entries = [...url.searchParams.entries()];
+        while (entries.length) {
+            entries.pop();
+            url.search = new URLSearchParams(entries).toString();
+            const out = url.toString();
+            if (out.length <= max) {
+                console.warn(`Snapshot URL over ${max} chars: kept ${entries.length} parameters.`);
+                return out;
+            }
+        }
+    } catch { }
+    return null;
 }
 
 /** 'INR' → 'IN', anything else → 'INTL' (the order route only mints INR/USD). */

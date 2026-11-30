@@ -230,7 +230,7 @@ export const WISH_CATEGORIES = [
       'Celebrate what makes this specific age or decade iconic.',
       'Reflect on their accomplishments so far and express excitement for their next era.',
       'Encourage bold dreams, confidence, and self-discovery.',
-      'Use the Retro Neon or Elegant theme on BirthdayGen to match the celebration vibe.'
+      'Use the Retro Arcade or Classic Ivory theme on BirthdayGen to match the celebration vibe.'
     ],
     faqs: [
       {
@@ -1138,7 +1138,7 @@ export const WISH_CATEGORIES = [
     tips: [
       'Use Devanagari script for formal wishes and romanized Hindi for casual WhatsApp messages.',
       'Add a personal touch by mentioning their name in the wish.',
-      'Pair the wish with a BirthdayGen card. Hindi text looks beautiful on the Royal Gold and Elegant themes.',
+      'Pair the wish with a BirthdayGen card. Hindi text looks beautiful on the Royal Gold and Classic Ivory themes.',
       'For elders, keep the tone respectful. For friends, mix in some Hinglish fun.'
     ],
     faqs: [
@@ -1194,7 +1194,7 @@ export const WISH_CATEGORIES = [
     intro: 'Marathi birthday wishes carry a unique warmth rooted in tradition. Whether for your aai, baba, mitra, or any loved one from Maharashtra, these vaadhdiwasachya shubhechha messages blend sincerity with Marathi culture. Each wish includes transliteration for easy sharing.',
     tips: [
       'Use formal Marathi for elders and casual tone for friends.',
-      'Pair with the Elegant or Royal Gold theme on BirthdayGen for a premium feel.',
+      'Pair with the Classic Ivory or Royal Gold theme on BirthdayGen for a premium feel.',
       'Add family photos alongside the Marathi message for extra emotional impact.',
       'For younger recipients, a Hinglish-Marathi mix feels natural and fun.'
     ],
@@ -1250,7 +1250,7 @@ export const WISH_CATEGORIES = [
     metaDescription: 'Beautiful birthday wishes in Tamil with English transliteration. Share on WhatsApp or create a free interactive birthday card on BirthdayGen!',
     intro: 'Tamil birthday wishes blend poetic beauty with heartfelt emotion. Whether for your amma, appa, nanban, or any dear one, these piranthanaal vaalthukkal messages express love in the rich tradition of Tamil culture. Every wish includes transliteration for easy reading and sharing.',
     tips: [
-      'Tamil script looks gorgeous on the Royal Gold and Midnight Stars themes.',
+      'Tamil script looks gorgeous on the Royal Gold and Cosmic Galaxy themes.',
       'For close friends, a casual Tanglish (Tamil + English) mix works best.',
       'For parents and elders, keep it respectful with blessings-style wishes.',
       'Include childhood photos alongside the Tamil wish for maximum emotional impact.'
@@ -1364,7 +1364,7 @@ export const WISH_CATEGORIES = [
     metaDescription: 'Heartfelt birthday wishes in Bengali with transliteration. Copy and share on WhatsApp or create a free interactive card with candles on BirthdayGen!',
     intro: 'Bengali birthday wishes are known for their lyrical beauty and emotional depth. Whether for your maa, baba, bondhu, or any cherished person, these shubho jonmodin messages capture the soul of Bengali culture. Each wish includes transliteration for effortless sharing.',
     tips: [
-      'Bengali script looks poetic on the Midnight Stars and Elegant themes.',
+      'Bengali script looks poetic on the Cosmic Galaxy and Classic Ivory themes.',
       'For Kolkata friends, a Banglish mix feels natural and warm.',
       'Pair with traditional Bengali music for a nostalgic birthday card.',
       'Morning wishes with "shubho jonmodin" hit different when sent with a card.'
@@ -1541,7 +1541,7 @@ export const WISH_CATEGORIES = [
       'Mention something specific she does that makes her special.',
       'Aunts love being appreciated, even a few genuine words go a long way.',
       'Add family event photos to the card for a nostalgic touch.',
-      'The Elegant or Princess theme pairs beautifully with aunt birthday wishes.'
+      'The Classic Ivory or Fairy Princess theme pairs beautifully with aunt birthday wishes.'
     ],
     faqs: [
       {
@@ -1653,7 +1653,7 @@ export const WISH_CATEGORIES = [
     intro: 'Your nephew might be small or grown, but he will always be the kid who stole your heart. These birthday wishes let you be the cool uncle or aunt who actually makes his birthday memorable, whether he is 5 or 25.',
     tips: [
       'Match the tone to his age, playful for kids, proud for teenagers, supportive for adults.',
-      'The Unicorn or Retro Neon theme works great for younger nephews.',
+      'The Retro Arcade or Fun & Colorful theme works great for younger nephews.',
       'Add a photo of you two together for extra sentimental value.',
       'An interactive card with candle blowing is especially fun for kids.'
     ],
@@ -1664,7 +1664,7 @@ export const WISH_CATEGORIES = [
       },
       {
         question: 'How can I make my nephew\'s birthday special?',
-        answer: 'Create a BirthdayGen surprise with fun photos, a personalised message, and the Unicorn or Retro Neon theme, then send the link for him to blow out virtual candles!'
+        answer: 'Create a BirthdayGen surprise with fun photos, a personalised message, and the Retro Arcade or Fun & Colorful theme, then send the link for him to blow out virtual candles!'
       }
     ],
     wishes: [
@@ -1709,7 +1709,7 @@ export const WISH_CATEGORIES = [
     metaDescription: 'Beautiful birthday wishes for your niece. Sweet, proud, and heartfelt messages, copy or send as a free interactive birthday card on BirthdayGen!',
     intro: 'Your niece is the little (or not so little) sunshine who lights up every family gathering. Whether she is a toddler, a teenager, or a young woman, these birthday wishes help you be the aunt or uncle who always makes her feel special.',
     tips: [
-      'The Princess or Unicorn theme is perfect for younger nieces.',
+      'The Fairy Princess or Fun & Colorful theme is perfect for younger nieces.',
       'For teenage nieces, keep it empowering, they remember the adults who believed in them.',
       'Add childhood-to-now photos for maximum emotional impact.',
       'A BirthdayGen card sent at midnight is the ultimate cool-aunt/uncle move.'
@@ -1721,7 +1721,7 @@ export const WISH_CATEGORIES = [
       },
       {
         question: 'How to make a niece\'s birthday memorable?',
-        answer: 'Create a BirthdayGen card with the Princess or Unicorn theme, add your favourite photos together, write a heartfelt message, and let her blow out virtual candles!'
+        answer: 'Create a BirthdayGen card with the Fairy Princess or Fun & Colorful theme, add your favourite photos together, write a heartfelt message, and let her blow out virtual candles!'
       }
     ],
     wishes: [
@@ -1769,7 +1769,7 @@ export const WISH_CATEGORIES = [
       'Keep it professional but not stiff, warmth is appropriate.',
       'Mention their leadership qualities or something specific you admire.',
       'A team BirthdayGen card with everyone contributing a message is a great idea.',
-      'The Elegant or Minimal theme feels appropriately professional.'
+      'The Classic Ivory theme feels appropriately professional.'
     ],
     faqs: [
       {
@@ -1825,7 +1825,7 @@ export const WISH_CATEGORIES = [
     tips: [
       'Match the depth to the friendship, not every friend needs a novel.',
       'A simple, genuine wish often means more than something overly elaborate.',
-      'The Fun & Colorful or Minimal theme works well for casual friends.',
+      'The Fun & Colorful or Classic Ivory theme works well for casual friends.',
       'Adding a photo together makes even a short message feel personal.'
     ],
     faqs: [
@@ -1882,7 +1882,7 @@ export const WISH_CATEGORIES = [
     tips: [
       'Keep it light and warm, subtlety is your superpower here.',
       'A BirthdayGen card shows effort without being overwhelming.',
-      'The Midnight Stars or Princess theme sets a romantic-but-not-too-much mood.',
+      'The Cosmic Galaxy or Fairy Princess theme sets a romantic-but-not-too-much mood.',
       'Do not overthink it, genuine warmth always wins.'
     ],
     faqs: [
@@ -2065,7 +2065,7 @@ export const WISH_CATEGORIES = [
     intro: 'Sometimes our own words feel too small for someone who means the world to us. These timeless birthday quotes by poets, authors, and philosophers capture the beauty of aging, the joy of existence, and the deep gratitude of having someone in our lives.',
     tips: [
       'Pair a classic quote with a brief personal memory to give it intimacy.',
-      'Quotes look exceptionally elegant when paired with the Royal Gold or Midnight Stars theme.',
+      'Quotes look exceptionally elegant when paired with the Royal Gold or Cosmic Galaxy theme.',
       'Great for cards to mentors, parents, grandparents, and spouses.',
       'Add author attribution for that extra touch of sophistication.'
     ],
@@ -2113,6 +2113,16 @@ export const WISH_CATEGORIES = [
     ]
   }
 ];
+
+/**
+ * Hub copy is written with the year it was authored in ("… Wishes (2026)").
+ * withCurrentYear() swaps that year for the current one at render time, so
+ * titles never go stale on 1 January: the hub pages revalidate daily.
+ */
+const AUTHORED_YEAR = /\b2026\b/g;
+export function withCurrentYear(text) {
+    return typeof text === 'string' ? text.replace(AUTHORED_YEAR, String(new Date().getFullYear())) : text;
+}
 
 export function getCategoryBySlug(slug) {
   return WISH_CATEGORIES.find((category) => category.slug === slug);

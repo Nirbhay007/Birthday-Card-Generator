@@ -149,13 +149,20 @@ test.describe('Razorpay test-mode integration', () => {
     expect(vipCard.isVip).toBe(true);
     expect(vipCard.isVipPro).toBe(true);
 
-    // 4. The minted magic link unlocks the premium studio without a paywall.
+    // 4. A card upgrade key unlocks only its card: it is not a Love Letter
+    // Universe purchase, so /premium still shows the paywall. (Universe keys
+    // unlocking the studio is covered by vip-premium.spec.)
+    const cardKeyCheck = await request.post('/api/premium/verify', {
+      headers,
+      data: { provider: 'key', key: verified.unlockKey, to: 'QA Magic' },
+    });
+    expect(cardKeyCheck.status()).toBe(200);
+    expect((await cardKeyCheck.json()).success).toBe(false);
     await page.goto(
       `/premium?to=QA%20Magic&from=QA%20Bot&occasion=birthday&key=${verified.unlockKey}`,
       { waitUntil: 'domcontentloaded' }
     );
-    await expect(page.getByRole('button', { name: /Unlock everything for/ })).toHaveCount(0);
-    await expect(page.getByText(/That link did not unlock anything/i)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Unlock everything for/ }).first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
 

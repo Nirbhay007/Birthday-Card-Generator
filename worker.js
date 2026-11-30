@@ -77,8 +77,9 @@ async function purgeFromVerifyResponse(response, origin, cache) {
 /**
  * The Razorpay webhook replies `{ ok: true }` and carries the card id in the
  * payment notes, so the id has to come from the (cloned) request body.
- * `revalidatePath()` is a no-op here because OpenNext's tag cache is not
- * configured, which is why the purge is done explicitly.
+ * `revalidatePath()` (backed by the DO tag cache, open-next.config.ts) only
+ * invalidates the ISR copy; this Cache API copy in front of it is purged
+ * here explicitly.
  */
 async function purgeFromWebhookBody(body, origin, cache) {
     try {

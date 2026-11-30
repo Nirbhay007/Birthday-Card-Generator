@@ -393,7 +393,7 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
                 </span>
             </button>
             <span className="sr-only" aria-live="polite">
-                {playing ? 'Background birthday music is currently playing' : 'Background birthday music is muted'}
+                {playing ? 'Background music is currently playing' : 'Background music is muted'}
             </span>
         </div>
     );

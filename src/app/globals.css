@@ -103,7 +103,8 @@ a {
 
 /* Focus ring on velvet rooms: gold-300 instead of vermilion (DESIGN.md §11). */
 .room-velvet :focus-visible,
-[data-sheet-tone="velvet"] :focus-visible {
+[data-sheet-tone="velvet"] :focus-visible,
+[data-skin="velvet"] :focus-visible {
   outline-color: var(--gold-300);
 }
 
@@ -200,12 +201,15 @@ a {
   }
 }
 
-/* Scroll-driven reveal. Never on above-the-fold hero content. */
-@keyframes bg-reveal { from { opacity:0; translate:0 24px; scale:.98 } to { opacity:1; translate:0 0; scale:1 } }
+/* Scroll-driven reveal. Never on above-the-fold hero content. It is used on
+   the text-heavy hub lists (wishes, ages, anniversary), so it finishes while
+   the item is still entering (entry 70%): anything fully on screen reads at
+   full opacity. No scale: a fractional scale resamples text and looks soft. */
+@keyframes bg-reveal { from { opacity:0; translate:0 16px } to { opacity:1; translate:0 0 } }
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     [data-reveal] { animation: bg-reveal linear both; animation-timeline: view();
-                    animation-range: entry calc(5% + var(--i, 0) * 4%) cover 25%; }
+                    animation-range: entry calc(var(--i, 0) * 4%) entry 70%; }
   }
 }
 
@@ -215,6 +219,13 @@ a {
   background-image: radial-gradient(60% 50% at 50% 0%, rgba(255, 178, 62, 0.10), transparent 70%), var(--grain-velvet);
   background-repeat: no-repeat, repeat;
   background-size: 100% 100%, 128px 128px;
+}
+/* A velvet room that directly follows another one: grain only, no second
+   top glow (two stacked glows leave a hard light seam at the boundary). */
+.room-velvet.room-velvet-flat {
+  background-image: var(--grain-velvet);
+  background-repeat: repeat;
+  background-size: 128px 128px;
 }
 :where(.room-velvet) {
   color: var(--velvet-ink);

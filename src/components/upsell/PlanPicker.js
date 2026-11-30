@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
-import { Check, ChevronDown, Pause, Play, Receipt, RotateCcw, CreditCard } from 'lucide-react';
+import { Check, ChevronDown, LifeBuoy, Pause, Play, Receipt, RotateCcw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import FlameSpinner from '@/components/ui/FlameSpinner';
 import { PriceToggle } from '@/components/ui/Price';
@@ -10,10 +10,11 @@ import PlanCard, { PlanGlyph } from '@/components/pricing/PlanCard';
 import TrustRow from '@/components/pricing/TrustRow';
 import { usePrice } from '@/hooks/usePrice';
 import { useInView } from '@/hooks/useInView';
-import { COUNTS, PLANS, PLAN_RANK, PLAN_TO_TIER, PREMIERE_ENABLED, formatMoney } from '@/lib/pricing';
+import { COUNTS, PLANS, PLAN_RANK, PLAN_TO_TIER, PREMIERE_ENABLED, TIER_TO_PLAN, formatMoney } from '@/lib/pricing';
 import { DUR, EASE, SPRING } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { track } from '@/lib/track';
+import { supportWhatsAppUrl } from '@/lib/supportContact';
 import FilmTeaser from './FilmTeaser';
 import { planPath, trackOnce } from './useCardCheckout';
 
@@ -118,21 +119,46 @@ export function CheckoutStatus({ checkout, tier, onRetry }) {
     const { state, returnWait, pendingCopy, error } = checkout;
 
     if (state === 'failed' && error) {
+        const test = error.reason === 'Test activation failed';
         return (
             <div role="alert" className="mt-3 rounded-2xl border border-danger/40 bg-[#2a1412] p-4 text-left">
                 <p className="text-[15px] leading-snug text-velvet-ink text-pretty">
-                    {error.reason === 'Test activation failed'
+                    {test
                         ? 'Test activation failed. Nothing was charged.'
                         : `Payment didn't go through: ${error.reason}. Nothing was charged.`}
                 </p>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                     <Button variant="vip" onClick={onRetry} leading={<RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />}>
                         Try again
                     </Button>
-                    <Button variant="velvet" onClick={onRetry} leading={<CreditCard size={16} strokeWidth={1.75} aria-hidden="true" />}>
-                        Pay another way
-                    </Button>
+                    {!test ? (
+                        <span className="text-sm leading-snug text-velvet-muted text-pretty">UPI, cards and netbanking are all in checkout.</span>
+                    ) : null}
                 </div>
+            </div>
+        );
+    }
+
+    if (state === 'stuck') {
+        const plan = PLANS[TIER_TO_PLAN[tier]]?.name || 'upgrade';
+        const id = checkout.paymentId || '';
+        const help = supportWhatsAppUrl(`Hi! I paid for ${plan} on my BirthdayGen card but it has not switched on.${id ? ` Payment ID: ${id}` : ''}`);
+        return (
+            <div role="alert" className="mt-3 rounded-2xl border border-gold-400/40 bg-velvet-2 p-4 text-left">
+                <p className="text-[15px] font-semibold leading-snug text-velvet-ink text-pretty">Your payment reached us. Switching it on needs a hand from us.</p>
+                <p className="mt-1.5 text-sm leading-snug text-velvet-muted text-pretty">
+                    Please don&apos;t pay again.{' '}
+                    {id ? <>Your payment ID is <span className="select-all font-mono text-velvet-ink">{id}</span>. </> : null}
+                    Send it to us and we&apos;ll switch {plan} on for you. Opening this card again later also picks it up.
+                </p>
+                <a
+                    href={help || '/contact'}
+                    {...(help ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                    className="press mt-2 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-velvet-ink underline decoration-velvet-muted/60 underline-offset-4 hover:decoration-velvet-ink"
+                >
+                    <LifeBuoy size={16} strokeWidth={1.75} aria-hidden="true" />
+                    {help ? 'Message support on WhatsApp' : 'Contact support'}
+                </a>
             </div>
         );
     }

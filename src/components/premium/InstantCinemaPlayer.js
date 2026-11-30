@@ -22,7 +22,7 @@ import CinemaCanvas from './CinemaCanvas';
 import CandleBlower from '@/components/CandleBlower';
 import { BIRTHDAY_OPENED_EVENT } from '@/lib/music';
 import { priceOf } from '@/lib/pricing';
-import { detectRegion } from '@/lib/payments';
+import { detectRegion } from '@/lib/region';
 import { track } from '@/lib/track';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useScrollLock } from '@/hooks/useScrollLock';
@@ -52,7 +52,8 @@ const I = { strokeWidth: 1.75, 'aria-hidden': true };
  */
 export default function InstantCinemaPlayer({
     to = 'Aisha',
-    from = 'Your Person',
+    // May be empty (sender unknown): lines that would name them are dropped.
+    from = '',
     photoUrl = null,
     quote = null,
     letter = '',
@@ -72,7 +73,8 @@ export default function InstantCinemaPlayer({
 }) {
     const isTeaser = !giftMode && !unlocked;
     const copy = getFilmCopy(occasion);
-    const ctx = { to, from };
+    const sender = String(from || '').trim();
+    const ctx = { to, from: sender };
     const titleId = useId();
     const [currentScene, setCurrentScene] = useState(0);
     const [showPaywallScene, setShowPaywallScene] = useState(false);
@@ -123,8 +125,9 @@ export default function InstantCinemaPlayer({
         else if (onCloseToScroll) onCloseToScroll();
     }, [onClose, onCloseToScroll]);
 
-    const displayQuote =
-        quote || 'Some people make life feel lighter, warmer, and so much more meaningful just by being in it. That is what you have always done for me.';
+    const displayQuote = String(quote || '').trim() || 'Of all the moments I keep close, the ones with you shine the brightest.';
+    // The letter scene never repeats the memory scene's line word for word.
+    const sceneLetter = String(letter || '').trim() && String(letter).trim() !== displayQuote ? letter : copy.letterFallback;
 
     // Music starts with the film; page skies pause while it is open; the
     // teaser open is counted once (never for recipients).
@@ -253,11 +256,10 @@ export default function InstantCinemaPlayer({
             if (elapsed >= duration) {
                 if (isTeaser && currentScene >= 1) showCurtain();
                 else if (currentScene < 3) nextScene();
-                else {
-                    setSegments(4, 0);
-                    setEnded(true);
-                    setIsPlaying(false);
-                }
+                // The wish waits for the candles: the film never ends on its
+                // own while they are still lit (the credits roll after the
+                // blow, or on Next / swipe).
+                else if (el) el.style.transform = 'scaleX(1)';
             } else {
                 timerRef.current = requestAnimationFrame(tick);
             }
@@ -433,7 +435,7 @@ export default function InstantCinemaPlayer({
             onTouchEnd={onTouchEndSwipe}
         >
             <h2 id={titleId} className="sr-only">
-                A film for {to}, from {from}
+                {sender ? `A film for ${to}, from ${sender}` : `A film for ${to}`}
             </h2>
             <CinemaCanvas heartBurstTrigger={heartBurst} theme={theme} />
             <div className="prm-cin-grain" aria-hidden="true" />
@@ -494,7 +496,7 @@ export default function InstantCinemaPlayer({
                                 {isFullscreen ? <Minimize2 size={18} {...I} /> : <Maximize2 size={18} {...I} />}
                             </button>
                         ) : null}
-                        {onCloseToScroll ? (
+                        {onCloseToScroll && !isTeaser ? (
                             <button
                                 type="button"
                                 onClick={onCloseToScroll}
@@ -523,13 +525,15 @@ export default function InstantCinemaPlayer({
                             The end
                         </p>
                         <div className="prm-credit-item space-y-1" style={{ '--i': 1 }}>
-                            <p className="text-xs font-medium uppercase tracking-[0.24em] text-[#f6efe6]/50">Starring</p>
+                            <p className="text-xs font-medium uppercase tracking-[0.24em] text-[#f6efe6]/70">Starring</p>
                             <p className="prm-serif text-2xl font-semibold text-[#f6efe6]">{to}</p>
                         </div>
-                        <div className="prm-credit-item space-y-1" style={{ '--i': 2 }}>
-                            <p className="text-xs font-medium uppercase tracking-[0.24em] text-[#f6efe6]/50">Written and directed with love by</p>
-                            <p className="prm-serif text-xl font-semibold text-[#f6efe6]">{from}</p>
-                        </div>
+                        {sender ? (
+                            <div className="prm-credit-item space-y-1" style={{ '--i': 2 }}>
+                                <p className="text-xs font-medium uppercase tracking-[0.24em] text-[#f6efe6]/70">Written and directed with love by</p>
+                                <p className="prm-serif text-xl font-semibold text-[#f6efe6]">{sender}</p>
+                            </div>
+                        ) : null}
                         <div className="prm-credit-item flex flex-wrap items-center justify-center gap-2.5 pt-3" style={{ '--i': 3 }}>
                             <button type="button" onClick={replay} className={softBtn}>
                                 <RotateCcw size={16} {...I} /> Replay the film
@@ -543,7 +547,7 @@ export default function InstantCinemaPlayer({
                                 Close
                             </button>
                         </div>
-                        <p className="prm-credit-item text-xs text-[#f6efe6]/45" style={{ '--i': 4 }}>
+                        <p className="prm-credit-item text-xs text-[#f6efe6]/70" style={{ '--i': 4 }}>
                             BirthdayGen · {new Date().getFullYear()}
                         </p>
                     </div>
@@ -592,7 +596,12 @@ export default function InstantCinemaPlayer({
                             {fill(copy.greeting, ctx)}
                         </p>
                         <p className="prm-cin-item max-w-md text-[15px] leading-relaxed text-[#f6efe6]/70 sm:text-lg" style={{ '--i': 3 }}>
-                            Made with love by <span className="font-semibold text-[#f6efe6]">{from}</span>. Sit back. This moment is yours.
+                            {sender ? (
+                                <>
+                                    Made with love by <span className="font-semibold text-[#f6efe6]">{sender}</span>.{' '}
+                                </>
+                            ) : null}
+                            Sit back. This moment is yours.
                         </p>
                         <div className="prm-cin-item pt-2" style={{ '--i': 4 }}>
                             <button type="button" onClick={() => goToScene(1)} className={softBtn}>
@@ -607,7 +616,7 @@ export default function InstantCinemaPlayer({
                     <div className="my-auto flex max-w-xl flex-col items-center space-y-5">
                         <p className="prm-cin-item prm-eyebrow" style={{ '--i': 0 }}>{copy.memoryLabel}</p>
                         <div className="prm-cin-item relative mx-auto" style={{ '--i': 1 }}>
-                            <div className="relative h-72 max-h-[46vh] w-60 overflow-hidden rounded-[1.75rem] border border-[#f7dc9a]/35 bg-[#1b1512] p-2.5 shadow-[0_30px_70px_-30px_rgba(0,0,0,0.9)] sm:h-96 sm:max-h-[54vh] sm:w-72">
+                            <div className="prm-cin-photo relative h-72 max-h-[46vh] w-60 overflow-hidden rounded-[1.75rem] border border-[#f7dc9a]/35 bg-[#1b1512] p-2.5 shadow-[0_30px_70px_-30px_rgba(0,0,0,0.9)] sm:h-96 sm:max-h-[54vh] sm:w-72">
                                 <div className="relative h-full w-full overflow-hidden rounded-[1.25rem]">
                                     {showPhoto ? (
                                         // eslint-disable-next-line @next/next/no-img-element
@@ -640,27 +649,29 @@ export default function InstantCinemaPlayer({
                         <div className="prm-cin-item w-full max-w-lg rounded-2xl border border-white/10 bg-[#1b1512]/90 p-6 text-left sm:p-8" style={{ '--i': 2 }}>
                             <p className="prm-serif mb-3 text-base italic text-[#f6efe6] sm:text-lg">Dear {to},</p>
                             <p className="prm-serif whitespace-pre-line text-[15px] leading-relaxed text-[#f6efe6]/85 sm:text-base">
-                                {letter || copy.letterFallback}
+                                {sceneLetter}
                             </p>
-                            <p className="prm-serif mt-5 border-t border-white/10 pt-4 text-right text-base italic text-[color:var(--prm-gold-soft)]">
-                                {from}
-                            </p>
+                            {sender ? (
+                                <p className="prm-serif mt-5 border-t border-white/10 pt-4 text-right text-base italic text-[color:var(--prm-gold-soft)]">
+                                    {sender}
+                                </p>
+                            ) : null}
                         </div>
                     </div>
                 )}
 
                 {/* Scene 4: the wish */}
                 {!showPaywallScene && !ended && currentScene === 3 && (
-                    <div className="my-auto flex w-full max-w-xl flex-col items-center space-y-5">
-                        <p className="prm-cin-item prm-eyebrow" style={{ '--i': 0 }}>{copy.wishKicker}</p>
-                        <p className="prm-cin-item prm-serif text-2xl font-semibold leading-tight text-[#f6efe6] sm:text-4xl" style={{ '--i': 1 }}>
+                    <div className="prm-cin-wish my-auto flex w-full max-w-xl flex-col items-center space-y-5">
+                        <p className="prm-cin-item prm-cin-wish-kicker prm-eyebrow" style={{ '--i': 0 }}>{copy.wishKicker}</p>
+                        <p className="prm-cin-item prm-cin-wish-title prm-serif text-2xl font-semibold leading-tight text-[#f6efe6] sm:text-4xl" style={{ '--i': 1 }}>
                             <span className="block [text-wrap:balance]">{fill(copy.wishMain, ctx)}</span>
                             <span className="block italic text-[color:var(--prm-gold-soft)] [text-wrap:balance]">{fill(copy.wishAccent, ctx)}</span>
                         </p>
-                        <div className="prm-cin-item w-full max-w-md rounded-3xl border border-white/10 bg-[#1b1512]/85 p-4 sm:p-6" style={{ '--i': 2 }}>
+                        <div className="prm-cin-item prm-cin-wish-cake w-full max-w-md rounded-3xl border border-white/10 bg-[#1b1512]/85 p-4 sm:p-6" style={{ '--i': 2 }}>
                             <CandleBlower age={occasion === 'birthday' ? age : null} recipientName={to} onBlow={handleCandleBlown} />
                         </div>
-                        <div className="prm-cin-item flex flex-wrap items-center justify-center gap-2.5" style={{ '--i': 3 }}>
+                        <div className="prm-cin-item prm-cin-wish-extras flex flex-wrap items-center justify-center gap-2.5" style={{ '--i': 3 }}>
                             <button type="button" onClick={handleShowerLove} className={softBtn} aria-label={`Send love to ${to}`}>
                                 <Heart size={16} {...I} className="text-[color:var(--prm-gold-soft)]" />
                                 {loveCount > 0 ? `Love sent · ${loveCount}` : 'Send love'}
@@ -709,7 +720,7 @@ export default function InstantCinemaPlayer({
                         <SkipForward size={18} {...I} />
                     </button>
                 </div>
-                <p className="mt-1.5 text-center text-xs text-[#f6efe6]/45">
+                <p className="mt-1.5 text-center text-xs text-[#f6efe6]/70">
                     Tap anywhere to send hearts
                     <span className="hidden sm:inline"> · Space play or pause · Arrows change scenes · F fullscreen · M mute</span>
                 </p>

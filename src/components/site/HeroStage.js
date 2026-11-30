@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import CardPreview from '@/components/card-preview/CardPreview';
-import { prefersReducedMotion } from '@/lib/motion';
+import { prefersReducedMotion } from '@/lib/reducedMotion';
 import { trackViewOnce } from './InViewMark';
 import { useDisplayName } from './HeroNameForm';
 import styles from './HeroStage.module.css';
@@ -283,7 +283,7 @@ export default function HeroStage() {
                         <span className={styles.wind} />
                         <span className={styles.wind} />
                         <span className={styles.polaroid}>
-                            <img src="/sample-memory.jpg" alt="" width={120} height={120} loading="lazy" decoding="async" draggable={false} />
+                            <img src="/sample-memory-240.webp" alt="" width={120} height={120} loading="lazy" decoding="async" draggable={false} />
                         </span>
                         <span className={styles.chip}>
                             <Sparkles size={14} strokeWidth={1.75} />

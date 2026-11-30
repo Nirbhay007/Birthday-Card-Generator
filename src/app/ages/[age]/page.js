@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowDown, ArrowRight, ChevronDown } from 'lucide-react';
 import { AGE_PAGES, getAgePage, getAgePagesSorted, ordinal } from '@/lib/ageWishesData';
-import { getAllCategories } from '@/lib/wishesData';
+import { getAllCategories, withCurrentYear } from '@/lib/wishesData';
 import { getBreadcrumbSchema, getItemListSchema, getCollectionSchema, getFAQSchema, serializeJsonLd } from '@/lib/seo';
 import WishCard, { PrefillLink } from '@/app/wishes/[slug]/WishCard';
 import MonetizationSlot from '@/components/MonetizationSlot';
@@ -37,15 +37,16 @@ export async function generateMetadata({ params }) {
     }
 
     const ogImage = `/api/og?name=${encodeURIComponent(page.navTitle)}&age=${page.age}&theme=${page.theme || 'fun'}`;
+    const title = withCurrentYear(page.metaTitle);
 
     return {
-        title: page.metaTitle,
+        title,
         description: page.metaDescription,
         alternates: {
             canonical: `/ages/${page.age}`,
         },
         openGraph: {
-            title: page.metaTitle,
+            title,
             description: page.metaDescription,
             url: `${baseUrl}/ages/${page.age}`,
             siteName: 'BirthdayGen',
@@ -54,7 +55,7 @@ export async function generateMetadata({ params }) {
         },
         twitter: {
             card: 'summary_large_image',
-            title: page.metaTitle,
+            title,
             description: page.metaDescription,
             images: [ogImage],
         },
@@ -89,8 +90,8 @@ export default async function AgeWishesPage({ params }) {
     ];
     const breadcrumbs = getBreadcrumbSchema(baseUrl, crumbs);
 
-    const collectionSchema = getCollectionSchema(baseUrl, { ...page, canonicalUrl: `${baseUrl}/ages/${page.age}` });
-    const itemListSchema = getItemListSchema(baseUrl, page.title, page.wishes);
+    const collectionSchema = getCollectionSchema(baseUrl, { ...page, metaTitle: withCurrentYear(page.metaTitle), canonicalUrl: `${baseUrl}/ages/${page.age}` });
+    const itemListSchema = getItemListSchema(baseUrl, withCurrentYear(page.title), page.wishes);
     const faqSchema = page.faqs && page.faqs.length > 0 ? getFAQSchema(page.faqs) : null;
 
     return (
@@ -114,11 +115,11 @@ export default async function AgeWishesPage({ params }) {
                             <div className="lg:col-span-7">
                                 <p className="eyebrow">Turning {page.age} · {page.wishes.length} wishes</p>
                                 <h1 className="mt-4 font-display text-display-l text-ink text-balance">
-                                    {page.title}
+                                    {withCurrentYear(page.title)}
                                 </h1>
                                 <Ribbon className="mt-6 w-16" />
                                 <p className="mt-6 max-w-2xl text-base leading-relaxed text-muted text-pretty sm:text-body-l">
-                                    {page.intro}
+                                    {withCurrentYear(page.intro)}
                                 </p>
                                 <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
                                     <PrefillLink

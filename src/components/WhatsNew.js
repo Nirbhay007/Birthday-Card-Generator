@@ -1,20 +1,17 @@
 'use client';
 
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useFocusTrap } from '@/hooks/useFocusTrap';
-import { useScrollLock } from '@/hooks/useScrollLock';
 
 const SEEN_KEY = 'birthdaygen-changelog-seen';
 
-// The changelog list is loaded on demand, so it never ships in first-load JS.
-let changelogPromise = null;
-const loadChangelog = () => {
-    if (!changelogPromise) changelogPromise = import('@/lib/changelog');
-    return changelogPromise;
-};
+// The dialog (portal, focus trap, scroll lock, changelog copy) is its own
+// chunk: it is fetched on hover/press of the trigger and mounted only while
+// open, so none of it ships in first-load JS.
+const loadDialog = () => import('./WhatsNewDialog');
+const WhatsNewDialog = dynamic(loadDialog, { ssr: false });
 
 function whenIdle(fn) {
     if (typeof window.requestIdleCallback === 'function') {
@@ -25,52 +22,32 @@ function whenIdle(fn) {
     return () => window.clearTimeout(t);
 }
 
+const warm = () => { loadDialog().catch(() => { }); };
+
 /**
- * "What's new" nav entry + changelog dialog.
- *
- * Shows an unread dot until the visitor has seen the current CHANGELOG_VERSION
- * (localStorage `birthdaygen-changelog-seen`). The changelog module is
- * imported lazily: on idle (to check the version) and on open (the content).
- * Dialog: Escape to close, focus trap, scroll lock, focus returns to the
- * trigger. All buttons are type="button" so this is safe inside <form>.
+ * "What's new" nav entry. Shows an unread dot until the visitor has seen the
+ * current CHANGELOG_VERSION (localStorage `birthdaygen-changelog-seen`); the
+ * version check imports the changelog lazily on idle. The dialog (Escape to
+ * close, focus trap, scroll lock, focus returns to the trigger) is
+ * WhatsNewDialog. All buttons are type="button" so this is safe inside <form>.
  */
 export default function WhatsNew({ className, showLabel = false }) {
     const [open, setOpen] = useState(false);
     const [unseen, setUnseen] = useState(false);
-    const [log, setLog] = useState(null);
-    const panelRef = useRef(null);
-    const titleId = useId();
 
     useEffect(() => whenIdle(() => {
-        loadChangelog().then((m) => {
+        import('@/lib/changelog').then((m) => {
             try {
                 if (localStorage.getItem(SEEN_KEY) !== m.CHANGELOG_VERSION) setUnseen(true);
             } catch { }
         }).catch(() => { });
     }), []);
 
-    useScrollLock(open);
-    useFocusTrap(panelRef, open, { returnFocus: true });
-
-    useEffect(() => {
-        if (!open) return undefined;
-        const onKey = (e) => {
-            if (e.key === 'Escape' && !e.defaultPrevented) {
-                e.preventDefault();
-                setOpen(false);
-            }
-        };
-        document.addEventListener('keydown', onKey);
-        return () => document.removeEventListener('keydown', onKey);
-    }, [open]);
+    const close = useCallback(() => setOpen(false), []);
 
     const handleOpen = () => {
         setOpen(true);
         setUnseen(false);
-        loadChangelog().then((m) => {
-            setLog(m.CHANGELOG);
-            try { localStorage.setItem(SEEN_KEY, m.CHANGELOG_VERSION); } catch { }
-        }).catch(() => setLog([]));
     };
 
     return (
@@ -78,7 +55,9 @@ export default function WhatsNew({ className, showLabel = false }) {
             <button
                 type="button"
                 onClick={handleOpen}
-                onPointerEnter={loadChangelog}
+                onPointerEnter={warm}
+                onPointerDown={warm}
+                onFocus={warm}
                 aria-haspopup="dialog"
                 aria-label={unseen ? "See what's new in BirthdayGen (new updates)" : "See what's new in BirthdayGen"}
                 className={cn(
@@ -93,69 +72,7 @@ export default function WhatsNew({ className, showLabel = false }) {
                 ) : null}
             </button>
 
-            {open && typeof document !== 'undefined' && createPortal(
-                <div
-                    className="fixed inset-0 z-[80] flex items-end justify-center bg-[rgba(28,25,23,.45)] p-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:items-center sm:p-4"
-                    onClick={() => setOpen(false)}
-                >
-                    <div
-                        ref={panelRef}
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby={titleId}
-                        tabIndex={-1}
-                        className="bg-toast-in relative max-h-[85dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-card border border-line bg-paper p-6 text-left text-ink shadow-lift outline-none sm:p-7"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <button
-                            type="button"
-                            onClick={() => setOpen(false)}
-                            className="press absolute right-2 top-2 inline-flex h-11 w-11 items-center justify-center rounded-full text-muted transition-colors duration-160 hover:bg-ink/5 hover:text-ink"
-                            aria-label="Dismiss"
-                        >
-                            <X className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
-                        </button>
-
-                        <p className="eyebrow">Changelog</p>
-                        <h2 id={titleId} className="mt-2 font-display text-display-m text-ink">What&apos;s new</h2>
-                        <p className="mt-1.5 text-[15px] text-muted">Fresh out of the oven. Making a card stays free.</p>
-
-                        {log === null ? (
-                            <div className="skeleton-sheen mt-6 space-y-3" aria-hidden="true">
-                                <div className="skeleton h-3 w-24" />
-                                <div className="skeleton h-4 w-3/4" />
-                                <div className="skeleton h-4 w-2/3" />
-                                <div className="skeleton h-4 w-4/5" />
-                            </div>
-                        ) : (
-                            <ol className="mt-6 space-y-6">
-                                {log.map((entry, i) => (
-                                    <li key={entry.title} className="relative border-l border-line-strong pl-5">
-                                        <span
-                                            className={cn(
-                                                'absolute -left-[5px] top-1 h-[9px] w-[9px] rounded-full',
-                                                i === 0 ? 'bg-brand-600' : 'bg-paper-2 ring-1 ring-line-strong',
-                                            )}
-                                            aria-hidden="true"
-                                        />
-                                        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-subtle">{entry.date}</p>
-                                        <p className="mt-1 font-display text-lg font-bold leading-snug tracking-[-0.01em] text-ink">{entry.title}</p>
-                                        <ul className="mt-2.5 space-y-2">
-                                            {entry.items.map((item) => (
-                                                <li key={item} className="flex gap-2.5 text-[15px] leading-snug text-muted">
-                                                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" strokeWidth={1.75} aria-hidden="true" />
-                                                    <span className="text-pretty">{item}</span>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </li>
-                                ))}
-                            </ol>
-                        )}
-                    </div>
-                </div>,
-                document.body,
-            )}
+            {open ? <WhatsNewDialog onClose={close} /> : null}
         </>
     );
 }

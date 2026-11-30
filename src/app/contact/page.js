@@ -1,8 +1,6 @@
 import Link from 'next/link';
 import { Mail, MessageCircle } from 'lucide-react';
-import LegalLayout, { supportChannelsPhrase, supportEmail, supportWhatsApp } from '@/components/site/LegalLayout';
-
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+import LegalLayout, { legalMetadata, supportChannelsPhrase, supportEmail, supportWhatsApp } from '@/components/site/LegalLayout';
 
 function formatPhone(digits) {
     if (digits.startsWith('91') && digits.length === 12) return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
@@ -14,19 +12,12 @@ const DESCRIPTION = CHANNELS
     ? `Get help with a BirthdayGen card, a payment or a refund. Message us ${CHANNELS}; we usually reply within a day.`
     : 'Get help with a BirthdayGen card, a payment or a refund. We usually reply within a day.';
 
-export const metadata = {
+export const metadata = legalMetadata({
     title: 'Contact',
     description: DESCRIPTION,
-    alternates: { canonical: '/contact' },
-    robots: { index: true, follow: true },
-    openGraph: {
-        title: 'Contact | BirthdayGen',
-        description: 'Get help with a card, a payment or a refund. We usually reply within a day.',
-        url: `${baseUrl}/contact`,
-        siteName: 'BirthdayGen',
-        type: 'website',
-    },
-};
+    shareDescription: 'Get help with a card, a payment or a refund. We usually reply within a day.',
+    path: '/contact',
+});
 
 const BTN = 'press inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full px-6 text-[15px] font-semibold sm:w-auto';
 

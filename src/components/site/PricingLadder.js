@@ -120,7 +120,7 @@ export default function PricingLadder() {
 
                     {/* Group: a full-width row. */}
                     <article data-plan="group" className="card-velvet p-6 md:p-7 lg:col-span-12 lg:row-start-2">
-                        <div className="grid gap-6 lg:grid-cols-12 lg:items-center lg:gap-8">
+                        <div className="grid gap-6 md:grid-cols-2 md:items-center lg:grid-cols-12 lg:gap-8">
                             <div className="lg:col-span-4">
                                 <div className="flex items-start justify-between gap-3">
                                     <div>
@@ -145,7 +145,8 @@ export default function PricingLadder() {
                             <div className="flex justify-center lg:col-span-4">
                                 <WishesWallMini />
                             </div>
-                            <div className="flex flex-col gap-4 lg:col-span-4">
+                            {/* Tablets: the stepper and the CTA share one row under the copy and the wall. */}
+                            <div className="flex flex-col gap-4 md:col-span-2 md:max-lg:grid md:max-lg:grid-cols-2 md:max-lg:items-center md:max-lg:gap-6 lg:col-span-4">
                                 <GroupSplitStepper />
                                 <PlanCta plan="group" />
                             </div>
@@ -164,7 +165,7 @@ export default function PricingLadder() {
                                     <CardPreview theme="fun" variant="free" mode="full" size="tile" name="Ananya" />
                                 </div>
                             )}
-                            cta={<PlanCta plan="free" />}
+                            cta={<PlanCta plan="free" className="md:max-lg:w-auto md:max-lg:px-8" />}
                         />
                     </div>
                 </InViewMark>

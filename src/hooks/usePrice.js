@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { detectRegion, getTierPrice, setRegionOverride } from '@/lib/payments';
+import { detectRegion, getTierPrice, setRegionOverride } from '@/lib/region';
 import { upgradeQuote } from '@/lib/pricing';
 
 /**

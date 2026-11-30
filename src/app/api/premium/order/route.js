@@ -2,11 +2,11 @@ import { NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/clientIp';
 import prisma from '@/lib/prisma';
 import { sendEmailAlert } from '@/lib/alerts';
-import { PLAN_RANK, TIERS, isTierId, serverAmount } from '@/lib/pricing';
+import { PLAN_RANK, PREMIERE_ENABLED, TIERS, isTierId, serverAmount } from '@/lib/pricing';
 import { getPlan } from '@/lib/entitlements';
 import { pollTokenFor } from '@/lib/premiumTokens';
-import { resolveRazorpayKeys } from '@/lib/razorpayKeys';
-import { cleanPageId, createRazorpayOrder, normalizeBoundTo } from '@/lib/razorpayOrders';
+import { TEST_KEYS_ON_PRODUCTION_ERROR, resolveRazorpayKeys, testKeysOnProductionSite } from '@/lib/razorpayKeys';
+import { SNAPSHOT_MAX, cleanPageId, createRazorpayOrder, normalizeBoundTo } from '@/lib/razorpayOrders';
 
 /**
  * POST /api/premium/order
@@ -21,8 +21,14 @@ import { cleanPageId, createRazorpayOrder, normalizeBoundTo } from '@/lib/razorp
  *     amount is the charged minor units (the difference for an upgrade)
  * 400 { success:false, code:'already_included', error }   card already has this plan or higher
  * 400 { success:false, error }                             premiere/group without a pageId
+ * 400 { success:false, code:'unavailable', error }         Premiere while PREMIERE_ENABLED is false
+ * 400 { success:false, code:'snapshot_too_long', error }   snapshotUrl over SNAPSHOT_MAX (32000)
+ * 403 { success:false, code:'test_keys_on_production', error }
+ *     a deployed build serving the live site with rzp_test_ keys (the dev
+ *     worker shares the production database): nothing may be sold there
  * 404 { success:false, error:'Card not found' }            unknown pageId
  * 503 { success:false, testMode:true, error }              keys missing (checked before the body)
+ * 503 { success:false, retry:true, error }                 the card lookup failed (database)
  */
 
 const REQUIRES_PAGE_COPY = {
@@ -76,17 +82,39 @@ export async function POST(request) {
             { status: 503 }
         );
     }
+    if (testKeysOnProductionSite()) {
+        return NextResponse.json(
+            { success: false, code: 'test_keys_on_production', error: TEST_KEYS_ON_PRODUCTION_ERROR },
+            { status: 403 }
+        );
+    }
 
     try {
         const body = await request.json().catch(() => ({}));
         const region = body?.region === 'INTL' ? 'INTL' : 'IN';
         const tier = isTierId(body?.tier) ? body.tier : 'universe';
         const pageId = cleanPageId(body?.pageId);
-        const snapshotUrl = typeof body?.snapshotUrl === 'string' && body.snapshotUrl.trim() ? body.snapshotUrl.trim().slice(0, 2000) : null;
+        const snapshotUrl = typeof body?.snapshotUrl === 'string' && body.snapshotUrl.trim() ? body.snapshotUrl.trim() : null;
+        // The snapshot becomes the paid magic link: store it whole or not at
+        // all (never cut inside a parameter).
+        if (snapshotUrl && snapshotUrl.length > SNAPSHOT_MAX) {
+            return NextResponse.json(
+                { success: false, code: 'snapshot_too_long', error: 'This universe is too long to save. Shorten the letter or remove a few photos, then try again.' },
+                { status: 400 }
+            );
+        }
         const buyerContact = cleanBuyerContact(body?.buyerContact);
         // Universe magic links are bound to the recipient they were bought for.
         const boundTo = tier === 'universe' ? normalizeBoundTo(body?.boundTo) : null;
         const cardTier = !!TIERS[tier].plan;
+
+        // QA guardrail (pricing.js): with Premiere switched off nothing sells it.
+        if (tier === 'card_premiere' && !PREMIERE_ENABLED) {
+            return NextResponse.json(
+                { success: false, code: 'unavailable', error: 'Premiere is not available right now.' },
+                { status: 400 }
+            );
+        }
 
         // Premiere and group upgrades are always attached to an existing card.
         // card_vip without a pageId stays allowed (legacy flow).
@@ -107,10 +135,26 @@ export async function POST(request) {
         let fromPlan = null;
         let quote;
         if (cardTier && pageId) {
-            const page = await prisma.birthdayPage.findUnique({
-                where: { id: pageId },
-                select: { plan: true, isVip: true, isVipPro: true, isGroup: true },
-            });
+            let page;
+            try {
+                page = await prisma.birthdayPage.findUnique({
+                    where: { id: pageId },
+                    select: { plan: true, isVip: true, isVipPro: true, isGroup: true },
+                });
+            } catch (dbError) {
+                // A database failure is not a gateway failure: never blame the
+                // Razorpay keys for it (see the catch below).
+                console.error('Premium order card lookup failed:', dbError?.message || dbError);
+                sendEmailAlert({
+                    title: 'Checkout could not read the card',
+                    message: `POST /api/premium/order could not load card ${pageId}: ${String(dbError?.message || dbError).slice(0, 200)}. Card upgrades fail until the database answers.`,
+                    level: 'critical',
+                }).catch(() => { });
+                return NextResponse.json(
+                    { success: false, retry: true, error: 'Checkout is busy right now. Please try again in a moment. No money moved.' },
+                    { status: 503 }
+                );
+            }
             if (!page) {
                 return NextResponse.json({ success: false, error: 'Card not found' }, { status: 404 });
             }
@@ -142,6 +186,11 @@ export async function POST(request) {
                     ...(fromPlan ? { fromPlan } : {}),
                 },
             },
+        }).catch((err) => {
+            // Only errors raised by the Orders API call may be read as a key
+            // or currency problem in the catch below.
+            if (err && typeof err === 'object') err.fromRazorpay = true;
+            throw err;
         });
 
         // Best-effort receipt (never blocks checkout if the table is missing).
@@ -184,7 +233,8 @@ export async function POST(request) {
         // 401 from Razorpay = our key/secret pair is wrong (test/live mixed,
         // typo, or pasted with whitespace). Say so plainly — generic 502s
         // waste everyone's evening.
-        if (status === 401 || /authentication|unauthori[sz]ed/i.test(String(desc))) {
+        const fromRazorpay = !!error?.fromRazorpay;
+        if (fromRazorpay && (status === 401 || /authentication|unauthori[sz]ed/i.test(String(desc)))) {
             sendEmailAlert({
                 title: 'Razorpay rejected our API keys',
                 message: `POST /api/premium/order got ${status} from Razorpay: ${String(desc).slice(0, 200)}. Check that RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are a matching live pair.`,
@@ -195,7 +245,7 @@ export async function POST(request) {
                 { status: 502 }
             );
         }
-        if (/currency.*not.*supported|international/i.test(String(desc))) {
+        if (fromRazorpay && /currency.*not.*supported|international/i.test(String(desc))) {
             return NextResponse.json(
                 { success: false, error: 'International card payments are currently undergoing routine verification with the bank (1 day). Please check back soon!' },
                 { status: 502 }

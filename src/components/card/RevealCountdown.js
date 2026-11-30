@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Lock } from 'lucide-react';
+import Link from 'next/link';
+import { Lock, PenLine } from 'lucide-react';
 import { haptic, prefersReducedMotion } from '@/lib/motion';
 import { GateBadge, GiftArt } from './GiftGateStatic';
 import { lightBurst } from './GiftGate';
@@ -32,14 +33,20 @@ export function formatReveal(iso) {
 }
 
 /**
- * RevealCountdown({ page, revealAt, isOwner, onDone, onSkip })
+ * RevealCountdown({ page, revealAt, isOwner, ready = true, clockOffset = 0, onDone, onSkip })
  *
  * Premiere's midnight lock: a sealed, breathing gift with a live
  * "Opens in HH:MM:SS" (tabular numbers, ticking each second). At zero the
  * seal cracks, light blooms, and onDone() hands over to the gift gate.
- * Owners also get a bar to skip it for their own preview.
+ * - clockOffset: server clock minus this phone's clock, so the count ends
+ *   at the server's midnight even when the phone's clock is off.
+ * - ready: false while the card is still sealed on the server. At zero the
+ *   gift waits ('Unwrapping your surprise…') and cracks only once the
+ *   contents have arrived, so nobody opens an empty card.
+ * Owners also get a bar to skip it for their own preview. On a group card,
+ * visitors can still sign it ('Add your wish') while it is locked.
  */
-export default function RevealCountdown({ page, revealAt, isOwner = false, onDone, onSkip }) {
+export default function RevealCountdown({ page, revealAt, isOwner = false, ready = true, clockOffset = 0, onDone, onSkip }) {
     const target = new Date(revealAt).getTime();
     const [now, setNow] = useState(() => Date.now());
     const [cracking, setCracking] = useState(false);
@@ -47,7 +54,10 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, onDon
     const doneRef = useRef(false);
     const name = page?.recipientName || 'Friend';
     const { date, shortDate, time } = formatReveal(revealAt);
-    const left = parts(target - now);
+    const offset = Number.isFinite(clockOffset) ? clockOffset : 0;
+    const left = parts(Number.isFinite(target) ? target - (now + offset) : 0);
+    const waiting = left.total <= 0 && !ready;
+    const group = !isOwner && !!page?.id && !!(page?.isGroup || page?.ent?.groupWall);
 
     // Tick on whole seconds so the digits change together.
     useEffect(() => {
@@ -62,7 +72,7 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, onDon
     }, []);
 
     useEffect(() => {
-        if (left.total > 0 || doneRef.current) return undefined;
+        if (left.total > 0 || !ready || doneRef.current) return undefined;
         doneRef.current = true;
         if (prefersReducedMotion()) {
             onDone?.();
@@ -78,7 +88,7 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, onDon
             window.clearTimeout(t1);
             window.clearTimeout(t2);
         };
-    }, [left.total, onDone]);
+    }, [left.total, ready, onDone]);
 
     const cells = [
         ...(left.days > 0 ? [{ v: left.days, l: left.days === 1 ? 'day' : 'days' }] : []),
@@ -98,24 +108,42 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, onDon
                 <h1 className="bgc-gate-name" style={{ maxWidth: '18ch' }}>
                     {name}, something&rsquo;s waiting for you
                 </h1>
-                <div className="flex flex-col items-center gap-3">
-                    <p className="bgc-muted m-0 text-[15px] font-semibold" aria-hidden="true">Opens in</p>
-                    <div className="bgc-count" aria-hidden="true">
-                        {cells.map((c) => (
-                            <span key={c.l} className="bgc-count-cell">
-                                <span className="bgc-count-num">{c.v}</span>
-                                <span className="bgc-count-label">{c.l}</span>
-                            </span>
-                        ))}
+                {waiting ? (
+                    <p className="bgc-muted m-0 text-[17px] font-semibold" role="status">
+                        Unwrapping your surprise&hellip;
+                    </p>
+                ) : (
+                    <div className="flex flex-col items-center gap-3">
+                        <p className="bgc-muted m-0 text-[15px] font-semibold" aria-hidden="true">Opens in</p>
+                        <div className="bgc-count" aria-hidden="true">
+                            {cells.map((c) => (
+                                <span key={c.l} className="bgc-count-cell">
+                                    <span className="bgc-count-num">{c.v}</span>
+                                    <span className="bgc-count-label">{c.l}</span>
+                                </span>
+                            ))}
+                        </div>
+                        <p className="sr-only">Opens in {spoken}</p>
+                        {date ? (
+                            <p className="bgc-muted m-0 text-[15px]">
+                                {date} at {time}
+                            </p>
+                        ) : null}
                     </div>
-                    <p className="sr-only">Opens in {spoken}</p>
-                    {date ? (
-                        <p className="bgc-muted m-0 text-[15px]">
-                            {date} at {time}
-                        </p>
-                    ) : null}
-                </div>
+                )}
             </div>
+
+            {group && !waiting ? (
+                <div className="mt-8 flex w-full max-w-sm flex-col items-center gap-3 text-center">
+                    <p className="bgc-muted m-0 text-[15px] leading-snug" style={{ textWrap: 'balance' }}>
+                        Signing the card for {name}? Add your wish now. It appears on the card when it opens.
+                    </p>
+                    <Link href={`/b/${page.id}/add`} className="bgc-btn bgc-btn-accent h-12 px-6 text-[15px]">
+                        <PenLine size={18} strokeWidth={1.75} aria-hidden="true" />
+                        <span>Add your wish</span>
+                    </Link>
+                </div>
+            ) : null}
 
             {isOwner ? (
                 <div className="bgc-solid mt-8 flex w-full max-w-sm flex-col items-center gap-3 rounded-3xl px-4 py-4 text-center">

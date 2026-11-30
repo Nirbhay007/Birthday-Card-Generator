@@ -9,6 +9,8 @@ import CardFooter from '@/components/card/CardFooter';
 import { getBreadcrumbSchema, getGreetingCardSchema, serializeJsonLd } from '@/lib/seo';
 import { buildOgPath, THEME_BG } from '@/lib/og';
 import { buildClientPage, getEntitlements, resolveActiveTheme } from '@/lib/entitlements';
+// The card experience styles (.bgc-*): only routes that render a card load them.
+import '@/components/card/card-experience.css';
 
 // ISR: cache each card page for 1 hour at the CDN.
 // Card views are the bulk of traffic, and page content only changes through

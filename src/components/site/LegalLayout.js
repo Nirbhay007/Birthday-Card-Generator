@@ -32,6 +32,44 @@ export function supportChannelsPhrase() {
     return '';
 }
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+// The site's default share image (same as the root layout's).
+const LEGAL_OG_IMAGE = '/api/og?name=Friend&theme=fun';
+
+/**
+ * legalMetadata({ title, description, shareDescription, path })
+ *
+ * Full metadata for a legal page: canonical, robots, and its own Open Graph
+ * and Twitter cards with an image. Without `twitter` a page inherits the
+ * homepage's title and description from the root layout, and an `openGraph`
+ * object without `images` drops the root image, so a shared /refund-policy
+ * link would unfurl as the homepage with no picture.
+ */
+export function legalMetadata({ title, description, shareDescription = description, path }) {
+    const shareTitle = `${title} | BirthdayGen`;
+    const image = { url: LEGAL_OG_IMAGE, width: 1200, height: 630, alt: `BirthdayGen: ${title}` };
+    return {
+        title,
+        description,
+        alternates: { canonical: path },
+        robots: { index: true, follow: true },
+        openGraph: {
+            title: shareTitle,
+            description: shareDescription,
+            url: `${SITE_URL}${path}`,
+            siteName: 'BirthdayGen',
+            type: 'website',
+            images: [image],
+        },
+        twitter: {
+            card: 'summary_large_image',
+            title: shareTitle,
+            description: shareDescription,
+            images: [LEGAL_OG_IMAGE],
+        },
+    };
+}
+
 export const LEGAL_PAGES = [
     { id: 'privacy', href: '/privacy', label: 'Privacy' },
     { id: 'terms', href: '/terms', label: 'Terms' },

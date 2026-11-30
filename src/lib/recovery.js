@@ -14,6 +14,11 @@
  *     waiting" email the day after the party is worse than silence;
  *   - at most one nudge per buyer email per 7 days, even if they opened
  *     checkout more than once and left several unpaid orders behind;
+ *   - never for a purchase the buyer already completed on a later attempt
+ *     (each checkout attempt is a new order: a failed UPI try followed by a
+ *     paid retry must not get "finish your love letter", whose resume link
+ *     would charge them a second time);
+ *   - never for Premiere while PREMIERE_ENABLED is off;
  *   - the claim is atomic, so overlapping cron runs cannot double-send;
  *   - a failed send releases the claim and is retried by the next run.
  *
@@ -27,6 +32,7 @@
 import prisma from '@/lib/prisma';
 import { isBirthdayRelevant } from '@/lib/cardDates';
 import { isEmailConfigured, parseBuyerEmail, sendRecoveryForOrder } from '@/lib/email';
+import { PREMIERE_ENABLED } from '@/lib/pricing';
 import { orderFreshness } from '@/lib/razorpayOrders';
 
 /** Short label for dry-run output and logs. */
@@ -42,6 +48,50 @@ const SEND_GAP_MS = 550;
 
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Unpaid universe orders the same buyer paid for on a later attempt: same
+ * buyer email, a paid universe order created at or after this one, for the
+ * same recipient (boundTo; an unbound side matches any). Card orders need no
+ * check here: orderFreshness() already drops them once the card has the plan.
+ * → Set of orderIds. Never throws (a failed lookup supersedes nothing).
+ */
+export async function findSupersededOrderIds(rows) {
+    const superseded = new Set();
+    const universe = (rows || []).filter((row) => (row.tier || 'universe') === 'universe' && parseBuyerEmail(row.buyerContact));
+    if (!universe.length) return superseded;
+    const since = new Date(Math.min(...universe.map((row) => new Date(row.createdAt).getTime())));
+    let paid = [];
+    try {
+        paid = await prisma.premiumOrder.findMany({
+            where: {
+                status: 'paid',
+                OR: [{ tier: 'universe' }, { tier: null }],
+                createdAt: { gte: since },
+                buyerContact: { contains: '@' },
+            },
+            select: { buyerContact: true, boundTo: true, createdAt: true },
+        });
+    } catch (err) {
+        console.error('[Recovery] paid-order lookup failed:', err?.message || err);
+        return superseded;
+    }
+    const byEmail = new Map();
+    for (const p of paid) {
+        const email = parseBuyerEmail(p.buyerContact);
+        if (!email) continue;
+        if (!byEmail.has(email)) byEmail.set(email, []);
+        byEmail.get(email).push(p);
+    }
+    for (const row of universe) {
+        const matches = byEmail.get(parseBuyerEmail(row.buyerContact)) || [];
+        const created = new Date(row.createdAt).getTime();
+        const hit = matches.some((p) => new Date(p.createdAt).getTime() >= created
+            && (!row.boundTo || !p.boundTo || p.boundTo === row.boundTo));
+        if (hit) superseded.add(row.orderId);
+    }
+    return superseded;
 }
 
 function maskEmail(value) {
@@ -71,6 +121,7 @@ export async function findRecoverableOrders(now = new Date()) {
             pageId: true,
             amount: true,
             currency: true,
+            boundTo: true,
         },
         orderBy: { createdAt: 'asc' },
         take: MAX_RECOVERY_PER_RUN * 2,
@@ -89,7 +140,11 @@ export async function findRecoverableOrders(now = new Date()) {
         : [];
     const pageById = new Map(pages.map((page) => [page.id, page]));
 
+    const superseded = await findSupersededOrderIds(rows);
+
     return rows.filter((row) => {
+        if (superseded.has(row.orderId)) return false;
+        if (row.tier === 'card_premiere' && !PREMIERE_ENABLED) return false;
         const page = row.pageId ? pageById.get(row.pageId) : null;
         if (!isBirthdayRelevant(page?.birthdayDate || null, now)) return false;
         // Never nudge an order the card no longer needs (it already has the
@@ -198,7 +253,7 @@ export async function runRecovery({ now = new Date(), dryRun = false, max = MAX_
             const result = await sendRecoveryForOrder(batch[i].orderId);
             if (result.sent) {
                 sent += 1;
-            } else if (['birthday_passed', 'no_secret', 'already_included', 'repriced'].includes(result.reason)) {
+            } else if (['birthday_passed', 'no_secret', 'already_included', 'repriced', 'not_open', 'unavailable', 'already_paid'].includes(result.reason)) {
                 skipped += 1;
             } else {
                 failed += 1;

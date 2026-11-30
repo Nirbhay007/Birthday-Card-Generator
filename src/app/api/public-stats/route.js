@@ -143,9 +143,16 @@ async function buildPayload() {
                 JOIN base bp ON bp.id = p."pageId"
             ),
             paid AS (
-                SELECT COUNT(*)::int AS paid_upgrades
-                FROM "PremiumOrder"
-                WHERE status = 'paid'
+                -- Real paid orders only: never a card made from a local/test IP.
+                SELECT
+                    COUNT(*)::int AS paid_upgrades,
+                    COUNT(DISTINCT po."pageId") FILTER (
+                        WHERE po.tier IN ('card_vip', 'card_premiere', 'group_card')
+                    )::int AS cards_upgraded
+                FROM "PremiumOrder" po
+                LEFT JOIN "BirthdayPage" bp ON bp.id = po."pageId"
+                WHERE po.status = 'paid'
+                  AND (bp."ipAddress" IS NULL OR bp."ipAddress" NOT IN ('::1', '127.0.0.1', 'localhost'))
             )
             SELECT
                 (SELECT json_build_object(
@@ -167,7 +174,8 @@ async function buildPayload() {
                 (SELECT json_agg(themes) FROM themes) AS themes,
                 (SELECT json_agg(sources) FROM sources) AS sources,
                 (SELECT photos FROM photos) AS photos,
-                (SELECT paid_upgrades FROM paid) AS paid_upgrades
+                (SELECT paid_upgrades FROM paid) AS paid_upgrades,
+                (SELECT cards_upgraded FROM paid) AS cards_upgraded
         `,
         prisma.$queryRaw`
             SELECT COUNT(*)::int AS shares
@@ -203,7 +211,8 @@ async function buildPayload() {
             loves: 'Card love reactions.',
             shares: 'Deduplicated share events (legacy counter only if ShareEvent is unavailable).',
             photos: 'Photos uploaded to non-test cards.',
-            paidUpgrades: 'Paid premium orders, all time.',
+            paidUpgrades: 'Paid orders (card upgrades and Love Letter universes), all time, excluding local/test cards.',
+            cardsUpgraded: 'Distinct cards with a paid upgrade (VIP, Premiere or Group), all time, excluding local/test cards.',
             sources:
                 'Normalized tracked acquisition source. Untagged traffic is excluded and raw referrer/UTM values are never returned.',
         },
@@ -215,6 +224,7 @@ async function buildPayload() {
             shares,
             photos: main.photos || 0,
             paidUpgrades: main.paid_upgrades || 0,
+            cardsUpgraded: main.cards_upgraded || 0,
         },
         last30Days: {
             cards: windows.last30Cards || 0,

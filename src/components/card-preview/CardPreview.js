@@ -74,8 +74,12 @@ function Cake({ animated }) {
 function Photos({ photos, variant, lockedCount }) {
     const list = photos.map(photoUrl).filter(Boolean);
     const free = variant !== 'paid';
-    const shown = free ? list.slice(0, FREE_PHOTO_LIMIT) : list.slice(0, 4);
+    // Paid: up to 4 photos; with more, 3 plus a gold '+N' tile (no lock, no
+    // plan label: they are all included).
+    const paidMore = !free && list.length > 4;
+    const shown = free ? list.slice(0, FREE_PHOTO_LIMIT) : list.slice(0, paidMore ? 3 : 4);
     const extra = free ? Math.max(Number(lockedCount) || 0, list.length - FREE_PHOTO_LIMIT, 0) : 0;
+    const more = paidMore ? list.length - 3 : 0;
     if (!shown.length && !extra) return null;
     return (
         <div className={styles.photos} data-part="photos">
@@ -89,6 +93,13 @@ function Photos({ photos, variant, lockedCount }) {
                     <span className={styles.lockTile}>
                         <span className={styles.lockCount}>+{extra}</span>
                         <span className={styles.lockLabel}>VIP</span>
+                    </span>
+                </div>
+            ) : null}
+            {more > 0 ? (
+                <div className={styles.polaroid} style={{ '--tilt': TILTS[shown.length % TILTS.length] }} data-part="polaroid" data-more="">
+                    <span className={styles.lockTile}>
+                        <span className={styles.lockCount}>+{more}</span>
                     </span>
                 </div>
             ) : null}

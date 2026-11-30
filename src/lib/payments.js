@@ -9,123 +9,34 @@
  * Needs RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET (server) + NEXT_PUBLIC_RAZORPAY_KEY_ID
  * (client); without them checkout degrades to clearly-labelled test mode.
  */
-import { TIERS, isTierId, priceOf } from './pricing';
+import { TIERS, isTierId } from './pricing';
 
 export const PREMIUM_PRODUCT = {
     id: TIERS.universe.notesProduct,
     name: 'Premium Birthday Universe',
 };
 
-// Persisted region choice from PriceToggle ("Paying from outside India?").
-export const REGION_OVERRIDE_KEY = 'bgen-region-v1';
-
-/**
- * Price object for a tier, in the shape every getter returns:
- * { tierId, amount (major), minor, currency, label, method, mrp, mrpLabel, off, saveLabel }
- * plus `region` and `major` (same as amount) for convenience.
- */
-function priceObject(tierId, region) {
-    const p = priceOf(tierId, region);
-    if (!p) return null;
-    return Object.freeze({
-        tierId,
-        region: p.region,
-        amount: p.major,
-        major: p.major,
-        minor: p.minor,
-        currency: p.currency,
-        label: p.label,
-        method: p.region === 'IN' ? 'upi' : 'card',
-        mrp: null,
-        mrpLabel: null,
-        off: null,
-        saveLabel: null,
-    });
-}
-
-export const PREMIUM_PRICE_INR = priceObject('universe', 'IN');
-export const PREMIUM_PRICE_INTL = priceObject('universe', 'INTL');
-
-export const VIP_CARD_PRICE_INR = priceObject('card_vip', 'IN');
-export const VIP_CARD_PRICE_INTL = priceObject('card_vip', 'INTL');
-
-// Premiere: the midnight surprise (voice note, midnight reveal, film, secret gift).
-export const PREMIERE_CARD_PRICE_INR = priceObject('card_premiere', 'IN');
-export const PREMIERE_CARD_PRICE_INTL = priceObject('card_premiere', 'INTL');
-
-// Group card: everyone signs one card, plus everything in Premiere.
-export const GROUP_CARD_PRICE_INR = priceObject('group_card', 'IN');
-export const GROUP_CARD_PRICE_INTL = priceObject('group_card', 'INTL');
-
-const PRICE_TABLE = {
-    universe: { IN: PREMIUM_PRICE_INR, INTL: PREMIUM_PRICE_INTL },
-    card_vip: { IN: VIP_CARD_PRICE_INR, INTL: VIP_CARD_PRICE_INTL },
-    card_premiere: { IN: PREMIERE_CARD_PRICE_INR, INTL: PREMIERE_CARD_PRICE_INTL },
-    group_card: { IN: GROUP_CARD_PRICE_INR, INTL: GROUP_CARD_PRICE_INTL },
-};
-
-function readRegionOverride() {
-    if (typeof window === 'undefined') return null;
-    try {
-        const v = window.localStorage.getItem(REGION_OVERRIDE_KEY);
-        return v === 'IN' || v === 'INTL' ? v : null;
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Persist (or clear, with null) the buyer's region choice. Callers that want
- * live price updates also dispatch window 'bgen:region' { region }.
- */
-export function setRegionOverride(region) {
-    if (typeof window === 'undefined') return null;
-    const value = region === 'IN' || region === 'INTL' ? region : null;
-    try {
-        if (value) window.localStorage.setItem(REGION_OVERRIDE_KEY, value);
-        else window.localStorage.removeItem(REGION_OVERRIDE_KEY);
-    } catch { }
-    return value;
-}
-
-/**
- * Best-effort home-country detection. SSR-safe ('IN' on the server, where
- * HTML is always rendered in INR). Order: the saved PriceToggle override,
- * then the timezone (the strongest free signal; locale/language can lie when
- * the user prefers English). Anything not clearly India is international.
- */
-export function detectRegion(timeZone) {
-    if (!timeZone && typeof window === 'undefined') return 'IN';
-    const override = readRegionOverride();
-    if (override) return override;
-    try {
-        const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-        if (/asia\/kolkata|asia\/calcutta/i.test(tz)) return 'IN';
-    } catch { }
-    return 'INTL';
-}
-
-/** Price object for any tier id; unknown ids fall back to the universe. */
-export function getTierPrice(tierId, region) {
-    const row = PRICE_TABLE[isTierId(tierId) ? tierId : 'universe'];
-    return region === 'INTL' ? row.INTL : row.IN;
-}
-
-export function getPremiumPrice(region) {
-    return getTierPrice('universe', region);
-}
-
-export function getVipCardPrice(region) {
-    return getTierPrice('card_vip', region);
-}
-
-export function getPremierePrice(region) {
-    return getTierPrice('card_premiere', region);
-}
-
-export function getGroupCardPrice(region) {
-    return getTierPrice('group_card', region);
-}
+// Region and display prices live in region.js (usePrice imports them
+// without pulling in the checkout code); re-exported for existing callers.
+export {
+    REGION_OVERRIDE_KEY,
+    PREMIUM_PRICE_INR,
+    PREMIUM_PRICE_INTL,
+    VIP_CARD_PRICE_INR,
+    VIP_CARD_PRICE_INTL,
+    PREMIERE_CARD_PRICE_INR,
+    PREMIERE_CARD_PRICE_INTL,
+    GROUP_CARD_PRICE_INR,
+    GROUP_CARD_PRICE_INTL,
+    readRegionOverride,
+    setRegionOverride,
+    detectRegion,
+    getTierPrice,
+    getPremiumPrice,
+    getVipCardPrice,
+    getPremierePrice,
+    getGroupCardPrice,
+} from './region';
 
 /**
  * Buyer receipt details (email / phone) kept only in this browser.
@@ -230,7 +141,9 @@ export async function createPremiumOrder(region, { tier = 'universe', pageId = n
         }),
     });
     const d = await r.json().catch(() => ({}));
-    if (r.status === 503 || d.testMode) {
+    // 503 means "keys missing" (test mode), except a transient server
+    // failure the route marks retry:true, which is a plain, retryable error.
+    if (d.testMode || (r.status === 503 && !d.retry)) {
         const err = new Error(d.error || 'Live payments are not connected yet.');
         err.code = 'TEST_MODE';
         throw err;
@@ -427,7 +340,14 @@ export async function verifyPremiumPayment(payload) {
         throw err;
     }
     const d = await r.json().catch(() => ({}));
-    if (!d.success) throw new Error(d.error || 'Verification failed.');
+    if (!d.success) {
+        const err = new Error(d.error || 'Verification failed.');
+        // retry:true = the server could not answer (database hiccup), not a
+        // "no". Callers treat it like a lost connection: a magic link stays
+        // trusted on this device, a paid checkout keeps polling.
+        if (d.retry) err.code = 'VERIFY_UNKNOWN';
+        throw err;
+    }
     return d;
 }
 

@@ -3,11 +3,17 @@ import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import { sendReceiptForOrder } from '@/lib/email';
 import { sendEmailAlert } from '@/lib/alerts';
-import { grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
+import { CARD_TIER_IDS, grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
 import { applyOrderGrant, applyTestGrant } from '@/lib/grants';
 import { safeEqual } from '@/lib/premiumTokens';
-import { resolveRazorpayKeys, resolveRazorpaySecret, testPaymentsAllowed } from '@/lib/razorpayKeys';
-import { cleanPageId, fetchRazorpayOrder, normalizeBoundTo } from '@/lib/razorpayOrders';
+import {
+    TEST_KEYS_ON_PRODUCTION_ERROR,
+    resolveRazorpayKeys,
+    resolveRazorpaySecret,
+    testKeysOnProductionSite,
+    testPaymentsAllowed,
+} from '@/lib/razorpayKeys';
+import { cleanPageId, fetchRazorpayOrder, fitSnapshotUrl, normalizeBoundTo } from '@/lib/razorpayOrders';
 import { warmOgImageForPage } from '@/lib/og-warm';
 
 /** A plan change reframes the card's link preview: re-render it after the response. */
@@ -36,8 +42,14 @@ function warmAfterGrant(request, grant) {
  *   from it. grantFailed:true means paid but not switched on yet; the UI
  *   keeps polling /api/premium/order/status, which retries the grant.
  *
+ *   403 test_keys_on_production: a deployed build serving the live site with
+ *   rzp_test_ keys never marks anything paid (it shares the live database).
+ *   409 refunded: a refunded order is never marked paid again by a replay.
+ *
  * provider 'key' { key: 'unlock_…', to? } — validates a magic link. A link
- *   bought for one recipient (boundTo) does not unlock another `to`.
+ *   bought for one recipient (boundTo) does not unlock another `to`. A
+ *   database failure answers 503 { success:false, retry:true } (the client
+ *   keeps the key and says "try again"), never "this link is not valid".
  *
  * provider 'test' { pageId?, tier? } — simulated purchase. Only outside
  *   production, or with ALLOW_TEST_PAYMENTS=1. 403 otherwise.
@@ -48,12 +60,18 @@ function bad(msg, status = 400) {
     return NextResponse.json({ success: false, error: msg }, { status });
 }
 
+/** A transient server failure: the client must not treat it as a "no". */
+function retryLater(msg) {
+    return NextResponse.json({ success: false, retry: true, error: msg }, { status: 503 });
+}
+
 function mintUnlockToken() {
     return `unlock_${crypto.randomBytes(24).toString('hex')}`;
 }
 
+/** The payment already happened: never refuse, keep whole parameters only. */
 function cleanSnapshot(value) {
-    return typeof value === 'string' && value.trim() ? value.trim().slice(0, 2000) : null;
+    return fitSnapshotUrl(value);
 }
 
 /**
@@ -127,7 +145,7 @@ async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pa
         }
     } else if (existing && existing.status !== 'paid') {
         const res = await prisma.premiumOrder.updateMany({
-            where: { orderId, status: { not: 'paid' } },
+            where: { orderId, status: { notIn: ['paid', 'refunded'] } },
             data: {
                 paymentId,
                 status: 'paid',
@@ -172,6 +190,12 @@ async function verifyRazorpay(body, request) {
     const { orderId, paymentId, signature } = body || {};
     const secret = resolveRazorpaySecret();
     if (!secret) return bad('Card verification is not connected yet (missing RAZORPAY_KEY_SECRET).', 503);
+    if (testKeysOnProductionSite()) {
+        return NextResponse.json(
+            { success: false, code: 'test_keys_on_production', error: TEST_KEYS_ON_PRODUCTION_ERROR },
+            { status: 403 }
+        );
+    }
     if (!orderId || !paymentId || !signature) return bad('Incomplete payment details.');
 
     const oid = String(orderId);
@@ -207,6 +231,14 @@ async function verifyRazorpay(body, request) {
                 currency: rz.currency,
             };
         }
+    }
+
+    // A refunded order is final: a replayed signature must never re-open it.
+    if (existing?.status === 'refunded') {
+        return NextResponse.json(
+            { success: false, code: 'refunded', error: 'This payment was refunded, so it no longer unlocks anything.' },
+            { status: 409 }
+        );
     }
 
     const tier = existing
@@ -314,6 +346,17 @@ async function verifyRazorpay(body, request) {
     });
 }
 
+// Card orders made before the revamp could open /premium with their key
+// (the old ₹29 card and ₹49 universe shared one unlock check). Those keys keep
+// working; card keys minted from the revamp on unlock only their own card.
+const CARD_KEY_UNIVERSE_CUTOFF = new Date('2026-12-01T00:00:00+05:30'); // midnight IST
+
+function cardKeyBlockedFromUniverse(row) {
+    if (!row?.tier || !CARD_TIER_IDS.includes(row.tier)) return false;
+    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+    return !(created < CARD_KEY_UNIVERSE_CUTOFF);
+}
+
 async function verifyKey(body) {
     // Magic-link / remembered-device check. Key format is enforced
     // (unlock_ + 48 hex chars) before touching the DB.
@@ -324,16 +367,22 @@ async function verifyKey(body) {
     try {
         const row = await prisma.premiumOrder.findUnique({
             where: { unlockToken: key },
-            select: { orderId: true, status: true, receiptSentAt: true, boundTo: true },
+            select: { orderId: true, status: true, receiptSentAt: true, boundTo: true, tier: true, createdAt: true },
         });
         // Tokens are minted only on successful payment, so a matching
         // row means paid. Status check keeps future states (refunded…)
         // honest without a second migration.
+        if (row && row.status === 'paid' && cardKeyBlockedFromUniverse(row)) {
+            // A ₹49 card upgrade is not a ₹99 Love Letter Universe.
+            return NextResponse.json({ success: false, error: 'This link belongs to a birthday card upgrade, not the Love Letter Universe.' }, { status: 200 });
+        }
         if (row && row.status === 'paid') {
             // A link bought for one recipient does not unlock a universe made
             // for someone else. Legacy rows (boundTo null) are never rejected.
+            // A check without a name never passes a bound key (it cannot be
+            // matched to anyone).
             const to = typeof body?.to === 'string' ? body.to.trim() : '';
-            if (row.boundTo && to && normalizeBoundTo(to) !== row.boundTo) {
+            if (row.boundTo && normalizeBoundTo(to) !== row.boundTo) {
                 return NextResponse.json({ success: false, error: 'This link was made for someone else.' }, { status: 200 });
             }
             // Safety net: if the webhook/verify trigger never ran, a
@@ -351,7 +400,10 @@ async function verifyKey(body) {
             return NextResponse.json({ success: true, testMode: false });
         }
     } catch (dbError) {
+        // Not a "no": the link may be perfectly valid. Say so, and let the
+        // client keep the key instead of showing the wrong-link state.
         console.error('Premium key check failed (pending migration?):', dbError?.message || dbError);
+        return retryLater('We could not check this link just now. Please try again in a moment.');
     }
     return NextResponse.json({ success: false, error: 'This link is no longer valid.' }, { status: 200 });
 }
@@ -388,7 +440,9 @@ export async function POST(request) {
 
         return bad('Unknown provider.');
     } catch (error) {
+        // After a real payment this must never read as "failed, pay again":
+        // retry:true makes the client keep polling and show the support path.
         console.error('Premium verify error:', error?.message || error);
-        return NextResponse.json({ success: false, error: 'Verification unavailable.' }, { status: 200 });
+        return retryLater('We could not confirm this just now. If money left your account, do not pay again: it will unlock on its own, or WhatsApp us your payment ID.');
     }
 }

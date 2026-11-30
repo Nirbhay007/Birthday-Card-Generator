@@ -23,16 +23,29 @@ const IGNORED_CLIENT_PATTERNS = [
     /QuotaExceededError/i,
 ];
 
-export default function CardErrorBoundary({ error, reset }) {
+// Errors already recovered silently on this page load (see below).
+const autoReset = new Set();
+// Manual 'Tap to reload' attempts per error on this page load.
+const manualTries = new Map();
+
+function errorKey(error) {
+    return String(error?.digest || error?.message || 'unknown').slice(0, 120);
+}
+
+export default function CardErrorBoundary({ error, retry, reset }) {
     useEffect(() => {
         try {
             const msg = error?.message || '';
             const stack = error?.stack || '';
             const combined = `${msg} ${stack}`;
 
-            // If it's a DOM mismatch caused by translation/extensions, silently reset once to recover
-            if (BENIGN_DOM_MUTATION.test(combined)) {
-                if (typeof reset === 'function') {
+            // A DOM edit by Google Translate or an extension: recover silently,
+            // but once per error per page load. Each reset remounts the card
+            // (an opened gift closes again), so a recurring one shows the UI.
+            if (BENIGN_DOM_MUTATION.test(combined) && typeof reset === 'function') {
+                const key = errorKey(error);
+                if (!autoReset.has(key)) {
+                    autoReset.add(key);
                     reset();
                     return;
                 }
@@ -75,7 +88,16 @@ export default function CardErrorBoundary({ error, reset }) {
                 <div className="mt-6 flex flex-col gap-3">
                     <button
                         type="button"
-                        onClick={() => (typeof reset === 'function' ? reset() : window.location.reload())}
+                        onClick={() => {
+                            // retry() re-fetches the card from the server and re-renders
+                            // (reset() would re-render the same failed payload). After
+                            // two tries, a full reload.
+                            const key = errorKey(error);
+                            const tries = (manualTries.get(key) || 0) + 1;
+                            manualTries.set(key, tries);
+                            if (typeof retry === 'function' && tries <= 2) retry();
+                            else window.location.reload();
+                        }}
                         className="press inline-flex h-14 items-center justify-center gap-2 rounded-full bg-brand-600 px-6 text-base font-semibold text-white hover:bg-brand-700"
                     >
                         <RefreshCw size={18} strokeWidth={1.75} aria-hidden="true" />

@@ -16,6 +16,32 @@ export function isHeicFile(file) {
     return hasHeicMime || (hasHeicExt && hasGenericMime) || hasHeicExt;
 }
 
+function heicToJpegName(file) {
+    return (file?.name || 'photo.heic').replace(/\.(heic|heif)$/i, '.jpg');
+}
+
+/** Draw any decodable source onto a canvas, capped at maxDim, as a JPEG File. */
+async function drawToJpeg(source, width, height, file, maxDim, quality) {
+    const scale = Math.min(1, maxDim / Math.max(width, height));
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+    const blob = await new Promise((res) => {
+        try {
+            canvas.toBlob(res, 'image/jpeg', quality);
+        } catch {
+            res(null);
+        }
+    });
+    if (!blob || blob.size === 0) return null;
+    return new File([blob], heicToJpegName(file), { type: 'image/jpeg' });
+}
+
 /**
  * Try native hardware-accelerated decode first (Safari on iOS & macOS).
  * Returns a JPEG File if successful, or null if not supported natively.
@@ -28,27 +54,38 @@ async function tryNativeDecode(file, maxDim = 1600, quality = 0.85) {
         try {
             const bmp = await createImageBitmap(file);
             const { width, height } = bmp;
-            if (width && height) {
-                const scale = Math.min(1, maxDim / Math.max(width, height));
-                const targetW = Math.max(1, Math.round(width * scale));
-                const targetH = Math.max(1, Math.round(height * scale));
-                const canvas = document.createElement('canvas');
-                canvas.width = targetW;
-                canvas.height = targetH;
-                const ctx = canvas.getContext('2d');
-                if (ctx) {
-                    ctx.drawImage(bmp, 0, 0, targetW, targetH);
-                    bmp.close?.();
-                    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', quality));
-                    if (blob && blob.size > 0) {
-                        const newName = (file.name || 'photo.heic').replace(/\.(heic|heif)$/i, '.jpg');
-                        return new File([blob], newName, { type: 'image/jpeg' });
-                    }
+            try {
+                if (width && height) {
+                    const jpeg = await drawToJpeg(bmp, width, height, file, maxDim, quality);
+                    if (jpeg) return jpeg;
                 }
+            } finally {
                 bmp.close?.();
             }
         } catch {
             // Not supported natively in this browser engine (e.g. Chrome / Firefox)
+        }
+    }
+
+    // Older Safari decodes HEIC in <img> but not in createImageBitmap.
+    let objectUrl = '';
+    try {
+        objectUrl = URL.createObjectURL(file);
+        const img = await new Promise((resolve) => {
+            const el = new Image();
+            el.decoding = 'async';
+            el.onload = () => resolve(el);
+            el.onerror = () => resolve(null);
+            el.src = objectUrl;
+        });
+        const width = img?.naturalWidth || 0;
+        const height = img?.naturalHeight || 0;
+        if (img && width && height) return await drawToJpeg(img, width, height, file, maxDim, quality);
+    } catch {
+        // Not decodable here either.
+    } finally {
+        if (objectUrl) {
+            try { URL.revokeObjectURL(objectUrl); } catch { }
         }
     }
 
@@ -59,7 +96,7 @@ async function tryNativeDecode(file, maxDim = 1600, quality = 0.85) {
  * Convert HEIC using 'heic-to/csp' with a timeout.
  * Uses the CSP-safe build to prevent Content Security Policy violations in production.
  */
-async function tryWasmHeicToJpeg(file, timeoutMs = 7000) {
+async function tryWasmHeicToJpeg(file, timeoutMs = 20000) {
     if (typeof window === 'undefined' || !file) return null;
 
     try {
@@ -89,7 +126,10 @@ async function tryWasmHeicToJpeg(file, timeoutMs = 7000) {
 
 /**
  * Dynamically converts a HEIC/HEIF File or Blob to a standard JPEG File in the browser.
- * Falls back gracefully if conversion is unavailable.
+ * Never hands back raw HEIC: Chrome on Android and Windows cannot show it, so
+ * a passed-through file would be a broken photo (even the cover) for most
+ * recipients. When neither the browser nor the WASM decoder can read it, this
+ * throws an Error whose message tells the creator what to do instead.
  */
 export async function convertHeicToJpeg(file) {
     if (typeof window === 'undefined' || !file) return file;
@@ -102,24 +142,17 @@ export async function convertHeicToJpeg(file) {
         console.warn('Native HEIC decode attempt failed:', err);
     }
 
-    // 2. Try CSP-safe libheif WASM worker (Chrome, Firefox, Edge)
+    // 2. Try CSP-safe libheif WASM worker (Chrome, Firefox, Edge). Slow
+    //    phones need the room: the uploader shows "Preparing photo N of M".
     try {
-        const wasmResult = await tryWasmHeicToJpeg(file, 7000);
+        const wasmResult = await tryWasmHeicToJpeg(file);
         if (wasmResult) return wasmResult;
     } catch (err) {
         console.warn('WASM HEIC conversion attempt failed:', err);
     }
 
-    // 3. Fallback: If under 5MB, pass through original file since server accepts HEIC
-    if (file.size <= 5 * 1024 * 1024) {
-        console.warn('Passing through original HEIC photo as fallback (≤5MB)');
-        return file;
-    }
-
-    // 4. File is too large to pass through to server and couldn't be converted
-    throw new Error(
-        `"${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)}MB) could not be converted in this browser. Please open the photo on your device and save/export it as JPG or PNG.`
-    );
+    // 3. Unreadable here: never upload it as-is.
+    throw new Error('This browser couldn’t convert this HEIC photo. Save it as JPG (or take a screenshot of it) and add it again.');
 }
 
 const GIF_PASSTHROUGH_MAX = 5 * 1024 * 1024; // matches the upload route's photo limit
@@ -194,10 +227,9 @@ export async function compressAndNormalizeImage(file, maxDim = 1600, quality = 0
         workFile = await convertHeicToJpeg(workFile);
     }
 
-    // If it's still HEIC (passed through under 5MB because browser couldn't convert it),
-    // skip canvas recompression since non-Safari browsers cannot decode HEIC on canvas.
+    // convertHeicToJpeg either returns a JPEG or throws: raw HEIC never goes on.
     if (isHeicFile(workFile)) {
-        return workFile;
+        throw new Error('This browser couldn’t convert this HEIC photo. Save it as JPG (or take a screenshot of it) and add it again.');
     }
 
     // 2. Animated GIFs: the canvas would keep only the first frame.

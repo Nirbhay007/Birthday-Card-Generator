@@ -3,7 +3,8 @@
 import { Crown, Eye, Palette, Share2, SlidersHorizontal } from 'lucide-react';
 import { Price } from '@/components/ui/Price';
 import { toast } from '@/components/ui/toast';
-import { recommendPlan, PREMIERE_ENABLED } from '@/lib/pricing';
+import { usePrice } from '@/hooks/usePrice';
+import { recommendPlan, PLAN_TO_TIER, PREMIERE_ENABLED } from '@/lib/pricing';
 import { FREE_THEMES, FREE_TRACKS } from '@/lib/entitlements';
 import { getPlanIntent } from '@/lib/prefill';
 import { trackShare } from '@/lib/shareTracking';
@@ -55,15 +56,41 @@ function DockIcon({ icon: Icon, label, onClick, href, ariaLabel, iconStyle }) {
 }
 
 /**
+ * The free dock's label names the plan the sheet opens on (recommendFor):
+ * 'Upgrade to VIP · ₹49', 'Upgrade to Premiere · ₹99' or 'Make it a group
+ * card · ₹149'. Under 385px it shortens to 'VIP · ₹49' etc. (the aria-label
+ * keeps the whole name), so the pill fits a 320px phone.
+ */
+const FREE_CTA = {
+    vip: { full: 'Upgrade to VIP', short: 'VIP' },
+    premiere: { full: 'Upgrade to Premiere', short: 'Premiere' },
+    group: { full: 'Make it a group card', short: 'Group card' },
+};
+
+const CTA_CLS = 'bgc-btn bgc-btn-gold bgc-focus h-12 min-w-0 shrink whitespace-nowrap px-2.5 text-sm min-[360px]:px-3.5';
+
+function CtaLabel({ full, short, price }) {
+    return (
+        <span className="truncate" aria-hidden="true">
+            <span className="min-[385px]:hidden">{short}</span>
+            <span className="hidden min-[385px]:inline">{full}</span>
+            {' · '}
+            {price}
+        </span>
+    );
+}
+
+/**
  * OwnerDock({ page, plan, onCustomize, onPremiereSettings })
  * Owners only (never under ?viewer=1). A bottom-centre pill bar with the
  * safe area: Share, Preview as them, then by plan:
- *   free     → 'Upgrade to VIP · from <Price card_vip>' (opens the recommended plan)
+ *   free     → '<recommended plan> · <its price>' (opens that plan)
  *   vip      → 'Customize' + 'Go Premiere · +<VIP→Premiere difference>'
  *   premiere/group → 'Customize' + 'Premiere settings'
  */
 export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiereSettings }) {
     const id = page?.id;
+    const { price, upgrade } = usePrice();
 
     const share = async () => {
         const url = cardUrl(id);
@@ -86,19 +113,23 @@ export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiere
 
     let actions = null;
     if (plan === 'free') {
+        const recommended = recommendFor(page, 'free');
+        const target = FREE_CTA[recommended] ? recommended : 'vip';
+        const cta = FREE_CTA[target];
+        const tier = PLAN_TO_TIER[target] || 'card_vip';
         actions = (
             <button
                 type="button"
-                onClick={() => openUpgrade(recommendFor(page, 'free'), 'dock')}
-                className="bgc-btn bgc-btn-gold bgc-focus h-12 shrink-0 whitespace-nowrap px-3.5 text-sm"
+                onClick={() => openUpgrade(target, 'dock')}
+                className={CTA_CLS}
+                aria-label={`${cta.full} · ${price(tier)?.label || ''}`}
             >
-                <Crown size={18} strokeWidth={1.75} aria-hidden="true" />
-                <span>
-                    Upgrade to VIP · from <Price tier="card_vip" />
-                </span>
+                <Crown size={18} strokeWidth={1.75} className="hidden shrink-0 min-[360px]:block" aria-hidden="true" />
+                <CtaLabel full={cta.full} short={cta.short} price={<Price tier={tier} />} />
             </button>
         );
     } else if (plan === 'vip') {
+        const diff = upgrade('card_premiere', 'vip');
         actions = (
             <>
                 <DockIcon icon={Palette} label="Customize" onClick={onCustomize} />
@@ -106,11 +137,10 @@ export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiere
                     <button
                         type="button"
                         onClick={() => openUpgrade('premiere', 'dock')}
-                        className="bgc-btn bgc-btn-gold bgc-focus h-12 shrink-0 whitespace-nowrap px-3.5 text-sm"
+                        className={CTA_CLS}
+                        aria-label={`Go Premiere · +${diff?.label || ''}`}
                     >
-                        <span>
-                            Go Premiere · +<Price tier="card_premiere" upgradeFrom="vip" />
-                        </span>
+                        <CtaLabel full="Go Premiere" short="Premiere" price={<>+<Price tier="card_premiere" upgradeFrom="vip" /></>} />
                     </button>
                 ) : null}
             </>

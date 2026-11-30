@@ -17,10 +17,10 @@ export default function ShareButtons({ title, text, pageId, source = 'card_foote
 
     useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
-    // Share the canonical URL (/b/<id>, no query): owner and session flags
-    // such as ?customize, ?edit, ?owner, ?resume&rt, ?viewer or ?vip&fresh
-    // must never travel to the recipient (?customize alone would show them
-    // the creator tools). Localhost maps to the public URL.
+    // Share the canonical URL (/b/<id>, no query): session flags such as
+    // ?created, ?resume&rt, ?preview, ?viewer or ?vip&fresh must never travel
+    // to the recipient (?preview would pause their views, ?resume would open
+    // the checkout sheet). Localhost maps to the public URL.
     const getUrl = () => {
         if (typeof window === 'undefined') return '';
         try {

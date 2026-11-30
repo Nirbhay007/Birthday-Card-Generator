@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { cn } from '@/lib/utils';
-import { prefersReducedMotion } from '@/lib/motion';
+import { prefersReducedMotion } from '@/lib/reducedMotion';
 
 // Deterministic Indian digit grouping (1,23,456) so server and client HTML
 // always match, whatever ICU data the runtime ships with.

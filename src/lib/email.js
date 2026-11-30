@@ -25,7 +25,7 @@ import { renderReceiptEmail, renderRecoveryEmail } from '@/lib/emailTemplates';
 import { isBirthdayRelevant } from '@/lib/cardDates';
 import { pollTokenFor } from '@/lib/premiumTokens';
 import { isValidEmail } from '@/lib/utils';
-import { TIERS, isTierId } from '@/lib/pricing';
+import { PREMIERE_ENABLED, TIERS, isTierId } from '@/lib/pricing';
 import { inferFromPlan, orderFreshness } from '@/lib/razorpayOrders';
 
 const DEFAULT_SITE_URL = 'https://birthday.nirbhay.online';
@@ -213,6 +213,18 @@ function magicLinkForOrder(order) {
     return `${siteUrl()}/premium?key=${encodeURIComponent(order.unlockToken)}`;
 }
 
+/** The buyer's own edit link: the magic link plus edit=1 (PremiumPage). */
+function editLinkFor(magicLink) {
+    if (!magicLink) return '';
+    try {
+        const url = new URL(magicLink);
+        url.searchParams.set('edit', '1');
+        return url.toString();
+    } catch {
+        return '';
+    }
+}
+
 /**
  * Send the one-time payment confirmation for an order.
  *
@@ -286,10 +298,18 @@ export async function sendReceiptForOrder(orderId) {
     }
 
     // Card tiers (VIP, Premiere, Group) link to the card; only the universe
-    // gets a magic link.
+    // gets a magic link. Links whose job is the buyer's own setup carry
+    // `owner=1`: opened on another device or in an in-app mail browser they
+    // must never count as the recipient opening the card (Premiere's open
+    // receipt, viewCount). It is only a hint: owner tools still need the
+    // creator's own phone (see BirthdayExperience readOwnerHint). The VIP
+    // "Open the card" link stays bare because buyers forward it to the
+    // birthday person.
     const tier = isTierId(order.tier) ? order.tier : 'universe';
     const isCard = !!TIERS[tier].plan;
     const cardBase = order.pageId ? `${siteUrl()}/b/${encodeURIComponent(order.pageId)}` : '';
+    const ownerCardUrl = cardBase ? `${cardBase}?owner=1` : '';
+    const universeLink = isCard ? '' : magicLinkForOrder(order);
     const { subject, html, text } = renderReceiptEmail({
         tier,
         recipientName,
@@ -299,9 +319,12 @@ export async function sendReceiptForOrder(orderId) {
         paymentId: order.paymentId || '',
         paidAt: order.paidAt,
         // Premiere receipts open the card ready for setup (reveal, voice, gift).
-        cardUrl: cardBase && tier === 'card_premiere' ? `${cardBase}?vip=1` : cardBase,
+        cardUrl: tier === 'card_premiere' && cardBase
+            ? `${cardBase}?vip=1&owner=1`
+            : tier === 'group_card' ? ownerCardUrl : cardBase,
         contributorUrl: cardBase && tier === 'group_card' ? `${cardBase}/add` : '',
-        magicLink: isCard ? '' : magicLinkForOrder(order),
+        magicLink: universeLink,
+        editLink: editLinkFor(universeLink),
         supportUrl: supportUrl(),
         fromPlan: inferFromPlan(tier, order.amount, order.currency),
     });
@@ -399,7 +422,10 @@ export async function sendRecoveryForOrder(orderId) {
 
     if (!order) return { sent: false, reason: 'order_not_found' };
     if (order.status === 'paid') return { sent: false, reason: 'already_paid' };
+    // Only an open checkout can be resumed ('refunded' and future states never).
+    if (order.status !== 'created' && order.status !== 'failed') return { sent: false, reason: 'not_open' };
     if (order.recoverySentAt) return { sent: false, reason: 'already_sent' };
+    if (order.tier === 'card_premiere' && !PREMIERE_ENABLED) return { sent: false, reason: 'unavailable' };
 
     const email = parseBuyerEmail(order.buyerContact);
     if (!email) return { sent: false, reason: 'no_email' };
@@ -447,8 +473,10 @@ export async function sendRecoveryForOrder(orderId) {
     }
 
     const resumeQuery = `resume=${encodeURIComponent(orderId)}&rt=${encodeURIComponent(token)}`;
+    // owner=1: the buyer is finishing their own checkout, possibly on another
+    // device; never count it as the recipient opening the card.
     const resumeUrl = order.pageId
-        ? `${siteUrl()}/b/${order.pageId}?${resumeQuery}`
+        ? `${siteUrl()}/b/${order.pageId}?${resumeQuery}&owner=1`
         : `${siteUrl()}/premium?${universeSnapshotQuery(order.snapshotUrl)}${resumeQuery}`;
 
     const tier = isTierId(order.tier) ? order.tier : 'universe';

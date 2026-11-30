@@ -2,7 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowDown, ArrowRight, ChevronDown } from 'lucide-react';
-import { WISH_CATEGORIES, getCategoryBySlug, getAllCategories, getGroupForSlug, getRelationshipForSlug } from '@/lib/wishesData';
+import { WISH_CATEGORIES, getCategoryBySlug, getAllCategories, getGroupForSlug, getRelationshipForSlug, withCurrentYear } from '@/lib/wishesData';
 import { getBreadcrumbSchema, getItemListSchema, getCollectionSchema, getFAQSchema, serializeJsonLd } from '@/lib/seo';
 import WishCard, { PrefillLink } from './WishCard';
 import MonetizationSlot from '@/components/MonetizationSlot';
@@ -47,15 +47,16 @@ export async function generateMetadata({ params }) {
 
     const ogName = OG_NAME_OVERRIDES[slug] || category.navTitle;
     const ogImage = `/api/og?name=${encodeURIComponent(ogName)}&theme=${OG_THEMES[slug] || 'fun'}`;
+    const title = withCurrentYear(category.metaTitle);
 
     return {
-        title: category.metaTitle,
+        title,
         description: category.metaDescription,
         alternates: {
             canonical: `/wishes/${slug}`,
         },
         openGraph: {
-            title: category.metaTitle,
+            title,
             description: category.metaDescription,
             url: `${baseUrl}/wishes/${slug}`,
             siteName: 'BirthdayGen',
@@ -64,7 +65,7 @@ export async function generateMetadata({ params }) {
         },
         twitter: {
             card: 'summary_large_image',
-            title: category.metaTitle,
+            title,
             description: category.metaDescription,
             images: [ogImage],
         },
@@ -131,8 +132,8 @@ export default async function CategoryWishesPage({ params }) {
     ];
     const breadcrumbs = getBreadcrumbSchema(baseUrl, crumbs);
 
-    const collectionSchema = getCollectionSchema(baseUrl, category);
-    const itemListSchema = getItemListSchema(baseUrl, category.title, category.wishes);
+    const collectionSchema = getCollectionSchema(baseUrl, { ...category, metaTitle: withCurrentYear(category.metaTitle) });
+    const itemListSchema = getItemListSchema(baseUrl, withCurrentYear(category.title), category.wishes);
     const faqSchema = category.faqs && category.faqs.length > 0 ? getFAQSchema(category.faqs) : null;
 
     return (
@@ -158,11 +159,11 @@ export default async function CategoryWishesPage({ params }) {
                                     {category.wishes.length} wishes{group ? ` · ${group.title}` : ''}
                                 </p>
                                 <h1 className="mt-4 font-display text-display-l text-ink text-balance">
-                                    {category.title}
+                                    {withCurrentYear(category.title)}
                                 </h1>
                                 <Ribbon className="mt-6 w-16" />
                                 <p className="mt-6 max-w-2xl text-base leading-relaxed text-muted text-pretty sm:text-body-l">
-                                    {category.intro}
+                                    {withCurrentYear(category.intro)}
                                 </p>
                                 <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
                                     <PrefillLink

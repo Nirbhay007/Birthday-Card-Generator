@@ -9,7 +9,9 @@ import Segmented from '@/components/ui/Segmented';
 import CardPreview from '@/components/card-preview/CardPreview';
 import { cn } from '@/lib/utils';
 import { track } from '@/lib/track';
-import { prefersReducedMotion } from '@/lib/motion';
+// The tiny module, not '@/lib/motion' (which would put celebrate() and the
+// confetti loader in the homepage's first-load JS).
+import { prefersReducedMotion } from '@/lib/reducedMotion';
 import { scrollToCreate, writePrefill } from '@/lib/prefill';
 import { PLANS } from '@/lib/pricing';
 import styles from '@/app/page.module.css';

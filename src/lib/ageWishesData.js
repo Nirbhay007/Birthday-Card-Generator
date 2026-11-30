@@ -478,7 +478,7 @@ export const AGE_PAGES = [
     tips: [
       'Write the wish from the heart, parents will save this forever.',
       'Monthly milestone photos make the card gallery extra special.',
-      'The Princess or Unicorn theme is perfect for first birthdays.',
+      'The Fairy Princess or Fun & Colorful theme is perfect for first birthdays.',
       'Keep it sweet and short, the photos will do the heavy lifting.'
     ],
     faqs: [
@@ -488,7 +488,7 @@ export const AGE_PAGES = [
       },
       {
         question: 'How to celebrate a baby\'s first birthday online?',
-        answer: 'Create a BirthdayGen card with monthly milestone photos, a heartfelt message from the parents, and the Unicorn or Princess theme. Share the link with family near and far!'
+        answer: 'Create a BirthdayGen card with monthly milestone photos, a heartfelt message from the parents, and the Fairy Princess or Fun & Colorful theme. Share the link with family near and far!'
       }
     ],
     wishes: [
@@ -536,7 +536,7 @@ export const AGE_PAGES = [
     intro: 'Five is when the magic really begins, school starts, imaginations run wild, and every day is an adventure. These 5th birthday wishes are packed with fun and wonder, perfect for sons, daughters, nieces, nephews, and little friends who are turning the big F-I-V-E.',
     tips: [
       'Keep it simple and playful, five-year-olds love being called big kids.',
-      'The Unicorn or Fun & Colorful theme matches the energy of a 5th birthday.',
+      'The Fun & Colorful or Fairy Princess theme matches the energy of a 5th birthday.',
       'Add photos from each year (1-5) for a mini growth timeline.',
       'Virtual candle blowing is a huge hit with kids this age!'
     ],
@@ -547,7 +547,7 @@ export const AGE_PAGES = [
       },
       {
         question: 'How to make a 5th birthday special?',
-        answer: 'Create a colourful BirthdayGen card with the Unicorn theme, fun photos, and a message that makes them feel like the biggest kid on the block. Let them blow out virtual candles!'
+        answer: 'Create a colourful BirthdayGen card with the Fun & Colorful theme, fun photos, and a message that makes them feel like the biggest kid on the block. Let them blow out virtual candles!'
       }
     ],
     wishes: [
@@ -596,7 +596,7 @@ export const AGE_PAGES = [
     tips: [
       'Acknowledge the milestone, becoming a teenager is a BIG deal to them.',
       'Balance fun with encouragement, they are growing up fast.',
-      'The Retro Neon or Midnight Stars theme feels cool for teens.',
+      'The Retro Arcade or Cosmic Galaxy theme feels cool for teens.',
       'Avoid being too sentimental in front of their friends, save the deep stuff for the card.'
     ],
     faqs: [
@@ -655,7 +655,7 @@ export const AGE_PAGES = [
     tips: [
       'For quinceañera celebrations, add cultural significance to the message.',
       'Fifteen-year-olds appreciate being taken seriously, skip the "baby" talk.',
-      'The Elegant or Midnight Stars theme fits the gravitas of fifteen.',
+      'The Classic Ivory or Cosmic Galaxy theme fits the gravitas of fifteen.',
       'Photos from different stages of growing up make the card deeply personal.'
     ],
     faqs: [
@@ -715,7 +715,7 @@ export const AGE_PAGES = [
       'Lead with genuine respect, seventy years commands it.',
       'A family-contributed card with messages from children and grandchildren is deeply meaningful.',
       'Timeline photos spanning decades create an emotional gallery experience.',
-      'The Elegant or Royal Gold theme carries the gravitas of this milestone.'
+      'The Classic Ivory or Royal Gold theme carries the gravitas of this milestone.'
     ],
     faqs: [
       {
@@ -724,7 +724,7 @@ export const AGE_PAGES = [
       },
       {
         question: 'How to celebrate a 70th birthday in a special way?',
-        answer: 'Create a BirthdayGen card with decades of family photos, contributions from children and grandchildren, and the Elegant theme. Share the link at the family gathering!'
+        answer: 'Create a BirthdayGen card with decades of family photos, contributions from children and grandchildren, and the Classic Ivory theme. Share the link at the family gathering!'
       }
     ],
     wishes: [

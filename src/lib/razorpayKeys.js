@@ -27,6 +27,15 @@ export function readServerEnv(name) {
     return cleanEnvValue(cfEnv()[name] || process.env[name]);
 }
 
+// The live site. A deployed build that calls itself this host reads and
+// writes the production database (Hyperdrive), whatever its worker name.
+const PRODUCTION_SITE = 'https://birthday.nirbhay.online';
+
+function isProductionSite() {
+    const site = readServerEnv('NEXT_PUBLIC_SITE_URL').replace(/\/+$/, '').toLowerCase();
+    return process.env.NODE_ENV === 'production' && (!site || site === PRODUCTION_SITE);
+}
+
 export function resolveRazorpayKeys() {
     const env = cfEnv();
     const keyId = cleanEnvValue(
@@ -55,11 +64,35 @@ export function resolveWebhookSecret() {
     return readServerEnv('RAZORPAY_WEBHOOK_SECRET');
 }
 
+/** True for a Razorpay test-mode key id (rzp_test_…). */
+export function isTestKeyId(keyId) {
+    return /^rzp_test_/.test(String(keyId || ''));
+}
+
+/**
+ * A deployed build that serves the production site with Razorpay TEST keys
+ * (the dev worker in wrangler.jsonc shares the production Hyperdrive and
+ * NEXT_PUBLIC_SITE_URL). A test-card payment there would grant real plans and
+ * real magic links on production rows, so order creation and verification
+ * refuse to run. Local dev (NODE_ENV development) and QA (its own site URL)
+ * are never affected.
+ */
+export function testKeysOnProductionSite() {
+    if (!isProductionSite()) return false;
+    const keyId = readServerEnv('RAZORPAY_KEY_ID') || readServerEnv('NEXT_PUBLIC_RAZORPAY_KEY_ID');
+    return isTestKeyId(keyId);
+}
+
+export const TEST_KEYS_ON_PRODUCTION_ERROR = 'Payments are switched off on this test deployment. It shares the live database, so test payments cannot unlock anything here.';
+
 /**
  * provider:'test' (simulated purchase) is a development affordance. It is
  * never available in a production build unless ALLOW_TEST_PAYMENTS=1 is set
  * explicitly, and it no longer turns on just because a secret is missing.
+ * Even with ALLOW_TEST_PAYMENTS=1 it stays off on a build that serves the
+ * production site (it would upgrade production cards for free).
  */
 export function testPaymentsAllowed() {
-    return process.env.NODE_ENV !== 'production' || readServerEnv('ALLOW_TEST_PAYMENTS') === '1';
+    if (process.env.NODE_ENV !== 'production') return true;
+    return readServerEnv('ALLOW_TEST_PAYMENTS') === '1' && !isProductionSite();
 }

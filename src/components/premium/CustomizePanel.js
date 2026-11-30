@@ -120,6 +120,8 @@ export default function CustomizePanel({
     onWatchCinema = null,
     // New, optional: the recipient name is bound to the unlock once paid.
     lockTo = false,
+    // Checkout asked for this missing name: 'to' | 'from' | null.
+    namesNudge = null,
 }) {
     const [filled, setFilled] = useState(null);
     const [uploadingMusic, setUploadingMusic] = useState(false);
@@ -137,6 +139,9 @@ export default function CustomizePanel({
     const tone = getTone(rel);
     const quickQuotes = getRelationshipQuotes(rel);
     const who = String(toName || '').trim() || to || 'them';
+    const whose = who === 'them' ? 'their' : `${who}’s`;
+    // Track names keep "Birthday" only where it belongs.
+    const trackName = (name) => (deck.id === 'birthday' ? name : String(name || '').replace(/\s+Birthday$/i, ''));
     const toneWords = tone.id === 'romantic' ? deck.label.toLowerCase() : tone.id;
 
     const flash = (key) => {
@@ -193,6 +198,8 @@ export default function CustomizePanel({
             const compressed = await compressAndNormalizeImage(rawFile);
             const fd = new FormData();
             fd.append('file', compressed);
+            // universe/: never swept by the cleanup cron's photos/ pass.
+            fd.append('kind', 'universe');
             const res = await fetch('/api/upload', { method: 'POST', body: fd });
             const data = await res.json();
             if (data.success) onPhotoChange?.(data.url);
@@ -230,6 +237,7 @@ export default function CustomizePanel({
                     const compressed = await compressAndNormalizeImage(raw);
                     const fd = new FormData();
                     fd.append('file', compressed);
+                    fd.append('kind', 'universe');
                     const res = await fetch('/api/upload', { method: 'POST', body: fd });
                     const data = await res.json();
                     if (data.success && data.url) uploaded.push(data.url);
@@ -388,8 +396,8 @@ export default function CustomizePanel({
                         onChange={onModeChange}
                         className="mt-2.5"
                         options={[
-                            { value: 'cinema', label: 'Cinema first', icon: Clapperboard },
-                            { value: 'keepsake', label: 'Story first', icon: ScrollText },
+                            { value: 'cinema', label: 'Film first', icon: Clapperboard },
+                            { value: 'keepsake', label: 'Letter first', icon: ScrollText },
                         ]}
                     />
                     <p className="mt-2.5 text-sm leading-relaxed text-velvet-muted">
@@ -415,15 +423,19 @@ export default function CustomizePanel({
                                     value={toName}
                                     maxLength={40}
                                     readOnly={lockTo}
-                                    aria-describedby={lockTo ? 'prm-to-lock' : undefined}
+                                    aria-describedby={lockTo ? 'prm-to-lock' : namesNudge === 'to' ? 'prm-to-nudge' : undefined}
                                     onChange={(e) => onToChange(e.target.value)}
-                                    placeholder="Priya"
+                                    placeholder="Their name"
                                     autoComplete="off"
                                     className="prm-input"
                                 />
                                 {lockTo ? (
                                     <p id="prm-to-lock" className="mt-1.5 flex items-center gap-1.5 text-sm text-velvet-muted">
                                         <Lock size={14} {...I} /> Your unlock is made for {who}.
+                                    </p>
+                                ) : namesNudge === 'to' ? (
+                                    <p id="prm-to-nudge" role="alert" className="mt-1.5 text-sm font-medium text-velvet-ink">
+                                        Add their name to unlock. Your private link is made just for them.
                                     </p>
                                 ) : null}
                             </div>
@@ -434,10 +446,16 @@ export default function CustomizePanel({
                                     value={fromName}
                                     maxLength={60}
                                     onChange={(e) => onFromChange(e.target.value)}
-                                    placeholder="Rahul"
+                                    placeholder="Your name"
                                     autoComplete="off"
+                                    aria-describedby={namesNudge === 'from' ? 'prm-from-nudge' : undefined}
                                     className="prm-input"
                                 />
+                                {namesNudge === 'from' ? (
+                                    <p id="prm-from-nudge" role="alert" className="mt-1.5 text-sm font-medium text-velvet-ink">
+                                        Sign it with your name, so they know it is from you.
+                                    </p>
+                                ) : null}
                             </div>
                         </div>
                         <div className="max-w-[200px]">
@@ -477,7 +495,7 @@ export default function CustomizePanel({
                     <Step
                         n={STEP.photo}
                         title="A photo of them"
-                        hint={`The portrait at the top and in the film. No photo? ${who}’s initials stand in, beautifully.`}
+                        hint={`The portrait at the top and in the film. No photo? ${whose} initials stand in, beautifully.`}
                         action={
                             photoUrl ? (
                                 <button type="button" onClick={() => onPhotoChange?.(null)} className={linkBtn}>
@@ -709,7 +727,7 @@ export default function CustomizePanel({
                                         className={`press min-h-[56px] rounded-2xl border px-4 py-2.5 text-left transition-colors ${on ? 'border-gold-300/80 bg-gold-300/[0.06]' : 'border-velvet-line hover:border-velvet-ink/40'}`}
                                     >
                                         <span className="flex items-center gap-2 text-[15px] font-semibold text-velvet-ink">
-                                            {t.name}
+                                            {trackName(t.name)}
                                             {on ? <Check size={16} {...I} className="ml-auto" /> : null}
                                         </span>
                                         {t.desc ? <span className="mt-0.5 block text-sm text-velvet-muted">{t.desc}</span> : null}

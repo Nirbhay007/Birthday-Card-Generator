@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { REFUND_POLICY, TRUST } from '@/lib/pricing';
+import { REFUND_LIVE, REFUND_POLICY, TRUST } from '@/lib/pricing';
 
 const TONES = {
     velvet: {
@@ -18,16 +18,19 @@ const TONES = {
     },
 };
 
+// The flag lives in pricing.js (one source); re-exported for older imports.
+export { REFUND_LIVE };
+
 /**
- * TrustRow({ tone = 'velvet'|'paper', compact = false, showRefund = REFUND_POLICY.enabled })
+ * TrustRow({ tone = 'velvet'|'paper', compact = false, showRefund = REFUND_LIVE })
  *
  * Hook-free. Payment-method chips as text (never logos), the one-time line,
- * and the refund line linking to /refund-policy (only while the
- * REFUND_POLICY flag is enabled).
+ * and the refund line linking to /refund-policy (only while the refund
+ * promise is live: REFUND_POLICY enabled AND ownerConfirmed).
  */
-export default function TrustRow({ tone = 'velvet', compact = false, showRefund = REFUND_POLICY.enabled, className }) {
+export default function TrustRow({ tone = 'velvet', compact = false, showRefund = REFUND_LIVE, className }) {
     const t = TONES[tone] || TONES.velvet;
-    const refund = showRefund && REFUND_POLICY.enabled;
+    const refund = showRefund && REFUND_LIVE;
     const chip = cn('inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium leading-none', t.chip);
 
     return (

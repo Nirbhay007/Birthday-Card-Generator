@@ -1,6 +1,6 @@
 import Link from 'next/link';
-import Image from 'next/image';
 import { Lock } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import SupportButton from '@/components/SupportButton';
 import { WISH_CATEGORIES } from '@/lib/wishesData';
 import { PLANS, PREMIERE_ENABLED, TRUST } from '@/lib/pricing';
@@ -18,19 +18,27 @@ function Column({ title, label, children }) {
 }
 
 /**
- * SiteFooter(): the velvet footer used on every marketing page. Server
- * component (the support button is its own small client island). All links
- * are route-safe (/#create, /#pricing…).
+ * SiteFooter({ afterVelvet = false }): the velvet footer used on every
+ * marketing page. Server component (the support button is its own small
+ * client island). All links are route-safe (/#create, /#pricing…).
+ *
+ * afterVelvet: the page ends in a velvet room (the homepage's final CTA).
+ * The footer then drops its own top candle glow, which would otherwise start
+ * abruptly at the boundary as a light stripe, and keeps a hairline instead.
  */
-export default function SiteFooter() {
+export default function SiteFooter({ afterVelvet = false } = {}) {
     const year = new Date().getFullYear();
     return (
-        <footer data-site-footer="" className="room-velvet text-velvet-ink">
+        <footer
+            data-site-footer=""
+            className={cn('room-velvet text-velvet-ink', afterVelvet && 'room-velvet-flat border-t border-velvet-line')}
+        >
             <div className="mx-auto max-w-6xl px-4 pb-10 pt-14 sm:px-6 lg:pt-16">
                 <div className="grid gap-10 md:grid-cols-12">
                     <div className="md:col-span-4">
                         <Link href="/" className="inline-flex min-h-[44px] items-center gap-2" aria-label="BirthdayGen home">
-                            <Image src="/icon.svg" alt="" width={28} height={28} unoptimized />
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src="/icon.svg" alt="" width={28} height={28} className="h-7 w-7" loading="lazy" decoding="async" />
                             <span className="font-display text-lg font-extrabold tracking-[-0.02em]">BirthdayGen</span>
                         </Link>
                         <p className="mt-3 max-w-xs text-[15px] leading-relaxed text-velvet-muted text-pretty">

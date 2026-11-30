@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { MotionConfig, motion } from 'framer-motion';
 import { Check, Download, Eye, Link2, MessageCircle } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import FlameSpinner from '@/components/ui/FlameSpinner';
 import { toast } from '@/components/ui/toast';
-import { SPRING, EASE, celebrate, haptic } from '@/lib/motion';
+import { SPRING, EASE, celebrate, haptic, prefersReducedMotion } from '@/lib/motion';
 import { track } from '@/lib/track';
 import SupportCard from './SupportCard';
 import { WaxSeal, initialsOf } from './SealGateStatic';
@@ -69,11 +70,23 @@ function SealingEnvelope({ to, animate }) {
  * - 'test'     test-mode unlock: no money moved, so no link was minted
  * - 'no-receipt' real money moved but the receipt did not persist: the
  *              honest notice plus a human to message (SupportCard)
+ *
+ * It sits where the paywall was. When `fresh` (just paid) it brings itself
+ * into view and moves focus to its title once it has actually mounted (it
+ * is loaded on demand, so the page cannot scroll to it any earlier), then
+ * plays the gold once it is on screen.
+ *
+ * pending: the recipient was just renamed and the unlock is being re-checked
+ *   for the new name: the link and its share buttons wait (a link pairing a
+ *   new name with the old key would not open).
+ * editLink: the buyer's way back into this studio from another device.
  */
 export default function GiftReadyPanel({
     to = 'them',
     from = '',
     link = '',
+    editLink = '',
+    pending = false,
     state = 'paid',
     fresh = false,
     buyerEmail = '',
@@ -81,17 +94,24 @@ export default function GiftReadyPanel({
     onPreview,
 }) {
     const [copied, setCopied] = useState(false);
+    const [editCopied, setEditCopied] = useState(false);
     const [saving, setSaving] = useState(false);
     const celebrated = useRef(false);
+    const sectionRef = useRef(null);
     const headingRef = useRef(null);
 
     useEffect(() => {
-        if (!fresh || celebrated.current) return;
+        if (!fresh || celebrated.current) return undefined;
         celebrated.current = true;
-        const el = headingRef.current;
+        const reduced = prefersReducedMotion();
+        try {
+            sectionRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+            headingRef.current?.focus({ preventScroll: true });
+        } catch { }
         haptic('success');
-        // Let the seal land first, then the gold.
-        const t = setTimeout(() => celebrate('paid', { el }), 900);
+        // Let the scroll settle and the seal land, then the gold.
+        const el = headingRef.current;
+        const t = setTimeout(() => celebrate('paid', { el }), reduced ? 0 : 1100);
         return () => clearTimeout(t);
     }, [fresh]);
 
@@ -100,8 +120,19 @@ export default function GiftReadyPanel({
     const first = String(to || '').trim().split(/\s+/)[0] || 'them';
     const who = first.length > 14 ? `${first.slice(0, 12)}…` : first;
     const wrapBtn = '!h-auto !whitespace-normal !leading-tight py-2.5 text-center';
-    const waText = `${from || 'Someone'} made something just for you. Open it when you can smile freely: ${link}`;
+    const waText = `${from ? `${from} made` : 'I made'} something just for you. Open it when you can smile freely: ${link}`;
     const waHref = `https://wa.me/?text=${encodeURIComponent(waText)}`;
+
+    const onCopyEdit = async () => {
+        if (!editLink) return;
+        const ok = await copyText(editLink);
+        if (ok) {
+            setEditCopied(true);
+            setTimeout(() => setEditCopied(false), 2400);
+        } else {
+            toast({ title: 'Could not copy', description: 'Try again in a moment.', tone: 'error' });
+        }
+    };
 
     const onCopy = async () => {
         if (!link) return;
@@ -143,9 +174,9 @@ export default function GiftReadyPanel({
 
     if (state === 'no-receipt') {
         return (
-            <section id="prm-magiclink" className="mx-auto mt-6 max-w-2xl scroll-mt-20 px-4" aria-labelledby="prm-ready-title">
+            <section ref={sectionRef} id="prm-magiclink" className="mx-auto mt-6 max-w-2xl scroll-mt-20 px-4" aria-labelledby="prm-ready-title">
                 <div className="rounded-card border border-gold-600/60 bg-velvet-2 p-5 sm:p-7">
-                    <h2 id="prm-ready-title" className="font-display text-display-m text-velvet-ink">
+                    <h2 ref={headingRef} id="prm-ready-title" tabIndex={-1} className="font-display text-display-m text-velvet-ink outline-none">
                         You are unlocked on this device. One honest note.
                     </h2>
                     <p className="mt-2 text-[15px] leading-relaxed text-velvet-muted">
@@ -161,9 +192,9 @@ export default function GiftReadyPanel({
 
     if (state === 'elsewhere') {
         return (
-            <section id="prm-magiclink" className="mx-auto mt-6 max-w-2xl scroll-mt-20 px-4" aria-labelledby="prm-ready-title">
+            <section ref={sectionRef} id="prm-magiclink" className="mx-auto mt-6 max-w-2xl scroll-mt-20 px-4" aria-labelledby="prm-ready-title">
                 <div className="rounded-card border border-gold-600/60 bg-velvet-2 p-5 sm:p-7">
-                    <h2 id="prm-ready-title" className="font-display text-display-m text-velvet-ink">
+                    <h2 ref={headingRef} id="prm-ready-title" tabIndex={-1} className="font-display text-display-m text-velvet-ink outline-none">
                         Paid. Your private link is safe.
                     </h2>
                     <p className="mt-2 text-[15px] leading-relaxed text-velvet-muted">
@@ -177,11 +208,11 @@ export default function GiftReadyPanel({
         );
     }
 
-    const isTest = state === 'test' || !link;
+    const isTest = state === 'test' || (!link && !pending);
 
     return (
         <MotionConfig reducedMotion="user">
-            <section id="prm-magiclink" className="mx-auto mt-6 max-w-2xl scroll-mt-20 px-4" aria-labelledby="prm-ready-title">
+            <section ref={sectionRef} id="prm-magiclink" className="mx-auto mt-6 max-w-2xl scroll-mt-20 px-4" aria-labelledby="prm-ready-title">
                 <div className="relative overflow-hidden rounded-[2rem] border border-velvet-line bg-velvet-2 px-5 pb-6 pt-8 sm:px-10 sm:pb-9 sm:pt-10">
                     <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_50%_at_50%_0%,rgba(255,178,62,0.12),transparent_70%)]" aria-hidden="true" />
                     <div className="relative">
@@ -199,7 +230,16 @@ export default function GiftReadyPanel({
                             </p>
                         </div>
 
-                        {!isTest ? (
+                        {pending ? (
+                            <div className="mx-auto mt-6 max-w-md space-y-3" aria-busy="true">
+                                <p className="flex min-h-[56px] items-center justify-center gap-2 rounded-full border border-velvet-line text-[15px] font-medium text-velvet-ink" role="status">
+                                    <FlameSpinner size={16} tone="gold" /> {`Checking your unlock for ${who}…`}
+                                </p>
+                                <p className="min-h-[44px] rounded-xl border border-velvet-line bg-velvet-3 px-3 py-3 text-center text-sm text-velvet-muted">
+                                    Your link appears here once it is ready for the new name.
+                                </p>
+                            </div>
+                        ) : !isTest ? (
                             <div className="mx-auto mt-6 max-w-md space-y-3">
                                 <Button
                                     as="a"
@@ -249,6 +289,14 @@ export default function GiftReadyPanel({
                                         ? `Your receipt and this link are on their way to ${buyerEmail}.`
                                         : 'No email was added, so this page is your receipt. Save the link somewhere safe.'}
                         </p>
+                        {!isTest && editLink && !pending ? (
+                            <p className="mx-auto mt-1 max-w-md text-center text-sm leading-relaxed text-velvet-muted">
+                                Editing from another phone?{' '}
+                                <button type="button" onClick={onCopyEdit} className="press inline-flex min-h-[44px] items-center font-semibold text-velvet-ink underline decoration-velvet-muted/60 underline-offset-4 hover:decoration-velvet-ink">
+                                    {editCopied ? 'Edit link copied' : 'Copy your edit link'}
+                                </button>
+                            </p>
+                        ) : null}
                         {!isTest ? (
                             <div className="mx-auto mt-2 max-w-md text-center">
                                 <SupportCard compact />

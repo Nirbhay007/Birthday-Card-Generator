@@ -1,3 +1,6 @@
+// The cake (CandleBlower) and the audio button use the card styles; they
+// load before premium.css, which refines them, as when they were global.
+import '@/components/card/card-experience.css';
 import './premium.css';
 import PremiumPage from '@/components/premium/PremiumPage';
 import SealGateStatic from '@/components/premium/SealGateStatic';
@@ -51,6 +54,15 @@ function clean(v, fallback, max = 40) {
     return v.trim().slice(0, max);
 }
 
+// Links made before the names were required could carry the studio's old
+// placeholder sender. It was never a real name: treat it as unknown.
+const LEGACY_PLACEHOLDER_SENDER = 'your person';
+
+function senderOf(sp) {
+    const from = clean(pickParam(sp, 'from'), '', 60);
+    return from.toLowerCase() === LEGACY_PLACEHOLDER_SENDER ? '' : from;
+}
+
 function occasionOf(sp) {
     const raw = String(pickParam(sp, 'occasion') || 'birthday').toLowerCase();
     return OCCASIONS.includes(raw) ? raw : 'birthday';
@@ -60,20 +72,29 @@ async function resolve(searchParams) {
     return searchParams && typeof searchParams.then === 'function' ? await searchParams : searchParams || {};
 }
 
+// Universe links carry names, the letter and (for gifts) an unlock key in
+// the query. Requests from this page send only the origin as Referer, so
+// none of that reaches third parties or request logs.
+const REFERRER = 'strict-origin';
+
+// The share image is the route's own opengraph-image.png / twitter-image.png
+// (file-based metadata wins over anything set here): the wax-sealed letter
+// on velvet, occasion-neutral and price-free, served as a static file. The
+// generic /api/og card is a birthday card ("blow out the candles"), which an
+// anniversary or Valentine's gift must never unfurl as.
 export async function generateMetadata({ searchParams }) {
     const sp = await resolve(searchParams);
     const key = String(pickParam(sp, 'key') || '');
 
     // A gift link unfurls in WhatsApp: personal, warm, and never a price.
     if (KEY_RE.test(key)) {
-        const to = clean(pickParam(sp, 'to'), 'you');
-        const from = clean(pickParam(sp, 'from'), 'Someone', 60);
-        const title = `${from} made something for you`;
+        const from = senderOf(sp);
+        const title = from ? `${from} made something for you` : 'Something was made just for you';
         const description = 'Open it when you can smile freely.';
-        const image = `/api/og?${new URLSearchParams({ name: to, theme: 'royal' }).toString()}`;
         return {
             title,
             description,
+            referrer: REFERRER,
             alternates: { canonical: '/premium' },
             robots: { index: false, follow: false },
             openGraph: {
@@ -82,9 +103,8 @@ export async function generateMetadata({ searchParams }) {
                 url: `${baseUrl}/premium`,
                 siteName: 'BirthdayGen',
                 type: 'website',
-                images: [{ url: image, width: 1200, height: 630, alt: `A surprise for ${to}` }],
             },
-            twitter: { card: 'summary_large_image', title, description, images: [image] },
+            twitter: { card: 'summary_large_image', title, description },
         };
     }
 
@@ -93,6 +113,7 @@ export async function generateMetadata({ searchParams }) {
     return {
         title: meta.title,
         description,
+        referrer: REFERRER,
         alternates: { canonical: '/premium' },
         openGraph: {
             title: meta.title,
@@ -100,13 +121,11 @@ export async function generateMetadata({ searchParams }) {
             url: `${baseUrl}/premium`,
             siteName: 'BirthdayGen',
             type: 'website',
-            images: [{ url: '/api/og?name=Your+Person&theme=royal', width: 1200, height: 630, alt: 'BirthdayGen Love Letter Universe' }],
         },
         twitter: {
             card: 'summary_large_image',
             title: meta.title,
             description,
-            images: ['/api/og?name=Your+Person&theme=royal'],
         },
     };
 }
@@ -114,8 +133,10 @@ export async function generateMetadata({ searchParams }) {
 export default async function PremiumRoute({ searchParams }) {
     const sp = await resolve(searchParams);
     const pick = (k) => pickParam(sp, k);
-    const to = clean(pick('to'), 'Aisha');
-    const from = clean(pick('from'), 'Your Person', 60);
+    // Real names only: empty until the giver types them (the studio shows a
+    // sample in the preview and asks for both before checkout).
+    const to = clean(pick('to'), '');
+    const from = senderOf(sp);
     const message = clean(pick('msg'), '', 800);
     const rawAge = parseInt(pick('age'), 10);
     const age = Number.isFinite(rawAge) && rawAge >= 1 && rawAge <= 120 ? rawAge : null;
@@ -123,6 +144,9 @@ export default async function PremiumRoute({ searchParams }) {
     // Magic-link key: strict shape check before it ever reaches the client.
     const rawKey = String(pick('key') || '');
     const unlockKey = KEY_RE.test(rawKey) ? rawKey : null;
+    // The buyer's way back into the studio (receipt "Edit your universe"
+    // link): the key still has to verify for this recipient.
+    const ownerEdit = !!unlockKey && ['1', 'true', 'yes'].includes(String(pick('edit') || '').toLowerCase());
     // Giver-authored content travelling inside magic links (JSON, validated).
     const parseReasons = (v) => {
         try {
@@ -204,7 +228,7 @@ export default async function PremiumRoute({ searchParams }) {
             <ClientOnly
                 fallback={
                     <main className="prm-main" data-ptheme={initialPTheme}>
-                        <SealGateStatic to={to} from={from} studio={!unlockKey} />
+                        <SealGateStatic to={to} from={from} studio={!unlockKey || ownerEdit} />
                     </main>
                 }
             >
@@ -216,6 +240,7 @@ export default async function PremiumRoute({ searchParams }) {
                     age={age}
                     occasion={occasion}
                     unlockKey={unlockKey}
+                    ownerEdit={ownerEdit}
                     customReasons={customReasons}
                     customVows={customVows}
                     initialPTheme={initialPTheme}

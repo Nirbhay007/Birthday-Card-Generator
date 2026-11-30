@@ -468,7 +468,12 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
         } catch {}
 
         apiRef.current = {
-            burstFromCenter: (count) => addHearts(width / 2, height * 0.55, count),
+            // Scene changes and buttons fire these: under reduced motion the
+            // film stays still (hearts from the viewer's own taps remain).
+            burstFromCenter: (count) => {
+                if (reduced) return;
+                addHearts(width / 2, height * 0.55, count);
+            },
             awake: ensureRunning,
         };
 

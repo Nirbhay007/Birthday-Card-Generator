@@ -21,7 +21,7 @@ const BOW = [
  */
 export default function FinalCta() {
     return (
-        <section aria-labelledby="final-cta-title" className="room-velvet text-velvet-ink">
+        <section aria-labelledby="final-cta-title" data-sticky-zone="hide" className="room-velvet text-velvet-ink">
             <InViewMark threshold={0.35} className="mx-auto flex max-w-3xl flex-col items-center px-4 py-20 text-center sm:px-6 lg:py-28">
                 <svg
                     className={cn(styles.bow, 'h-auto w-[200px] sm:w-[240px]')}

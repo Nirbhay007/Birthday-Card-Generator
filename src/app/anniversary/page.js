@@ -2,7 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { ArrowDown, ArrowRight, ChevronDown, Film, Heart, Mail } from 'lucide-react';
 import { getBreadcrumbSchema, getFAQSchema, serializeJsonLd } from '@/lib/seo';
-import { priceOf, REFUND_POLICY } from '@/lib/pricing';
+import { priceOf, REFUND_LIVE, REFUND_POLICY } from '@/lib/pricing';
 import SiteNav from '@/components/site/SiteNav';
 import SiteFooter from '@/components/site/SiteFooter';
 import Breadcrumbs from '@/components/site/Breadcrumbs';
@@ -99,7 +99,7 @@ const FAQS = [
         question: 'Are these anniversary messages free to use?',
         answer: 'Yes. Copy any message for WhatsApp or a card, or put it straight into a love letter with one tap.',
     },
-    ...(REFUND_POLICY.enabled
+    ...(REFUND_LIVE
         ? [{
             question: 'What if the love letter is not right after I pay?',
             answer: `Message us within ${REFUND_POLICY.days} days of paying and we will refund you in full. The refund policy page has the details.`,

@@ -1,8 +1,8 @@
 'use client';
 
+// Kept tiny on purpose: this boundary ships with every page's first load,
+// so no next/link and no icon library (a plain <a> reloads cleanly anyway).
 import React, { useEffect } from 'react';
-import Link from 'next/link';
-import { RefreshCw, Home } from 'lucide-react';
 
 // DOM mutations caused by Google Translate, Grammarly, Password Managers, or in-app webviews
 const BENIGN_DOM_MUTATION = /not a child of this node|removeChild|insertBefore|appendChild/i;
@@ -63,31 +63,29 @@ export default function GlobalAppErrorBoundary({ error, reset }) {
     }, [error, reset]);
 
     return (
-        <main className="min-h-screen bg-stone-950 text-stone-100 flex items-center justify-center px-4 py-16">
-            <div className="max-w-md w-full bg-stone-900/90 border border-stone-800 rounded-3xl p-8 text-center shadow-2xl backdrop-blur-xl">
-                <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto mb-5 text-3xl">
-                    ✨
-                </div>
-                <h1 className="text-xl font-black text-white mb-2">Something went wrong</h1>
-                <p className="text-sm text-stone-400 mb-6 leading-relaxed">
+        <main className="flex min-h-screen items-center justify-center bg-paper px-4 py-16 text-ink">
+            <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 text-center shadow-lift">
+                <p className="mb-4 text-3xl" aria-hidden="true">🕯️</p>
+                <h1 className="mb-2 font-display text-2xl font-semibold">Something went wrong</h1>
+                <p className="mb-6 text-[15px] leading-relaxed text-muted">
                     A temporary error occurred. Our team has been notified.
                 </p>
-                <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                <div className="flex flex-col justify-center gap-3 sm:flex-row">
                     <button
                         type="button"
                         onClick={() => (typeof reset === 'function' ? reset() : window.location.reload())}
-                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm shadow-lg transition-all cursor-pointer"
+                        className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-full bg-brand-600 px-6 text-[15px] font-semibold text-white hover:bg-brand-700"
                     >
-                        <RefreshCw className="w-4 h-4" />
-                        <span>Try again</span>
+                        Try again
                     </button>
-                    <Link
+                    {/* A full reload, not a client navigation: the app just failed. */}
+                    {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+                    <a
                         href="/"
-                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 font-bold text-sm transition-all"
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-line px-6 text-[15px] font-semibold text-ink hover:bg-ink/5"
                     >
-                        <Home className="w-4 h-4" />
-                        <span>Home</span>
-                    </Link>
+                        Home
+                    </a>
                 </div>
             </div>
         </main>

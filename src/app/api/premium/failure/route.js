@@ -72,7 +72,8 @@ export async function POST(request) {
 
         // A dismissal is the weakest signal: only fill an empty slot. A real
         // decline that already landed for this order stays the story.
-        const where = { orderId, status: { not: 'paid' } };
+        // Never on a paid or refunded order (refunded is final).
+        const where = { orderId, status: { notIn: ['paid', 'refunded'] } };
         if (code === 'DISMISSED') where.failureCode = null;
 
         let result;

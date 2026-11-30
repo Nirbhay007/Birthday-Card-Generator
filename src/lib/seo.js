@@ -79,7 +79,7 @@ export function getOrganizationSchema(siteUrl) {
       '@type': 'ContactPoint',
       contactType: 'customer support',
       availableLanguage: 'English',
-      url: siteUrl,
+      url: `${siteUrl}/contact`,
     },
     knowsAbout: [
       'Birthday Websites',

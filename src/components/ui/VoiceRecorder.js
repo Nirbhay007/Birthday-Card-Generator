@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Mic, Pause, Play, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { stopAllAudioPreviews } from '@/lib/music';
-import { prefersReducedMotion } from '@/lib/motion';
+import { prefersReducedMotion } from '@/lib/reducedMotion';
 import FlameSpinner from './FlameSpinner';
 
 // First supported wins: AAC/MP4 plays everywhere (iOS Safari included);
@@ -40,10 +40,15 @@ function mmss(ms) {
 }
 
 /**
- * VoiceRecorder({ maxSeconds = 60, value, onChange, tone = 'paper'|'velvet', className })
+ * VoiceRecorder({ maxSeconds = 60, value, onChange, onStateChange, tone = 'paper'|'velvet', className })
  *
  * value / onChange payload: { blob?, url, mimeType, durationMs, remote?: boolean } | null
  * States: idle → requesting → recording → recorded (whenever `value` is set).
+ * onStateChange(phase) reports idle | requesting | recording | denied |
+ * unsupported | error, so a parent can wait for a take to land.
+ * A re-record keeps the previous take until the new one is ready (an empty
+ * or failed take leaves it in place). Unmounting mid-recording still
+ * finishes the take and hands it to onChange.
  * - recording: live level bars (AnalyserNode → refs + rAF, no React render per
  *   frame), an mm:ss timer and an auto-stop at maxSeconds.
  * - recorded: play/pause, Re-record, Remove.
@@ -52,7 +57,7 @@ function mmss(ms) {
  * and {on:false} after; calls stopAllAudioPreviews() first. Stops tracks and
  * revokes its object URLs on unmount (use value.blob after that). No file input.
  */
-export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange, tone = 'paper', className }) {
+export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange, onStateChange, tone = 'paper', className }) {
     const supported = useSyncExternalStore(noopSubscribe, recordingSupported, () => true);
     const [phase, setPhase] = useState('idle'); // idle | requesting | recording | denied | unsupported | error
     const [message, setMessage] = useState('');
@@ -78,11 +83,15 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
     const elapsedRef = useRef(null);
     const ownedUrls = useRef(new Set());
     const duckedRef = useRef(false);
-    const latest = useRef({ onChange, value, maxSeconds });
+    const latest = useRef({ onChange, onStateChange, value, maxSeconds });
 
     useEffect(() => {
-        latest.current = { onChange, value, maxSeconds };
+        latest.current = { onChange, onStateChange, value, maxSeconds };
     });
+
+    useEffect(() => {
+        latest.current.onStateChange?.(phase);
+    }, [phase]);
 
     const velvet = tone === 'velvet';
     const limitMs = Math.max(1, Number(maxSeconds) || 60) * 1000;
@@ -175,19 +184,29 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
         recorderRef.current = null;
         const chunks = chunksRef.current;
         chunksRef.current = [];
-        if (!mountedRef.current) return;
+        const mounted = mountedRef.current;
         if (!chunks.length) {
-            setPhase('error');
-            setMessage('Nothing was recorded. Please try again.');
+            // The previous take (if any) stays.
+            if (mounted) {
+                setPhase('error');
+                setMessage('Nothing was recorded. Please try again.');
+            }
             return;
         }
         const type = mimeType || chunks[0]?.type || 'audio/webm';
         const blob = new Blob(chunks, { type });
         const url = URL.createObjectURL(blob);
-        ownedUrls.current.add(url);
-        setPhase('idle');
-        setMessage('');
-        setAnnounce(`Voice note recorded, ${Math.max(1, Math.round(durationMs / 1000))} seconds.`);
+        // The new take replaces the previous one only now that it exists.
+        const prev = latest.current.value;
+        if (prev && prev.url !== url) revoke(prev.url);
+        if (mounted) {
+            ownedUrls.current.add(url);
+            setPhase('idle');
+            setMessage('');
+            setAnnounce(`Voice note recorded, ${Math.max(1, Math.round(durationMs / 1000))} seconds.`);
+        }
+        // Unmounted mid-recording (Back, Generate, a collapsed section): the
+        // take still reaches the parent, which keeps the blob.
         latest.current.onChange?.({ blob, url, mimeType: type, durationMs, remote: false });
     }
 
@@ -260,13 +279,7 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
         recorder.onstop = () => finalize(recorder.mimeType || preferred);
         recorderRef.current = recorder;
 
-        // Replace any previous take.
-        const prev = latest.current.value;
-        if (prev) {
-            revoke(prev.url);
-            latest.current.onChange?.(null);
-        }
-
+        // Any previous take stays in `value` until this one finalizes.
         try {
             recorder.start(250);
         } catch {
@@ -381,14 +394,17 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
             mountedRef.current = false;
             if (rafRef.current) cancelAnimationFrame(rafRef.current);
             if (autoStopRef.current) clearTimeout(autoStopRef.current);
+            // A live recording is stopped, not dropped: its handlers stay, so
+            // finalize() still hands the take to onChange after unmount.
             const recorder = recorderRef.current;
-            recorderRef.current = null;
             if (recorder && recorder.state !== 'inactive') {
-                recorder.ondataavailable = null;
-                recorder.onstop = null;
                 try {
                     recorder.stop();
-                } catch { }
+                } catch {
+                    recorderRef.current = null;
+                }
+            } else {
+                recorderRef.current = null;
             }
             const stream = streamRef.current;
             streamRef.current = null;

@@ -17,19 +17,24 @@
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { sendEmailAlert } from '@/lib/alerts';
-import { COUNTS, grantsFor, higherPlan } from '@/lib/pricing';
+import { CARD_TIER_IDS, COUNTS, PLAN_RANK, TIERS, grantsFor, higherPlan } from '@/lib/pricing';
 import { getEntitlements, getPlan } from '@/lib/entitlements';
 import { cleanPageId } from '@/lib/razorpayOrders';
 import { sanitizeText } from '@/lib/utils';
 
 const PAGE_SELECT = { id: true, plan: true, isVip: true, isVipPro: true, isGroup: true };
 
+/**
+ * Literal paths only (Next: "if path is a literal path, omit type"). The
+ * route pattern '/b/[id]' would mark EVERY card stale on every payment once
+ * OpenNext has a real tag cache. On Workers this relies on the DO tag cache
+ * in open-next.config.ts (without one it is a no-op and the 1h ISR copy
+ * survives a grant); worker.js separately purges the 60s edge copy.
+ */
 function revalidateCard(pageId, { group = false } = {}) {
     try {
-        revalidatePath(`/b/${pageId}`, 'page');
         revalidatePath(`/b/${pageId}`);
-        revalidatePath('/b/[id]', 'page');
-        if (group) revalidatePath(`/b/${pageId}/add`, 'page');
+        if (group) revalidatePath(`/b/${pageId}/add`);
     } catch {
         // Outside a request scope (or on OpenNext, where worker.js purges the
         // edge cache from the verify response instead). Never fatal.
@@ -91,6 +96,33 @@ async function alertGrantFailure({ orderId, tier, pageId, error }) {
 }
 
 /**
+ * A paid order that switched nothing on: the card already had this plan.
+ * When another paid order already covers it, the buyer most likely paid
+ * twice (two tabs, a second device, a retry after a slow UPI app). The owner
+ * is told so they can refund. A race between /verify and the webhook for the
+ * SAME order never alerts (the other order must have a different id).
+ */
+async function alertIfDuplicatePayment({ orderId, tier, pageId }) {
+    try {
+        const rank = PLAN_RANK[TIERS[tier]?.plan] || 0;
+        if (!pageId || !orderId || !rank) return;
+        const covering = CARD_TIER_IDS.filter((t) => (PLAN_RANK[TIERS[t].plan] || 0) >= rank);
+        const other = await prisma.premiumOrder.findFirst({
+            where: { pageId, status: 'paid', tier: { in: covering }, orderId: { not: String(orderId) } },
+            select: { orderId: true, tier: true },
+        });
+        if (!other) return;
+        await sendEmailAlert({
+            title: 'Possible double payment',
+            message: `Order ${String(orderId).slice(0, 40)} (${tier}) was paid for card ${pageId}, which already had that plan from order ${String(other.orderId).slice(0, 40)} (${other.tier}). Nothing new was switched on: consider refunding ${String(orderId).slice(0, 40)}.`,
+            level: 'warning',
+        });
+    } catch {
+        // Best-effort.
+    }
+}
+
+/**
  * applyOrderGrant({ orderId, tier, pageId })
  *   → { granted, changed, alreadyGranted?, plan, paid, pageId, reason?, error? }
  *
@@ -125,6 +157,7 @@ export async function applyOrderGrant({ orderId, tier, pageId }) {
                 where: { orderId: String(orderId), grantedAt: null },
                 data: { grantedAt: new Date() },
             });
+            if (!result.changed) alertIfDuplicatePayment({ orderId, tier, pageId: id }).catch(() => { });
         }
 
         if (result.reason === 'page_not_found' && grantsFor(tier)) {

@@ -1,8 +1,8 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BIRTHDAY_OPENED_EVENT } from '@/lib/music';
-import { celebrate, haptic, prefersReducedMotion } from '@/lib/motion';
+import { celebrate, haptic, prefersReducedMotion, themePalette } from '@/lib/motion';
 import { GateBadge, GateHint, GiftArt, gateLine } from './GiftGateStatic';
 
 export const AUDIO_PRIME_EVENT = 'bgen:audio_prime';
@@ -48,6 +48,26 @@ export function lightBurst(fromEl, { size = 180, duration = 500 } = {}) {
     } catch { }
 }
 
+/** The element's centre as a 0–1 viewport origin (canvas-confetti), clamped. */
+function originOf(el) {
+    try {
+        const r = el.getBoundingClientRect();
+        if (!r.width && !r.height) return null;
+        const clamp = (v) => Math.min(0.95, Math.max(0.05, v));
+        return { x: clamp((r.left + r.width / 2) / (window.innerWidth || 1)), y: clamp((r.top + r.height / 2) / (window.innerHeight || 1)) };
+    } catch {
+        return null;
+    }
+}
+
+/** Load canvas-confetti ahead of the tap (module cache shared with motion.js). */
+function preloadConfetti() {
+    try { import('canvas-confetti').catch(() => { }); } catch { }
+}
+
+/** A tap on the server-rendered gift before hydration (GiftGateStatic). */
+const EARLY_TAP_WINDOW_MS = 12000;
+
 /**
  * GiftGate({ page, isOwner, onOpenStart, onOpened })
  *
@@ -70,6 +90,7 @@ export default function GiftGate({ page, isOwner = false, onOpenStart, onOpened 
         if (primedRef.current) return;
         primedRef.current = true;
         try { window.dispatchEvent(new CustomEvent(AUDIO_PRIME_EVENT)); } catch { }
+        preloadConfetti();
     };
 
     const open = () => {
@@ -103,13 +124,35 @@ export default function GiftGate({ page, isOwner = false, onOpenStart, onOpened 
                 ],
                 { duration: 360, easing: EASE_OUT, fill: 'forwards' },
             );
-            // 5. Light burst, 6. confetti in the theme palette.
+            // 5. Light burst, 6. confetti in the theme palette. Origin and
+            // colours are read now, while the gift is on screen: confetti
+            // may still be loading, and the gate unmounts at 380ms.
             lightBurst(gift);
-            celebrate('gift', { el: gift });
+            celebrate('gift', { el: gift, origin: originOf(gift) || undefined, colors: themePalette(gift) });
         }, 90);
         // 7. Switch to the reveal while the light is still blooming.
         setTimeout(() => onOpened?.(), 380);
     };
+
+    // A tap that landed on the static gift before hydration opens it now.
+    // Consumed inside the frame callback, so a StrictMode effect re-run
+    // still opens it exactly once.
+    const openRef = useRef(open);
+    useEffect(() => {
+        openRef.current = open;
+    });
+    useEffect(() => {
+        const raf = window.requestAnimationFrame(() => {
+            let tapped = 0;
+            try {
+                tapped = Number(window.__bgcTap) || 0;
+                window.__bgcTap = 0;
+                document.getElementById('bgc-early-tap')?.remove();
+            } catch { }
+            if (tapped && Date.now() - tapped < EARLY_TAP_WINDOW_MS) openRef.current();
+        });
+        return () => window.cancelAnimationFrame(raf);
+    }, []);
 
     return (
         <section className={`bgc-gate${isOwner ? ' is-owner' : ''}`} aria-label={`A birthday surprise for ${name}`}>
@@ -126,9 +169,11 @@ export default function GiftGate({ page, isOwner = false, onOpenStart, onOpened 
                     onPointerDown={prime}
                     onClick={open}
                 >
-                    <GiftArt giftRef={giftRef} lidRef={lidRef} breathe={!opening} />
+                    <span className="bgc-gift-box">
+                        <GiftArt giftRef={giftRef} lidRef={lidRef} breathe={!opening} />
+                    </span>
+                    <GateHint />
                 </button>
-                <GateHint />
             </div>
         </section>
     );

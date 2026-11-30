@@ -159,7 +159,7 @@ function PhotoTile({ ref, photo, index, count, locked, reduce, dragging, onRemov
 }
 
 /**
- * PhotoUploader({ photos, setPhotos, maxPhotos = 12, freeLimit = 3 })
+ * PhotoUploader({ photos, setPhotos, maxPhotos = 12, freeLimit = 3, pending = null, onProcessingChange })
  *
  * Photos are prepared on the device (HEIC conversion, downscaling) and kept
  * as local previews: the network upload happens only at Generate. The one
@@ -167,10 +167,24 @@ function PhotoTile({ ref, photo, index, count, locked, reduce, dragging, onRemov
  * what fits. Drag the 44px handle to reorder (the page still scrolls
  * everywhere else); keyboard users get 44px arrow buttons. Photos past the
  * free limit carry a gold VIP lock.
+ *
+ * Preparation progress ({ done, total } | null) is reported through
+ * onProcessingChange, so the form can hold Generate until every picked photo
+ * is in. A batch keeps going if this step unmounts (Back); `pending` is the
+ * form's copy of that progress, so a remounted uploader still shows it.
  */
-function PhotoUploader({ photos = [], setPhotos, maxPhotos = 12, freeLimit = 3 }) {
+function PhotoUploader({ photos = [], setPhotos, maxPhotos = 12, freeLimit = 3, pending = null, onProcessingChange }) {
     const reduce = useReducedMotion();
-    const [processing, setProcessing] = useState(null); // { done, total } | null
+    const [ownProcessing, setOwnProcessing] = useState(null); // { done, total } | null
+    const processing = ownProcessing || pending;
+    const reportRef = useRef(onProcessingChange);
+    useEffect(() => {
+        reportRef.current = onProcessingChange;
+    }, [onProcessingChange]);
+    const setProcessing = useCallback((value) => {
+        setOwnProcessing(value);
+        reportRef.current?.(value);
+    }, []);
     const [draggingId, setDraggingId] = useState(null);
     const gridRef = useRef(null);
     const countRef = useRef(photos.length);
@@ -235,7 +249,7 @@ function PhotoUploader({ photos = [], setPhotos, maxPhotos = 12, freeLimit = 3 }
         }
         if (added > 0) haptic('tap');
         return { added, failed };
-    }, [maxPhotos, setPhotos]);
+    }, [maxPhotos, setPhotos, setProcessing]);
 
     const onDrop = useCallback((accepted, rejections) => {
         handleAddFiles(accepted, rejections?.length || 0);

@@ -46,13 +46,15 @@ function GroupLink({ cardId, origin }) {
 }
 
 /**
- * ActivationCelebration({ card, plan, theme, testMode, receiptEmail, origin, onCustomize, onViewCard, children })
+ * ActivationCelebration({ card, plan, theme, testMode, receiptEmail, origin, onCustomize, onViewCard, share, children })
  *
  * "Lights up": their free preview cross-fades into the paid card, one 900ms
  * gold sweep passes, the crown drops on SPRING.celebrate, gold confetti and a
  * success haptic. Reduced motion: everything is instant, confetti becomes a
- * static sparkle badge. Next steps: VIP → 'Change look & song'; Premiere and
- * Group → `children` (PremiereSetup), Group also gets the contributor link.
+ * static sparkle badge. Next steps: VIP → `share` first (the card is ready to
+ * send), then 'Change look & song'; Premiere and Group → `children`
+ * (PremiereSetup) first, Group also gets the contributor link, then `share`.
+ * 'View card' is a quiet text button at the end, so sending stays the lead.
  */
 export default function ActivationCelebration({
     card,
@@ -63,6 +65,7 @@ export default function ActivationCelebration({
     origin = '',
     onCustomize,
     onViewCard,
+    share = null,
     children,
 }) {
     const reduce = useReducedMotion();
@@ -174,6 +177,7 @@ export default function ActivationCelebration({
             </div>
 
             <div className="flex w-full flex-col gap-3 text-left">
+                {plan === 'vip' && share ? <div className="pb-4">{share}</div> : null}
                 {plan === 'vip' ? (
                     <div className="rounded-2xl border border-velvet-line bg-velvet-2 p-4">
                         <p className="text-[15px] font-semibold text-velvet-ink">Next: pick the look and the song</p>
@@ -194,9 +198,14 @@ export default function ActivationCelebration({
                 ) : null}
                 {plan === 'group' ? <GroupLink cardId={card.id} origin={origin} /> : null}
                 {premiere ? children : null}
-                <Button variant="velvet" size="lg" fullWidth onClick={onViewCard}>
+                {plan !== 'vip' && share ? <div className="pt-4">{share}</div> : null}
+                <button
+                    type="button"
+                    onClick={onViewCard}
+                    className="press mx-auto inline-flex min-h-[44px] items-center gap-1 px-3 text-[15px] font-semibold text-velvet-ink underline decoration-velvet-muted/60 underline-offset-4 hover:decoration-velvet-ink"
+                >
                     View card
-                </Button>
+                </button>
             </div>
         </section>
     );

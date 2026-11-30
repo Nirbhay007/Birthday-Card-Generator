@@ -9,10 +9,17 @@ import { voiceKeyFromUrl } from '@/lib/grants';
  * 1. Expired free cards (no reminder, created > 7 days ago, birthday > 7 days
  *    ago or unset): their photos are deleted from R2 and the DB, and a saved
  *    voice note is deleted and voiceUrl cleared. The card row stays.
- * 2. Orphan sweep: photos/ uploads older than 24h that no Photo row uses, and
- *    voice/ uploads older than 7 days that no BirthdayPage.voiceUrl uses.
- *    music/ is never swept: paid universe custom songs are never linked to a
- *    Photo row, so the old sweep deleted songs people paid for.
+ * 2. Orphan sweep: photos/ and voice/ uploads older than 7 days that no Photo
+ *    row (photos/) or BirthdayPage.voiceUrl (voice/) uses. Seven days, not
+ *    one: a Love Letter studio draft made before universe/ existed keeps its
+ *    photos under photos/ with no order yet, and a giver often comes back
+ *    days later to pay.
+ *    music/ and universe/ are never swept: Love Letter Universe media (custom
+ *    songs, cover and album photos) is never linked to a Photo row, so the
+ *    old sweep deleted things people paid for. Universe photos uploaded
+ *    before they had their own prefix sit under photos/; any photos/ key that
+ *    a PremiumOrder.snapshotUrl references (`photo`, `photoUrl`, `pics`) is
+ *    kept too.
  *
  * Paid cards (isVip, isVipPro, isGroup, or any plan) are never touched, and
  * an object another card still references is never deleted. A photo URL can
@@ -52,6 +59,38 @@ function photoKeyFromUrl(url) {
         return null;
     }
     return PHOTO_KEY.test(key) ? key : null;
+}
+
+/**
+ * photos/ keys referenced by Love Letter Universe snapshots (the `photo` /
+ * `photoUrl` cover and the `pics` album of every order's /premium link). Any
+ * order status: an unpaid checkout can still be resumed from its recovery
+ * email, and a paid one is forever.
+ */
+async function universePhotoKeys() {
+    const keys = new Set();
+    const rows = await prisma.premiumOrder.findMany({
+        where: { snapshotUrl: { not: null } },
+        select: { snapshotUrl: true },
+    });
+    for (const row of rows) {
+        let params;
+        try {
+            params = new URL(row.snapshotUrl, 'https://birthdaygen.local').searchParams;
+        } catch {
+            continue;
+        }
+        const urls = [params.get('photo'), params.get('photoUrl')];
+        try {
+            const pics = JSON.parse(params.get('pics') || '[]');
+            if (Array.isArray(pics)) urls.push(...pics);
+        } catch { }
+        for (const url of urls) {
+            const key = photoKeyFromUrl(url);
+            if (key) keys.add(key);
+        }
+    }
+    return keys;
 }
 
 /**
@@ -102,7 +141,6 @@ export async function GET(request) {
     try {
         const now = Date.now();
         const sevenDaysAgo = new Date(now - 7 * DAY_MS);
-        const twentyFourHoursAgo = new Date(now - DAY_MS);
 
         // 1. Expired free cards that still hold media. Belated cards created
         // recently are protected for at least 7 days from creation. The
@@ -201,12 +239,16 @@ export async function GET(request) {
             const orphanedKeys = [];
 
             if (photoFiles?.length) {
-                const allActivePhotos = await prisma.photo.findMany({ select: { url: true } });
+                const [allActivePhotos, universeKeys] = await Promise.all([
+                    prisma.photo.findMany({ select: { url: true } }),
+                    universePhotoKeys(),
+                ]);
                 const activeUrls = new Set(allActivePhotos.map((p) => p.url));
                 const activeKeys = new Set(allActivePhotos.map((p) => getR2KeyFromUrl(p.url)).filter(Boolean));
+                for (const key of universeKeys) activeKeys.add(key);
                 for (const f of photoFiles) {
                     if (!f.key?.startsWith('photos/')) continue;
-                    if (!uploadedBefore(f, twentyFourHoursAgo)) continue;
+                    if (!uploadedBefore(f, sevenDaysAgo)) continue;
                     if (activeUrls.has(f.url) || activeKeys.has(f.key)) continue;
                     orphanedKeys.push(f.key);
                 }

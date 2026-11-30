@@ -1,22 +1,13 @@
 import Link from 'next/link';
-import LegalLayout from '@/components/site/LegalLayout';
-import { REFUND_POLICY } from '@/lib/pricing';
+import LegalLayout, { legalMetadata } from '@/components/site/LegalLayout';
+import { REFUND_LIVE, REFUND_POLICY } from '@/lib/pricing';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
-
-export const metadata = {
+export const metadata = legalMetadata({
     title: 'Terms of Service',
     description: 'The terms for using BirthdayGen: the free service, what you may put on a card, one-time payments and upgrades, availability and governing law.',
-    alternates: { canonical: '/terms' },
-    robots: { index: true, follow: true },
-    openGraph: {
-        title: 'Terms of Service | BirthdayGen',
-        description: 'The terms for using BirthdayGen, in plain language.',
-        url: `${baseUrl}/terms`,
-        siteName: 'BirthdayGen',
-        type: 'website',
-    },
-};
+    shareDescription: 'The terms for using BirthdayGen, in plain language.',
+    path: '/terms',
+});
 
 export default function TermsPage() {
     return (
@@ -64,7 +55,7 @@ export default function TermsPage() {
                 </li>
                 <li>
                     <strong>Refunds</strong> are described in our <Link href="/refund-policy">refund policy</Link>
-                    {REFUND_POLICY.enabled ? `: a full refund if you ask within ${REFUND_POLICY.days} days of paying.` : '.'}
+                    {REFUND_LIVE ? `: a full refund if you ask within ${REFUND_POLICY.days} days of paying.` : '.'}
                 </li>
             </ul>
 

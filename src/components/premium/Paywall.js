@@ -31,6 +31,49 @@ const KeepsakeCard = dynamic(() => import('./KeepsakeCard'), {
 /** localStorage key for surviving browser-kill during UPI app switch. */
 const PENDING_ORDER_KEY = 'bgen-premium-pending-v1';
 const VIEW_ONCE_KEY = 'bgen-viewonce:paywall_view';
+const PENDING_TTL_MS = 10 * 60 * 1000;
+
+/** The gift-ready panel replaces the wall the moment payment lands: fetch it early. */
+function preloadReadyPanel() {
+    import('./GiftReadyPanel').catch(() => { });
+}
+
+function sleep(ms, signal) {
+    return new Promise((resolve) => {
+        const t = setTimeout(resolve, ms);
+        signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+    });
+}
+
+/** The recipient a /premium snapshot was made for (normalised), or ''. */
+function snapRecipient(snap) {
+    try {
+        return String(new URL(String(snap || ''), 'https://birthdaygen.local').searchParams.get('to') || '').trim().toLowerCase();
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * Quiet background check of an earlier, interrupted checkout. Stops at once
+ * on a token the server rejects (403) or when payments are off (503), so a
+ * stale entry never keeps polling. → the paid status, or null.
+ */
+async function pollPendingOrder(orderId, token, { signal, attempts = 10, intervalMs = 2000 } = {}) {
+    for (let i = 0; i < attempts; i++) {
+        if (signal?.aborted) return null;
+        try {
+            const r = await fetch(`/api/premium/order/status?orderId=${encodeURIComponent(orderId)}&token=${encodeURIComponent(token)}`, { signal });
+            if (r.status === 403 || r.status === 404 || r.status === 503) return null;
+            const d = await r.json().catch(() => ({}));
+            if (d?.paid && d.unlockKey) return d;
+        } catch {
+            if (signal?.aborted) return null;
+        }
+        if (i < attempts - 1) await sleep(intervalMs, signal);
+    }
+    return null;
+}
 
 const emptySubscribe = () => () => { };
 const I = { strokeWidth: 1.75, 'aria-hidden': true };
@@ -58,7 +101,11 @@ function validPhone(value) {
  */
 export default function Paywall({
     onUnlocked,
+    // (which: 'to' | 'from') → take the giver to the missing name.
+    onNeedNames = null,
     recipientName = '',
+    // Shown on the keepsake preview while the recipient is still unnamed.
+    sampleName = '',
     fromName = '',
     getSnapshotUrl,
     letterWritten = false,
@@ -82,6 +129,14 @@ export default function Paywall({
     const [contactError, setContactError] = useState('');
     const [resume, setResume] = useState(null);
     const [resumeLoading, setResumeLoading] = useState(false);
+    // A resume link for an order that is already paid, whose key could not
+    // be fetched here: say so plainly (never invite a second payment).
+    const [alreadyPaid, setAlreadyPaid] = useState(false);
+    // An earlier, interrupted checkout being checked in the background. It
+    // never blocks the button: { orderId, pollToken, snap, ctl }.
+    const [recovering, setRecovering] = useState(false);
+    const recoveryRef = useRef(null);
+    const alive = useRef(true);
     const opened = useRef(false);
     const contactTracked = useRef(false);
     const sectionRef = useRef(null);
@@ -90,6 +145,7 @@ export default function Paywall({
     const unknown = status.phase === 'unknown';
     const busy = verifying || unknown;
     const name = String(recipientName || '').trim();
+    const sender = String(fromName || '').trim();
     const who = name ? (name.length > 14 ? `${name.slice(0, 12)}…` : name) : 'them';
     const ctaLabel = `Unlock everything for ${price.label}`;
 
@@ -98,6 +154,19 @@ export default function Paywall({
         // Hydration-safe: this runs after mount, never during SSR.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         if (saved.email || saved.phone) setContact(saved);
+    }, []);
+
+    // Stop a background check when the wall really goes away. Deferred one
+    // tick: React's dev double-mount unmounts and remounts at once, and that
+    // must not kill the check.
+    useEffect(() => {
+        alive.current = true;
+        return () => {
+            alive.current = false;
+            setTimeout(() => {
+                if (!alive.current) recoveryRef.current?.ctl.abort();
+            }, 0);
+        };
     }, []);
 
     // paywall_open: every mount (continuity with older dashboards).
@@ -153,46 +222,72 @@ export default function Paywall({
         setResumeLoading(true);
         fetch(`/api/premium/order/resume?orderId=${encodeURIComponent(orderId)}&rt=${encodeURIComponent(rt)}`)
             .then((r) => r.json())
-            .then((data) => {
-                if (!data?.success || data.paid || !data.keyId) return;
+            .then(async (data) => {
+                if (!data?.success) return;
+                if (data.paid) {
+                    // Already paid (on another device, or the UPI app finished
+                    // after the tab died): hand back the unlock, never a
+                    // second checkout. The same token reads the key.
+                    const paid = await pollPendingOrder(orderId, rt, { attempts: 2, intervalMs: 1500 });
+                    if (!alive.current) return;
+                    if (paid?.unlockKey) {
+                        try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
+                        onUnlocked?.({ testMode: false, unlockKey: paid.unlockKey, receiptKept: true, snapshotUrl: data.order?.snapshotUrl || null });
+                    } else {
+                        setAlreadyPaid(true);
+                    }
+                    return;
+                }
+                if (!data.keyId) return;
                 setResume({ ...data.order, keyId: data.keyId, pollToken: rt });
                 track('paywall_resume_shown');
             })
             .catch(() => { })
-            .finally(() => setResumeLoading(false));
+            .finally(() => {
+                if (alive.current) setResumeLoading(false);
+            });
+        // Mount-only by design (the recovery link is read once).
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     // ---- UPI RECOVERY (mount) ----
     // If the browser died during a UPI app switch, the pending order is still
     // in localStorage. Poll the server: if the webhook already confirmed the
     // payment, unlock automatically. Runs once on mount.
+    // It runs in the background: the button stays live, and a tap takes over
+    // (see checkout(), which reopens that same order for the same universe,
+    // so a double charge is impossible).
     const recoveredRef = useRef(false);
     useEffect(() => {
         if (recoveredRef.current) return;
         recoveredRef.current = true;
+        let raw;
+        try { raw = localStorage.getItem(PENDING_ORDER_KEY); } catch { return; }
+        if (!raw) return;
+        let pending;
+        try { pending = JSON.parse(raw); } catch { try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { } return; }
+        const { orderId, pollToken, ts, snap } = pending || {};
+        if (!orderId || !pollToken || Date.now() - (ts || 0) > PENDING_TTL_MS) {
+            try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
+            return;
+        }
+        const ctl = new AbortController();
+        recoveryRef.current = { orderId, pollToken, snap: typeof snap === 'string' ? snap : null, ctl };
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setRecovering(true);
         (async () => {
-            let raw;
-            try { raw = localStorage.getItem(PENDING_ORDER_KEY); } catch { return; }
-            if (!raw) return;
-            let pending;
-            try { pending = JSON.parse(raw); } catch { try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { } return; }
-            const { orderId, pollToken, ts, snap } = pending || {};
-            if (!orderId || !pollToken || Date.now() - (ts || 0) > 10 * 60 * 1000) {
-                try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
-                return;
-            }
-            setStatus({ phase: 'verifying', message: 'Checking your previous payment…' });
-            const result = await pollOrderStatus(orderId, { token: pollToken, maxAttempts: 10, intervalMs: 2000 });
+            const result = await pollPendingOrder(orderId, pollToken, { signal: ctl.signal });
+            // A tap on the button took over (or the wall went away).
+            if (ctl.signal.aborted || !alive.current) return;
+            recoveryRef.current = null;
+            setRecovering(false);
+            try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
             if (result?.unlockKey) {
-                try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
                 track('premium_unlock');
                 // The page may have reloaded without the giver's edits (or
                 // with other names): hand back the universe as it was paid for,
                 // so the link matches the name the key is bound to.
                 onUnlocked?.({ testMode: false, unlockKey: result.unlockKey, receiptKept: true, snapshotUrl: typeof snap === 'string' ? snap : null });
-            } else {
-                try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
-                setStatus({ phase: 'idle', message: '' });
             }
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -234,6 +329,13 @@ export default function Paywall({
     }, []);
 
     const stickyVisible = showStickyCta && !keyboardOpen;
+
+    // The "add the names" nudge goes away as soon as both names are in.
+    useEffect(() => {
+        if (!name || !sender) return;
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setStatus((st) => (st.names ? { phase: 'idle', message: '' } : st));
+    }, [name, sender]);
 
     // Tell the rest of the page (the floating film pill) when the bar is up,
     // so two CTAs never stack in one corner.
@@ -305,15 +407,72 @@ export default function Paywall({
         }
     };
 
+    // An earlier checkout for THIS universe that never finished: reopen that
+    // exact order (same Razorpay order, same amount) instead of a new one,
+    // so a payment that landed late can never be charged twice.
+    const reopenPending = async (pending) => {
+        let data = null;
+        try {
+            const r = await fetch(`/api/premium/order/resume?orderId=${encodeURIComponent(pending.orderId)}&rt=${encodeURIComponent(pending.pollToken)}`);
+            data = await r.json();
+        } catch {
+            return false;
+        }
+        if (!data?.success) return false;
+        if (data.paid) {
+            const paid = await pollPendingOrder(pending.orderId, pending.pollToken, { attempts: 2, intervalMs: 1500 });
+            if (paid?.unlockKey) {
+                finishUnlock(paid, pending.snap);
+                return true;
+            }
+            setAlreadyPaid(true);
+            return true;
+        }
+        if (!data.keyId) return false;
+        const snapshotUrl = snapshot() || null;
+        try { localStorage.setItem(PENDING_ORDER_KEY, JSON.stringify({ orderId: pending.orderId, pollToken: pending.pollToken, ts: Date.now(), snap: snapshotUrl })); } catch { }
+        await reopenOrder({ ...data.order, keyId: data.keyId, pollToken: pending.pollToken }, { snapshotUrl, saved: false });
+        return true;
+    };
+
     const checkout = async () => {
         if (busy) return;
 
         // Counts every checkout attempt, including the sticky re-offer.
         track('paywall_cta_click');
 
+        // The link is bound to the recipient's name and signed with the
+        // giver's: both have to be real before anything is charged.
+        if (!name || !sender) {
+            const missing = !name ? 'to' : 'from';
+            setStatus({
+                phase: 'error',
+                names: true,
+                message: missing === 'to'
+                    ? 'Add their name first. The private link is made just for them.'
+                    : 'Sign it with your name, so they know it is from you.',
+            });
+            onNeedNames?.(missing);
+            return;
+        }
+
         const savedContact = validateContact();
         if (!savedContact) return;
         const buyerContact = formatBuyerContact(savedContact);
+        preloadReadyPanel();
+
+        // A tap during the background check takes over from it.
+        const pending = recoveryRef.current;
+        if (pending) {
+            pending.ctl.abort();
+            recoveryRef.current = null;
+            setRecovering(false);
+            if (snapRecipient(pending.snap) === name.toLowerCase()) {
+                setStatus({ phase: 'verifying', message: 'Reopening your earlier checkout…' });
+                if (await reopenPending(pending)) return;
+                setStatus({ phase: 'idle', message: '' });
+            }
+        }
 
         setStatus({ phase: 'verifying', message: 'Contacting secure checkout…' });
         let order = null;
@@ -402,44 +561,47 @@ export default function Paywall({
         }
     };
 
-    // Resume the exact unpaid order from the recovery email. Same Razorpay
-    // order id, same amount: no duplicate order, no double charge.
-    const resumeCheckout = async () => {
-        if (!resume || busy) return;
-        track('paywall_resume_click');
+    // Reopen an existing, unpaid order. Same Razorpay order id, same amount:
+    // no duplicate order, no double charge.
+    // - saved (the recovery email's order): no snapshotUrl goes to verify.
+    //   The order already holds the universe it was created for (and the
+    //   name its link is bound to); this page was opened without those
+    //   edits, and sending it would overwrite the receipt's link with one
+    //   that cannot open.
+    // - otherwise (this same universe, reopened here): the current edits
+    //   travel, exactly like a fresh checkout.
+    const reopenOrder = async (order, { snapshotUrl = null, saved = true } = {}) => {
         const savedContact = validateContact();
         if (!savedContact) return;
 
-        setStatus({ phase: 'verifying', message: 'Reopening your saved checkout…' });
+        setStatus({ phase: 'verifying', message: saved ? 'Reopening your saved checkout…' : 'Reopening your earlier checkout…' });
+        const paidFor = saved ? order.snapshotUrl : snapshotUrl;
         const abort = new AbortController();
-        const poll = pollOrderStatus(resume.orderId, { token: resume.pollToken, signal: abort.signal });
+        const poll = pollOrderStatus(order.orderId, { token: order.pollToken, signal: abort.signal });
         let callbackOk = false;
         try {
             const resp = await openRazorpayCheckout({
-                order: resume,
-                keyId: resume.keyId,
+                order,
+                keyId: order.keyId,
                 tier: 'universe',
-                region: resume.currency === 'INR' ? 'IN' : 'INTL',
+                region: order.currency === 'INR' ? 'IN' : 'INTL',
                 buyerEmail: savedContact.email,
                 buyerPhone: savedContact.phone,
             });
             callbackOk = true;
             abort.abort();
             setStatus({ phase: 'verifying', message: 'Confirming your payment…' });
-            // No snapshotUrl here: the order already holds the universe it was
-            // created for (and the name its link is bound to). This page was
-            // opened from the recovery email without those edits, and sending
-            // it would overwrite the receipt's link with one that cannot open.
             const receipt = await verifyPremiumPayment({
                 provider: 'razorpay',
                 orderId: resp.razorpay_order_id,
                 paymentId: resp.razorpay_payment_id,
                 signature: resp.razorpay_signature,
+                ...(saved || !snapshotUrl ? {} : { snapshotUrl }),
             });
-            finishUnlock(receipt, resume.snapshotUrl);
+            finishUnlock(receipt, paidFor);
         } catch (modalErr) {
             if (callbackOk) {
-                if (modalErr?.code === 'VERIFY_UNKNOWN') verifyUnknown(modalErr, resume);
+                if (modalErr?.code === 'VERIFY_UNKNOWN') verifyUnknown(modalErr, order);
                 else fail(modalErr?.message || 'Verification failed.');
                 return;
             }
@@ -454,12 +616,21 @@ export default function Paywall({
                 new Promise((r) => setTimeout(r, 15_000)),
             ]);
             abort.abort();
-            if (pollResult?.unlockKey) finishUnlock(pollResult, resume.snapshotUrl);
-            else fail('Payment window closed. Your saved checkout is still here. Try again anytime.');
+            if (pollResult?.unlockKey) finishUnlock(pollResult, paidFor);
+            else fail(saved ? 'Payment window closed. Your saved checkout is still here. Try again anytime.' : 'Payment window closed. If money was deducted, it will unlock automatically when you revisit this page.');
         }
     };
 
+    // Resume the exact unpaid order from the recovery email.
+    const resumeCheckout = async () => {
+        if (!resume || busy) return;
+        track('paywall_resume_click');
+        preloadReadyPanel();
+        await reopenOrder(resume, { saved: true });
+    };
+
     const simulate = async () => {
+        preloadReadyPanel();
         setStatus({ phase: 'verifying', message: 'Simulating payment…' });
         try {
             await verifyPremiumPayment({ provider: 'test' });
@@ -500,7 +671,7 @@ export default function Paywall({
                     {/* Their real keepsake, watermarked */}
                     <figure className="mx-auto w-full max-w-[280px] lg:sticky lg:top-20 lg:max-w-[340px]">
                         <KeepsakeCard
-                            to={name || 'You'}
+                            to={name || sampleName || 'You'}
                             from={fromName}
                             photoUrl={photoUrl}
                             dedication={dedication}
@@ -546,6 +717,22 @@ export default function Paywall({
                             <p className="mt-5 flex items-center gap-2 text-sm text-velvet-muted" role="status">
                                 <FlameSpinner size={16} tone="gold" /> Checking your saved checkout…
                             </p>
+                        ) : null}
+                        {recovering ? (
+                            <p className="mt-5 flex items-center gap-2 text-sm text-velvet-muted" role="status">
+                                <FlameSpinner size={16} tone="gold" /> Checking an earlier payment in the background…
+                            </p>
+                        ) : null}
+                        {alreadyPaid ? (
+                            <div className="mt-5 rounded-2xl border border-gold-600/60 bg-velvet-2 p-4" role="status">
+                                <p className="text-[15px] font-semibold text-velvet-ink">This checkout is already paid</p>
+                                <p className="mt-1 text-sm leading-relaxed text-velvet-muted">
+                                    Do not pay again. Your private link is in your receipt email. Not there? Message us your payment ID and we will send it.
+                                </p>
+                                <div className="mt-3">
+                                    <SupportCard compact />
+                                </div>
+                            </div>
                         ) : null}
                         {resume ? (
                             <div className="mt-5 rounded-2xl border border-gold-600/60 bg-velvet-2 p-4">

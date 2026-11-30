@@ -73,7 +73,8 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'Card not found' }, { status: 404 });
         }
         if (ownership.editToken && !tokensMatch(ownership.editToken, editToken)) {
-            return NextResponse.json({ success: false, error: 'You are not allowed to edit this card.' }, { status: 403 });
+            // The edit token lives only on the phone that made the card.
+            return NextResponse.json({ success: false, error: 'To change this card, open it on the phone you made it on.' }, { status: 403 });
         }
 
         const updateData = {};
@@ -270,6 +271,11 @@ export async function GET(request, { params }) {
                 voiceUrl: page.voiceUrl || null,
                 revealAt: page.revealAt ? page.revealAt.toISOString() : null,
                 secretGift: page.secretGift || null,
+                // The saved annual reminder, so the upgrade sheet's switch
+                // reopens ON (and turning it off sends the opt-out).
+                reminder: page.reminderEmail && !page.reminderOptOutAt
+                    ? { email: page.reminderEmail, phone: page.reminderPhone || null }
+                    : null,
             };
         }
 

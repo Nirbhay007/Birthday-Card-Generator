@@ -23,7 +23,7 @@ import BeforeAfterCard, { LOOK_NAMES, pickedVipLook } from './upsell/BeforeAfter
 import PlanPicker, { CheckoutStatus } from './upsell/PlanPicker';
 import ReminderToggle from './upsell/ReminderToggle';
 import ActivationCelebration from './upsell/ActivationCelebration';
-import { useCardCheckout, fetchOwnerCard, trackOnce } from './upsell/useCardCheckout';
+import { useCardCheckout, fetchOwnerCard, readEditToken, trackOnce } from './upsell/useCardCheckout';
 
 const PremiereSetup = dynamic(() => import('./upsell/PremiereSetup'), {
     ssr: false,
@@ -235,6 +235,9 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
     });
     const [resumeInfo, setResumeInfo] = useState(null);
     const [resumeLoading, setResumeLoading] = useState(() => !!(query.resume && query.rt));
+    // Only the browser that made the card holds its edit token. A buyer who
+    // paid from a recovery link elsewhere can't save Premiere inputs here.
+    const [canEdit] = useState(() => !!readEditToken(card.id));
 
     const contactRef = useRef(contact);
     useEffect(() => {
@@ -272,11 +275,14 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
         let alive = true;
         fetchOwnerCard(card.id).then((data) => {
             if (!alive || !data) return;
+            const reminder = data.owner?.reminder;
             setOwner({
                 relationship: String(data.page?.relationship || ''),
                 voiceUrl: data.owner?.voiceUrl || null,
                 revealAt: data.owner?.revealAt || null,
                 secretGift: data.owner?.secretGift || null,
+                // { email, phone } when a yearly reminder is already on (additive; may be absent).
+                reminder: reminder && typeof reminder.email === 'string' && reminder.email ? reminder : null,
                 photos: data.photos.map(photoUrl).filter(Boolean),
             });
             setPlan((prev) => higherPlan(prev, data.plan));
@@ -357,11 +363,20 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
     const chip = birthdayChip(card.birthdayDate, now);
     const vipLine = free ? vipLossLine(card) : null;
     const premLine = PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere ? premiereLossLine(saved) : null;
-    const upgradeHeading = free
-        ? 'Make it Unforgettable with VIP'
-        : PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere
-            ? 'Make it a midnight surprise'
-            : 'Let the whole gang sign it';
+    // The heading names the plan shown first, so it never says VIP above an
+    // expanded Premiere or Group card.
+    const lead = selectedPlan || rec.plan;
+    const upgradeHeading = lead === 'group'
+        ? 'Let the whole gang sign it'
+        : free
+            ? (lead === 'premiere' ? 'Make it Unforgettable with Premiere' : 'Make it Unforgettable with VIP')
+            : 'Make it a midnight surprise';
+
+    // One instance in both views (same key, same parent): a reminder saved
+    // before an upgrade stays on in the success view.
+    const reminder = (
+        <ReminderToggle key="reminder" cardId={card.id} birthdayDate={card.birthdayDate} saved={owner?.reminder || null} />
+    );
 
     /* ── Success view ── */
     if (success) {
@@ -378,19 +393,26 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
                     origin={origin}
                     onCustomize={onCustomize}
                     onViewCard={onPaidClose}
+                    share={(
+                        <div className="border-t border-velvet-line pt-7">
+                            <ShareBlock card={view} url={cardUrl} />
+                        </div>
+                    )}
                 >
-                    {sp === 'premiere' || sp === 'group' ? (
+                    {(sp === 'premiere' || sp === 'group') && canEdit ? (
                         <PremiereSetup
                             pageId={card.id}
                             birthdayDate={card.birthdayDate}
                             initial={{ voiceUrl: owner?.voiceUrl || null, revealAt: owner?.revealAt || null, secretGift: owner?.secretGift || null }}
                         />
                     ) : null}
+                    {(sp === 'premiere' || sp === 'group') && !canEdit ? (
+                        <p className="rounded-2xl border border-velvet-line bg-velvet-2 p-4 text-[15px] leading-snug text-velvet-muted text-pretty">
+                            Set up the voice note, midnight reveal and secret gift from the phone where you made this card. It&apos;s the same link.
+                        </p>
+                    ) : null}
                 </ActivationCelebration>
-                <div className="border-t border-velvet-line pt-7">
-                    <ShareBlock card={view} url={cardUrl} />
-                </div>
-                <ReminderToggle cardId={card.id} birthdayDate={card.birthdayDate} />
+                {canEdit ? reminder : null}
             </div>
         );
     }
@@ -533,22 +555,12 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
                     {upgradeBlock}
                 </>
             )}
-            <ReminderToggle cardId={card.id} birthdayDate={card.birthdayDate} />
+            {canEdit ? reminder : null}
 
             <footer className="flex flex-col items-center gap-3 border-t border-velvet-line pt-6">
-                {entry === 'created' && free ? (
-                    <Button variant="velvet" size="lg" fullWidth onClick={onFreeClose}>
-                        Continue with free card
-                    </Button>
-                ) : null}
-                <Button
-                    variant="velvet"
-                    size={entry === 'created' && free ? 'md' : 'lg'}
-                    fullWidth={!(entry === 'created' && free)}
-                    className={entry === 'created' && free ? 'border-transparent' : undefined}
-                    onClick={onFreeClose}
-                >
-                    View card
+                {/* One way out: on a fresh free card it says what it means. */}
+                <Button variant="velvet" size="lg" fullWidth onClick={onFreeClose}>
+                    {entry === 'created' && free ? 'Continue with free card' : 'View card'}
                 </Button>
                 <a
                     href="/premium"
