@@ -56,7 +56,11 @@ const DB_URL =
   process.env.QA_DATABASE_URL ||
   // Keep the pool small: the Next dev server and several Playwright workers
   // each hold their own Prisma pool, and the Docker default is 100 clients.
-  'postgresql://qa:qa@127.0.0.1:5433/birthday_qa?schema=public&connection_limit=5';
+  // pgbouncer=true makes the Prisma engine use unnamed prepared statements.
+  // It is harmless on the Docker Postgres and required when :5433 is a
+  // connection-multiplexing server (a PGlite socket server or PgBouncer),
+  // where named statements from different clients collide ("s0 already exists").
+  'postgresql://qa:qa@127.0.0.1:5433/birthday_qa?schema=public&connection_limit=5&pgbouncer=true';
 const STATS_TOKEN = process.env.QA_STATS_TOKEN || 'qa-stats-token';
 
 // Razorpay test-mode integration is included by default when a test pair is
@@ -165,8 +169,15 @@ function serverEnv() {
 
   return {
     ...process.env,
+    // src/lib/prisma.js reads several URL variables (DATABASE_URL_POOLED
+    // first). Pin every one of them to the QA database so a production value
+    // in the developer's .env can never win.
     PRISMA_DATABASE_URL: DB_URL,
     POSTGRES_URL: DB_URL,
+    DATABASE_URL: DB_URL,
+    DATABASE_URL_POOLED: DB_URL,
+    PRISMA_FALLBACK_URL: DB_URL,
+    DB_PROVIDER: '',
     NEXT_PUBLIC_SITE_URL: BASE_URL,
     STATS_TOKEN,
     NEXT_DIST_DIR: '.next-qa',

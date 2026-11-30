@@ -1,7 +1,7 @@
 const { test, expect } = require('../qa/fixtures/test');
 
 test.describe('support funnel', () => {
-  test('opens the support modal, records intent, and copies UPI @smoke', async ({
+  test('opens the support modal, records intent, and copies UPI @smoke @mobile', async ({
     page,
     db,
   }) => {
@@ -21,7 +21,8 @@ test.describe('support funnel', () => {
     );
 
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: /chip in to keep it free/i }).click();
+    // The footer's Support button on / (the old 'chip in' trigger is gone).
+    await page.getByRole('button', { name: /Support BirthdayGen/ }).click();
 
     const dialog = page.getByRole('dialog', { name: /Support BirthdayGen/i });
     await expect(dialog).toBeVisible();

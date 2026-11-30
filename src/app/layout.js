@@ -146,6 +146,9 @@ export default function RootLayout({ children }) {
   return (
     <html
       lang="en"
+      // globals.css smooth-scrolls in-page anchors; this tells Next to jump
+      // (not glide) to the top on route changes, e.g. create → /b/<id>.
+      data-scroll-behavior="smooth"
       className={`${geist.variable} ${bricolage.variable} ${inter.variable} ${playfair.variable} ${lato.variable} ${fredoka.variable} ${quicksand.variable} ${pressStart.variable} ${vt323.variable}`}
       suppressHydrationWarning
     >

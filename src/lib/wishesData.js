@@ -25,7 +25,7 @@ export const WISH_CATEGORIES = [
       },
       {
         question: 'How can I send an interactive birthday card to my best friend?',
-        answer: 'You can choose any wish from this list, click "Create Card With This Wish", and BirthdayGen will pre-fill your message into an interactive page with virtual candles and music you can share via WhatsApp or link.'
+        answer: 'You can choose any wish from this list, tap "Use In Card", and BirthdayGen will pre-fill your message into an interactive page with virtual candles and music you can share via WhatsApp or link.'
       }
     ],
     wishes: [
@@ -2120,4 +2120,75 @@ export function getCategoryBySlug(slug) {
 
 export function getAllCategories() {
   return WISH_CATEGORIES;
+}
+
+/**
+ * Hub slug → the generator's relationship value (the 'Relationship' radio
+ * labels in CreateForm). Only slugs with an exact generator match are listed,
+ * so writePrefill() never sends a relationship the form cannot select.
+ */
+export const HUB_RELATIONSHIPS = {
+  'best-friend': 'Best Friend',
+  'friend': 'Friend',
+  'funny': 'Friend',
+  'short-sweet': 'Friend',
+  'romantic': 'Partner',
+  'crush': 'Partner',
+  'mom': 'Mom',
+  'dad': 'Dad',
+  'sister': 'Sister',
+  'brother': 'Brother',
+  'husband': 'Husband',
+  'wife': 'Wife',
+  'boyfriend': 'Boyfriend',
+  'girlfriend': 'Girlfriend',
+  'son': 'Son',
+  'daughter': 'Daughter',
+  'grandma': 'Grandma',
+  'grandpa': 'Grandpa',
+  'coworker': 'Colleague',
+  'boss': 'Boss',
+  'teacher': 'Teacher',
+};
+
+/** The generator relationship for a hub slug, or null. */
+export function getRelationshipForSlug(slug) {
+  return HUB_RELATIONSHIPS[slug] || null;
+}
+
+/**
+ * Collections grouped for the /wishes index. Every slug appears once; any
+ * category added later and not listed here falls into a trailing "More" group.
+ */
+export const WISH_GROUPS = [
+  { id: 'love', title: 'Love and romance', slugs: ['romantic', 'husband', 'wife', 'boyfriend', 'girlfriend', 'crush'] },
+  { id: 'friends', title: 'Friends', slugs: ['best-friend', 'friend', 'funny', 'short-sweet'] },
+  { id: 'family', title: 'Family', slugs: ['mom', 'dad', 'sister', 'brother', 'son', 'daughter', 'grandma', 'grandpa', 'uncle', 'aunt', 'cousin', 'nephew', 'niece', 'family'] },
+  { id: 'languages', title: 'In your language', slugs: ['hindi', 'marathi', 'tamil', 'telugu', 'bengali', 'punjabi'] },
+  { id: 'work', title: 'Work and school', slugs: ['coworker', 'boss', 'teacher'] },
+  { id: 'moments', title: 'Captions, quotes and more', slugs: ['milestones', 'belated', 'captions', 'whatsapp-status', 'quotes'] },
+];
+
+/** [{ id, title, categories: [category] }] with every category placed exactly once. */
+export function getGroupedCategories() {
+  const bySlug = new Map(WISH_CATEGORIES.map((c) => [c.slug, c]));
+  const placed = new Set();
+  const groups = WISH_GROUPS.map((g) => {
+    const categories = g.slugs.map((slug) => bySlug.get(slug)).filter(Boolean);
+    categories.forEach((c) => placed.add(c.slug));
+    return { id: g.id, title: g.title, categories };
+  }).filter((g) => g.categories.length > 0);
+  const rest = WISH_CATEGORIES.filter((c) => !placed.has(c.slug));
+  if (rest.length) groups.push({ id: 'more', title: 'More collections', categories: rest });
+  return groups;
+}
+
+/** The group a slug belongs to, or null. */
+export function getGroupForSlug(slug) {
+  return getGroupedCategories().find((g) => g.categories.some((c) => c.slug === slug)) || null;
+}
+
+/** Total number of wishes across every collection (derived, never hard-coded). */
+export function getTotalWishCount() {
+  return WISH_CATEGORIES.reduce((sum, c) => sum + (Array.isArray(c.wishes) ? c.wishes.length : 0), 0);
 }

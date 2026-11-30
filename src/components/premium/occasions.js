@@ -50,6 +50,21 @@ const birthday = {
     marquee2: ['Another year', 'A beautiful journey', 'Happy Birthday {to}'],
     finaleTitleMain: 'Make a wish, {to}.',
     finaleTitleAccent: 'You deserve every bit of it.',
+    film: {
+        kicker: 'A cinematic gift',
+        titleMain: 'For the one who lights up',
+        titleAccent: 'every single room.',
+        greeting: 'Happy Birthday, {to}!',
+        memoryLabel: 'The eternal memory',
+        heartKicker: 'Words from the heart',
+        heartMain: 'You do not just exist in my world,',
+        heartAccent: 'you make it a brighter place.',
+        letterFallback:
+            'Thank you for being the calm in my storms, the laughter on ordinary days, and the person whose smile turns everything around. I hope this year brings you every piece of happiness you so effortlessly give to everyone around you.',
+        wishKicker: 'The grand wish',
+        wishMain: 'Close your eyes, {to}.',
+        wishAccent: 'Make your deepest wish.',
+    },
 };
 
 const anniversary = {
@@ -86,6 +101,21 @@ const anniversary = {
     marquee2: ['Every single day', 'Our story', 'Always {to}'],
     finaleTitleMain: 'Close your eyes, {to}.',
     finaleTitleAccent: 'Here is to a lifetime more.',
+    film: {
+        kicker: 'A cinematic gift',
+        titleMain: 'For the one I would choose',
+        titleAccent: 'in every lifetime.',
+        greeting: 'Happy Anniversary, {to}.',
+        memoryLabel: 'Our favourite memory',
+        heartKicker: 'Words from the heart',
+        heartMain: 'Every year with you',
+        heartAccent: 'is my favourite year.',
+        letterFallback:
+            'Thank you for every quiet morning, every hard day we got through together, and every laugh in between. Here is to the life we are still building, one ordinary, beautiful day at a time.',
+        wishKicker: 'One more wish',
+        wishMain: 'Close your eyes, {to}.',
+        wishAccent: 'Make a wish for us.',
+    },
 };
 
 const valentine = {
@@ -122,6 +152,21 @@ const valentine = {
     marquee2: ['You and me', 'Safe with you', 'Forever {to}'],
     finaleTitleMain: 'Close your eyes, {to}.',
     finaleTitleAccent: 'My heart is yours.',
+    film: {
+        kicker: 'A cinematic gift',
+        titleMain: 'For the one who holds',
+        titleAccent: 'my whole heart.',
+        greeting: 'Happy Valentine’s Day, {to}.',
+        memoryLabel: 'My favourite view',
+        heartKicker: 'Words from the heart',
+        heartMain: 'Of all the people in the world,',
+        heartAccent: 'my heart found you.',
+        letterFallback:
+            'You are my favourite hello and the person I want beside me through every tomorrow. Thank you for loving me gently, honestly, and exactly as I am.',
+        wishKicker: 'One more wish',
+        wishMain: 'Close your eyes, {to}.',
+        wishAccent: 'Make a wish for us.',
+    },
 };
 
 const friendship = {
@@ -158,10 +203,30 @@ const friendship = {
     marquee2: ['True friendship', 'Loyalty and laughter', 'Cheers to {to}'],
     finaleTitleMain: 'Make a wish, {to}.',
     finaleTitleAccent: 'Here is to many more chapters.',
+    film: {
+        kicker: 'A cinematic gift',
+        titleMain: 'For the friend who has',
+        titleAccent: 'always had my back.',
+        greeting: 'Cheers to you, {to}.',
+        memoryLabel: 'One for the album',
+        heartKicker: 'Words from the heart',
+        heartMain: 'Some people make life lighter.',
+        heartAccent: 'You are one of them.',
+        letterFallback:
+            'Thank you for the late night talks, the honest advice, the laughter that made bad days better, and for always picking up. Here is to many more chapters together.',
+        wishKicker: 'One more wish',
+        wishMain: 'Make a wish, {to}.',
+        wishAccent: 'Here is to many more chapters.',
+    },
 };
 
 export const OCCASIONS = { birthday, anniversary, valentine, friendship };
 
 export function getOccasion(id) {
     return OCCASIONS[OCCASION_IDS.includes(id) ? id : 'birthday'];
+}
+
+/** Film copy for an occasion id (falls back to birthday). */
+export function getFilmCopy(id) {
+    return getOccasion(id).film;
 }

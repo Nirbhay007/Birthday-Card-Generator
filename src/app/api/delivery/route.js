@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { isValidEmail } from '@/lib/utils';
+import { getEntitlements } from '@/lib/entitlements';
 
 /**
- * Scheduled delivery for a card (VIP feature).
+ * Scheduled delivery for a card (Premiere feature; legacy VIP cards keep it).
  *
  * GET    /api/delivery?pageId=...&token=...   read the current schedule
  * POST   /api/delivery { pageId, editToken, scheduledAt, ... }  create/update
@@ -11,6 +12,11 @@ import { isValidEmail } from '@/lib/utils';
  *
  * Ownership is the card's edit token, exactly like theme/music edits. The
  * public card link cannot schedule or cancel anything.
+ *
+ * Gate: getEntitlements(page).scheduledDelivery (Premiere and above, plus
+ * legacy VIP rows with plan null). Otherwise POST answers
+ * 402 { success:false, code:'needs_premiere', error }.
+ * GET adds { plan, entitled } so the scheduler can render its locked teaser.
  */
 
 function tokensMatch(expected, provided) {
@@ -29,7 +35,7 @@ async function authorize(pageId, token) {
     if (!pageId) return { error: 'Missing card.', status: 400 };
     const page = await prisma.birthdayPage.findUnique({
         where: { id: pageId },
-        select: { id: true, editToken: true, isVip: true, recipientName: true },
+        select: { id: true, editToken: true, isVip: true, isVipPro: true, isGroup: true, plan: true, recipientName: true },
     });
     if (!page) return { error: 'Card not found.', status: 404 };
     if (page.editToken && !tokensMatch(page.editToken, token)) {
@@ -63,9 +69,12 @@ export async function GET(request) {
         if (auth.error) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
 
         const delivery = await prisma.cardDelivery.findUnique({ where: { pageId } });
+        const ent = getEntitlements(auth.page);
         return NextResponse.json({
             success: true,
             isVip: !!auth.page.isVip,
+            plan: ent.plan,
+            entitled: ent.scheduledDelivery,
             delivery: serialize(delivery),
         });
     } catch (error) {
@@ -82,10 +91,14 @@ export async function POST(request) {
         const auth = await authorize(pageId, token);
         if (auth.error) return NextResponse.json({ success: false, error: auth.error }, { status: auth.status });
 
-        // Scheduled delivery is part of VIP. This is a product gate, not a
-        // security boundary: the edit token already proves ownership.
-        if (!auth.page.isVip) {
-            return NextResponse.json({ success: false, error: 'Scheduled delivery is a VIP feature. Unlock VIP first.' }, { status: 402 });
+        // Scheduled delivery is part of Premiere (legacy VIP cards keep it).
+        // This is a product gate, not a security boundary: the edit token
+        // already proves ownership.
+        if (!getEntitlements(auth.page).scheduledDelivery) {
+            return NextResponse.json(
+                { success: false, code: 'needs_premiere', error: 'Scheduled delivery is part of Premiere. Upgrade first.' },
+                { status: 402 }
+            );
         }
 
         const scheduledAt = new Date(body?.scheduledAt);

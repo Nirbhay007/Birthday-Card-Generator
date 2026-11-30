@@ -45,7 +45,7 @@ function toLoadableSrc(value) {
 }
 
 const THEME_COLORS = {
-    gold: { a: '#1e0f38', b: '#070412', gold: '#f2c14e', soft: '#f7dc9a', ink: '#f6f1e7' },
+    gold: { a: '#2e2219', b: '#120e0c', gold: '#f2c14e', soft: '#f7dc9a', ink: '#f6efe6' },
     aurora: { a: '#073a2c', b: '#021811', gold: '#34d399', soft: '#6ee7b7', ink: '#f0fdf4' },
     rose: { a: '#3b0a22', b: '#12040e', gold: '#fda4af', soft: '#fecdd3', ink: '#fdf2f4' },
     cyan: { a: '#063651', b: '#02141f', gold: '#5eead4', soft: '#99f6e4', ink: '#ecfdf9' },
@@ -138,7 +138,7 @@ export async function renderKeepsake({ to, from, photoUrl, dedication, occasionL
     const bg = ctx.createLinearGradient(0, 0, 0, H);
     bg.addColorStop(0, palette.a);
     bg.addColorStop(0.65, palette.b);
-    bg.addColorStop(1, '#040109');
+    bg.addColorStop(1, '#0b0807');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
@@ -251,15 +251,24 @@ export async function renderKeepsake({ to, from, photoUrl, dedication, occasionL
         ctx.fillRect(px, py, size, size);
     } else {
         const grad = ctx.createLinearGradient(px, py, px + size, py + size);
-        grad.addColorStop(0, '#241540');
-        grad.addColorStop(1, '#0c0618');
+        grad.addColorStop(0, '#261d18');
+        grad.addColorStop(1, '#120e0c');
         ctx.fillStyle = grad;
         ctx.fillRect(px, py, size, size);
-        // Gold monogram medallion when there is no (CORS-readable) photo.
-        ctx.fillStyle = palette.gold;
-        ctx.font = `800 ${Math.round(size * 0.48)}px "Playfair Display", Georgia, serif`;
+        // Monogram medallion (initials + a gold hairline) when there is no
+        // (CORS-readable) photo. Never a stock face.
+        const initials = String(to || '').trim().split(/\s+/).filter(Boolean).slice(0, 2)
+            .map((w) => Array.from(w)[0] || '').join('').toUpperCase() || '♥';
+        ctx.strokeStyle = palette.gold;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 2;
+        roundRect(ctx, px + size * 0.1, py + size * 0.1, size * 0.8, size * 0.8, 34);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = palette.soft;
+        ctx.font = `700 ${Math.round(size * (initials.length > 1 ? 0.34 : 0.44))}px "Playfair Display", Georgia, serif`;
         ctx.textBaseline = 'middle';
-        ctx.fillText((String(to || '♥').trim().charAt(0) || '♥').toUpperCase(), cx, py + size / 2 + 8);
+        ctx.fillText(initials, cx, py + size / 2 + 6);
         ctx.textBaseline = 'alphabetic';
     }
     ctx.restore();
@@ -274,12 +283,12 @@ export async function renderKeepsake({ to, from, photoUrl, dedication, occasionL
     const sealInset = Math.max(18, Math.round(size * 0.057));
     ctx.beginPath();
     ctx.arc(px + size - sealInset, py + size - sealInset, sealR, 0, Math.PI * 2);
-    ctx.fillStyle = '#8b1e2a';
+    ctx.fillStyle = '#f2c14e';
     ctx.fill();
-    ctx.strokeStyle = '#f2c14e';
+    ctx.strokeStyle = '#c8962b';
     ctx.lineWidth = 3;
     ctx.stroke();
-    ctx.fillStyle = '#ffe9b0';
+    ctx.fillStyle = '#6b4a0f';
     ctx.font = `800 ${Math.max(26, Math.round(sealR * 0.87))}px "Lato", system-ui, sans-serif`;
     ctx.fillText('♥', px + size - sealInset, py + size - sealInset + Math.round(sealR * 0.3));
 
@@ -362,6 +371,9 @@ export default function KeepsakeCard({
     onUnlock = null,
     compact = false,
     autoRender = true,
+    // New, optional: hide the action row + caption (e.g. the paywall preview,
+    // where the page's own CTA is the only purchase button).
+    hideActions = false,
 }) {
     const canvasRef = useRef(null);
     const [status, setStatus] = useState('idle'); // idle | rendering | ready | saved | error
@@ -453,7 +465,7 @@ export default function KeepsakeCard({
     return (
         <div className={`relative mx-auto w-full ${compact ? 'max-w-[260px]' : 'max-w-[320px]'}`}>
       {/* The plate itself */}
-            <div className="relative overflow-hidden rounded-[1.6rem] border border-[rgba(242,193,78,0.4)] bg-black/50 shadow-[0_30px_80px_rgba(0,0,0,0.65)]">
+            <div className="relative overflow-hidden rounded-[1.6rem] border border-[rgba(247,220,154,0.35)] bg-[#120e0c] shadow-[0_22px_44px_-30px_rgba(0,0,0,0.85)]">
                 <canvas
                     ref={canvasRef}
                     width={W}
@@ -463,20 +475,22 @@ export default function KeepsakeCard({
                     role="img"
                 />
                 {status === 'rendering' && (
-                    <div className="absolute inset-0 grid place-items-center bg-black/40 backdrop-blur-[2px]">
-                        <Loader2 className="h-7 w-7 animate-spin text-[#f2c14e]" aria-hidden="true" />
+                    <div className="absolute inset-0 grid place-items-center bg-[#120e0c]/50">
+                        <Loader2 className="h-7 w-7 animate-spin text-[#f7dc9a] motion-reduce:animate-none" strokeWidth={1.75} aria-hidden="true" />
                     </div>
                 )}
                 {!unlocked && (
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-4 pb-4 pt-10 text-center">
-                        <p className="inline-flex items-center gap-1.5 rounded-full border border-[#f2c14e]/40 bg-black/60 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#f7dc9a] backdrop-blur-md">
-                            <Lock className="h-3 w-3" aria-hidden="true" /> Clean copy unlocks with the gift
+                    <div className="absolute right-3 top-3">
+                        <p className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(247,220,154,0.4)] bg-[#120e0c]/90 px-2.5 py-1 text-xs font-semibold text-[#f7dc9a]">
+                            <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> Preview
                         </p>
                     </div>
                 )}
             </div>
 
             {/* Actions */}
+            {!hideActions && (
+            <>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 {unlocked ? (
                     <>
@@ -484,9 +498,9 @@ export default function KeepsakeCard({
                             type="button"
                             onClick={download}
                             disabled={status === 'rendering'}
-                            className="prm-shimmer-btn inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#f2c14e] to-[#fb7185] px-5 py-3 text-sm font-extrabold text-[#241031] transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-60"
+                            className="press inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-gold-400 px-5 py-3 text-sm font-semibold text-ink transition-colors hover:bg-gold-300 disabled:opacity-60"
                         >
-                            {status === 'saved' ? <Check className="h-4 w-4" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
+                            {status === 'saved' ? <Check className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> : <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}
                             {status === 'saved' ? 'Saved to your photos' : 'Save keepsake image'}
                         </button>
                         {(canShare || typeof navigator === 'undefined') && (
@@ -494,9 +508,9 @@ export default function KeepsakeCard({
                                 type="button"
                                 onClick={share}
                                 disabled={status === 'rendering'}
-                                className="keepsake-ghost-btn inline-flex flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-extrabold transition-colors disabled:opacity-60"
+                                className="keepsake-ghost-btn press inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-semibold transition-colors disabled:opacity-60"
                             >
-                                <Share2 className="h-4 w-4" aria-hidden="true" /> Share
+                                <Share2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> Share
                             </button>
                         )}
                     </>
@@ -504,18 +518,20 @@ export default function KeepsakeCard({
                     <button
                         type="button"
                         onClick={onUnlock || undefined}
-                        className="prm-shimmer-btn inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#f2c14e] to-[#fb7185] px-5 py-3 text-sm font-extrabold text-[#241031] transition-transform hover:scale-[1.02] active:scale-95"
+                        className="press inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-gold-400 px-5 py-3 text-sm font-semibold text-ink transition-colors hover:bg-gold-300"
                     >
-                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        <Sparkles className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                         Unlock the clean keepsake
                     </button>
                 )}
             </div>
-            <p className="mt-2 text-center text-[11px] leading-relaxed opacity-70">
+            <p className="mt-2 text-center text-xs leading-relaxed opacity-75">
                 {unlocked
                     ? `A 1080 × 1350 image, made to be set as a wallpaper or posted for ${to}.`
                     : 'Free preview. The clean, watermark-free image is part of the paid keepsake.'}
             </p>
+            </>
+            )}
         </div>
     );
 }

@@ -20,24 +20,29 @@
  */
 
 export const THEME_BG = {
-    elegant: ['#fdfbf7', '#f3efe6', '#2c2c2c'],
-    fun: ['#fff0f5', '#ffd6e8', '#831843'],
-    retro: ['#2b2b2b', '#0f0f0f', '#f0f0f0'],
-    minimal: ['#ffffff', '#f3f4f6', '#111827'],
-    royal: ['#1a0f2e', '#4c1d95', '#fdf6e3'],
-    midnight: ['#0b1026', '#312e81', '#eef2ff'],
-    princess: ['#fff5f7', '#fecdd3', '#831843'],
-    unicorn: ['#f5f3ff', '#ddd6fe', '#4c1d95'],
+    // [background, background-2, text, accent]. Index 0-2 mirror
+    // --bg-primary / --bg-secondary / --text-primary in src/app/themes.css;
+    // the accent mirrors --accent-ink (contrast-safe on the background).
+    // Every theme id in src/lib/entitlements.js VALID_THEMES needs an entry.
+    elegant: ['#fdfbf7', '#f3efe6', '#2c2c2c', '#8a6a12'],
+    fun: ['#fff0f5', '#ffd6e8', '#831843', '#c2185b'],
+    retro: ['#2b2b2b', '#0f0f0f', '#f0f0f0', '#39ff14'],
+    minimal: ['#ffffff', '#f3f4f6', '#111827', '#111827'],
+    royal: ['#1a0f2e', '#4c1d95', '#fdf6e3', '#f5c518'],
+    midnight: ['#0b1026', '#312e81', '#eef2ff', '#a5b4fc'],
+    princess: ['#fff5f7', '#fecdd3', '#831843', '#be185d'],
+    unicorn: ['#f5f3ff', '#ddd6fe', '#4c1d95', '#be185d'],
     // VIP-only themes. These were missing, so a card using one silently fell
     // back to the `fun` palette and rendered a pink preview for a dark theme.
-    // Values mirror --bg-primary / --bg-secondary / --text-primary in
-    // src/app/themes.css so the preview matches what the card actually looks
-    // like. Every id listed in CreateForm/VipCustomizerModal needs an entry.
-    neon: ['#070814', '#0e1126', '#ffffff'],
-    sunset: ['#1f0b24', '#32113a', '#fff5eb'],
-    holo: ['#0b1026', '#131a3d', '#e0f2fe'],
-    aurora: ['#f2f8ff', '#dbeafe', '#0c4a3e'],
+    neon: ['#070814', '#0e1126', '#ffffff', '#00f2fe'],
+    sunset: ['#1f0b24', '#32113a', '#fff5eb', '#ff9052'],
+    holo: ['#0b1026', '#131a3d', '#e0f2fe', '#7dd3fc'],
+    aurora: ['#f2f8ff', '#dbeafe', '#0c4a3e', '#047857'],
 };
+
+// Paid plans that may ask for the gold-framed preview (optional `plan` param).
+export const OG_PAID_PLANS = ['vip', 'premiere', 'group'];
+export const OG_PLAN_LABEL = { vip: 'VIP', premiere: 'Premiere', group: 'Group' };
 
 // Matches the truncation the route has always applied, so keys and rendered
 // text agree for absurdly long names.
@@ -74,9 +79,12 @@ function stripUnsupportedScript(value, fallback = '') {
  * purpose — URLSearchParams encodes spaces as "+", which would produce a new
  * cache key and force every existing card to re-render.
  */
-export function buildOgPath({ recipientName, age, theme, senderName }) {
+export function buildOgPath({ recipientName, age, theme, senderName, plan }) {
     const senderParam = senderName ? `&sender=${encodeURIComponent(senderName)}` : '';
-    return `/api/og?name=${encodeURIComponent(recipientName)}${age ? `&age=${age}` : ''}&theme=${encodeURIComponent(theme || 'elegant')}${senderParam}`;
+    // Optional and appended last, so every free-card URL (and its storage key)
+    // stays byte-identical to the ones emitted before `plan` existed.
+    const planParam = OG_PAID_PLANS.includes(plan) ? `&plan=${plan}` : '';
+    return `/api/og?name=${encodeURIComponent(recipientName)}${age ? `&age=${age}` : ''}&theme=${encodeURIComponent(theme || 'elegant')}${senderParam}${planParam}`;
 }
 
 /**
@@ -84,11 +92,13 @@ export function buildOgPath({ recipientName, age, theme, senderName }) {
  * Defaults mirror the route's historical behaviour.
  */
 export function normalizeOgInput(searchParams) {
+    const plan = searchParams.get('plan');
     return {
         name: stripUnsupportedScript(searchParams.get('name'), 'Friend').slice(0, MAX_FIELD_LENGTH),
         age: searchParams.get('age') || '',
         theme: searchParams.get('theme') || 'fun',
         sender: stripUnsupportedScript(searchParams.get('sender'), '').slice(0, MAX_FIELD_LENGTH),
+        plan: OG_PAID_PLANS.includes(plan) ? plan : '',
     };
 }
 
@@ -121,8 +131,12 @@ function slug(value) {
  * same way).
  */
 export function ogStorageKey(input) {
-    const canonical = `${input.name}|${input.age}|${input.theme}|${input.sender}`;
-    return `og/v1/${slug(input.name)}-${slug(input.theme)}-${slug(input.age || 'na')}-${fnv1a64(canonical)}.png`;
+    // The plan suffix is only added when present, so keys for every existing
+    // (plan-less) image are unchanged.
+    const planPart = input.plan ? `|${input.plan}` : '';
+    const canonical = `${input.name}|${input.age}|${input.theme}|${input.sender}${planPart}`;
+    const planSlug = input.plan ? `-${slug(input.plan)}` : '';
+    return `og/v1/${slug(input.name)}-${slug(input.theme)}-${slug(input.age || 'na')}${planSlug}-${fnv1a64(canonical)}.png`;
 }
 
 /**

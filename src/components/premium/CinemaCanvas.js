@@ -17,8 +17,8 @@ import React, { useEffect, useRef } from 'react';
  * - Glows and stars are PRE-RENDERED once into tiny offscreen sprites and
  *   drawn with drawImage (GPU-friendly) instead of rebuilding gradients and
  *   shadowBlur 60+ times per frame.
- * - The backing buffer is capped (~2.4MP) so 3x-DPR phones do not allocate
- *   a 10MP canvas.
+ * - The backing buffer is capped (~2.4MP) and the DPR at 1.5 (1 on the low
+ *   device tier, which also gets half the stars and no constellation lines).
  * - prefers-reduced-motion: one static frame; the loop only runs while
  *   interaction hearts are alive.
  */
@@ -26,7 +26,7 @@ import React, { useEffect, useRef } from 'react';
 const MAX_BUFFER_PIXELS = 2_400_000;
 
 const PALETTES = {
-    gold: { star: '242, 193, 78', accent: '251, 113, 133' },
+    gold: { star: '242, 193, 78', accent: '255, 178, 62' },
     aurora: { star: '52, 211, 153', accent: '56, 189, 248' },
     rose: { star: '253, 164, 175', accent: '244, 63, 94' },
     cyan: { star: '56, 189, 248', accent: '168, 85, 247' },
@@ -100,6 +100,7 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
         const goldStarSprite = makeStarSprite(palette.star);
         const whiteStarSprite = makeStarSprite('255, 255, 255');
 
+        const low = document.documentElement?.dataset?.tier === 'low';
         const reduced = (() => {
             try {
                 return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -117,7 +118,7 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
             const w = canvas.offsetWidth;
             const h = canvas.offsetHeight;
             if (w <= 0 || h <= 0) return;
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const dpr = low ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
             let bw = Math.round(w * dpr);
             let bh = Math.round(h * dpr);
             const budget = MAX_BUFFER_PIXELS / (bw * bh);
@@ -130,7 +131,8 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
         };
         sizeBuffer();
 
-        const starCount = Math.max(28, Math.min(70, Math.floor((width * height) / 22000)));
+        const fullCount = Math.max(28, Math.min(70, Math.floor((width * height) / 22000)));
+        const starCount = low ? Math.round(fullCount / 2) : fullCount;
         const stars = Array.from({ length: starCount }, () => ({
             x: Math.random() * width,
             y: Math.random() * height,
@@ -187,7 +189,7 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
                     decay: Math.random() * 0.02 + 0.01,
                     rot: Math.random() * Math.PI * 2,
                     vRot: (Math.random() - 0.5) * 0.08,
-                    color: ['#f2c14e', '#fb7185', '#ec4899', '#38bdf8', '#ffffff'][Math.floor(Math.random() * 5)],
+                    color: [`rgb(${palette.star})`, `rgb(${palette.accent})`, '#fbe7b0', '#fff6e8', `rgb(${palette.star})`][Math.floor(Math.random() * 5)],
                 });
             }
             ensureRunning();
@@ -216,8 +218,9 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
             rafId = requestAnimationFrame(render);
         };
 
+        let inView = true;
         const ensureRunning = () => {
-            if (running) return;
+            if (running || !inView || (typeof document !== 'undefined' && document.hidden)) return;
             running = true;
             lastFrame = performance.now();
             rafId = requestAnimationFrame(render);
@@ -288,7 +291,7 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
             ctx.strokeStyle = `rgb(${palette.star})`;
             for (let i = 0; i < stars.length; i++) {
                 const s1 = stars[i];
-                for (let j = i + 1; j < stars.length; j++) {
+                for (let j = low ? stars.length : i + 1; j < stars.length; j++) {
                     const s2 = stars[j];
                     const dx = s1.x - s2.x;
                     const dy = s1.y - s2.y;
@@ -455,7 +458,8 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
         try {
             io = new IntersectionObserver(
                 ([entry]) => {
-                    if (entry.isIntersecting) ensureRunning();
+                    inView = !!entry?.isIntersecting;
+                    if (inView) ensureRunning();
                     else stopRunning();
                 },
                 { threshold: 0.01 }
@@ -491,7 +495,7 @@ export default function CinemaCanvas({ className = '', heartBurstTrigger = 0, in
             }
             apiRef.current = null;
         };
-    }, [theme]);
+    }, [theme, interactive]);
 
     return (
         <canvas

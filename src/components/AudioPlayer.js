@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Volume2, VolumeX, Music } from 'lucide-react';
+import { VolumeX } from 'lucide-react';
 import {
     resolveTrackId,
     getTrackName,
@@ -10,8 +10,44 @@ import {
     BIRTHDAY_OPENED_EVENT,
 } from '@/lib/music';
 
-export default function AudioPlayer({ track = 'classic', src = null, autoPlay = true, customName = null }) {
+export const AUDIO_PRIME_EVENT = 'bgen:audio_prime';
+export const AUDIO_DUCK_EVENT = 'bgen:audio_duck';
+
+const DUCK_VOLUME = 0.15;
+const FADE_MS = 300;
+
+// iOS Safari ignores HTMLMediaElement.volume. Detect it once per element so
+// ducking can fall back to pause/resume there.
+function canSetVolume(a) {
+    try {
+        const prev = a.volume;
+        a.volume = prev > 0.5 ? 0.4 : 0.9;
+        const ok = Math.abs(a.volume - prev) > 0.01;
+        a.volume = prev;
+        return ok;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Background music for the card (and /premium).
+ *
+ * - <audio preload="none">: nothing downloads until the gift is pressed
+ *   ('bgen:audio_prime' on pointerdown starts loading; the synchronous
+ *   'birthday:opened' inside the tap starts playback).
+ * - A compact 36px chip (44px target) with eq bars. `placement="top-right"`
+ *   on the card; the legacy bottom-right placement (default) still lifts for
+ *   the /premium sticky paywall ('bgen:paywall_sticky').
+ * - 'bgen:audio_duck' {on} fades to 15% over 300ms (ref-counted: voice note,
+ *   film and mic can overlap), then restores. Where volume is read-only
+ *   (iOS) it pauses and resumes instead.
+ * - Keeps 'bgen:audio_toggle', 'bgen:preview_started/stopped',
+ *   'bgen:vip_activated' and the data-audio-toggle attribute.
+ */
+export default function AudioPlayer({ track = 'classic', src = null, autoPlay = true, customName = null, placement = 'bottom-right' }) {
     const [playing, setPlaying] = useState(false);
+    const [ducked, setDucked] = useState(false);
     const [stickyCta, setStickyCta] = useState(false);
     const activeTrack = resolveTrackId(track);
     const resolvedSrc = src || getTrackSrc(activeTrack);
@@ -23,19 +59,29 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
     const wantSound = useRef(activeTrack !== 'off' && autoPlay);
     const trackRef = useRef(activeTrack);
     const audioToggleRef = useRef(null);
-
-    // External mute requests (cinema player's mute key/button).
-    useEffect(() => {
-        const onExternalToggle = () => {
-            try { audioToggleRef.current?.(); } catch {}
-        };
-        window.addEventListener('bgen:audio_toggle', onExternalToggle);
-        return () => window.removeEventListener('bgen:audio_toggle', onExternalToggle);
-    }, []);
+    const openedRef = useRef(false);
+    const playingRef = useRef(false);
+    const duckCount = useRef(0);
+    const fadeRaf = useRef(0);
+    const pausedByDuck = useRef(false);
+    const volumeOk = useRef(null);
 
     useEffect(() => {
         trackRef.current = activeTrack;
     }, [activeTrack]);
+
+    useEffect(() => {
+        playingRef.current = playing;
+    }, [playing]);
+
+    // External mute requests (cinema player's mute key/button).
+    useEffect(() => {
+        const onExternalToggle = () => {
+            try { audioToggleRef.current?.(); } catch { }
+        };
+        window.addEventListener('bgen:audio_toggle', onExternalToggle);
+        return () => window.removeEventListener('bgen:audio_toggle', onExternalToggle);
+    }, []);
 
     const stopSynth = useCallback(() => {
         if (cancelLoopRef.current) cancelLoopRef.current();
@@ -46,138 +92,217 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
         }
     }, []);
 
+    /** Resolves true once the AudioContext is actually running. */
     const startSynthLoop = useCallback(() => {
-        if (ctxRef.current) return true; // already running
+        if (ctxRef.current) return Promise.resolve(true);
         try {
             const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (!Ctx) return false;
-            ctxRef.current = new Ctx();
-            if (ctxRef.current.state === 'suspended') {
-                ctxRef.current.resume().catch(() => { });
-            }
+            if (!Ctx) return Promise.resolve(false);
+            const ctx = new Ctx();
+            ctxRef.current = ctx;
             const loop = () => {
-                if (!wantSound.current || !ctxRef.current) return;
-                const currentId = trackRef.current;
-                cancelLoopRef.current = schedulePolyphonicMelody(ctxRef.current, currentId, () => {
-                    if (wantSound.current && ctxRef.current) {
-                        loop();
-                    }
+                if (!wantSound.current || ctxRef.current !== ctx) return;
+                cancelLoopRef.current = schedulePolyphonicMelody(ctx, trackRef.current, () => {
+                    if (wantSound.current && ctxRef.current === ctx) loop();
                 });
             };
-            loop();
-            return true;
-        } catch (e) {
-            console.error('Synth audio failed:', e);
+            const resumed = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+            return resumed.then(() => {
+                if (ctxRef.current !== ctx) return false;
+                loop();
+                return ctx.state === 'running';
+            }).catch(() => false);
+        } catch {
             stopSynth();
-            return false;
+            return Promise.resolve(false);
         }
     }, [stopSynth]);
+
+    const applyVolume = useCallback((target, immediate = false) => {
+        const a = audioRef.current;
+        if (!a) return;
+        if (volumeOk.current === null) volumeOk.current = canSetVolume(a);
+        if (!volumeOk.current) return;
+        window.cancelAnimationFrame(fadeRaf.current);
+        const clamp01 = (v) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 1));
+        if (immediate) {
+            a.volume = clamp01(target);
+            return;
+        }
+        const from = clamp01(a.volume);
+        const to = clamp01(target);
+        const t0 = performance.now();
+        const step = (now) => {
+            // The rAF timestamp can be earlier than t0 (it is the frame
+            // start), so k is clamped at both ends: volume outside 0..1
+            // throws IndexSizeError.
+            const k = Math.min(1, Math.max(0, (now - t0) / FADE_MS));
+            a.volume = clamp01(from + (to - from) * k);
+            if (k < 1) fadeRaf.current = window.requestAnimationFrame(step);
+        };
+        fadeRaf.current = window.requestAnimationFrame(step);
+    }, []);
 
     const startPlayback = useCallback(() => {
         if (!wantSound.current || trackRef.current === 'off') return;
         if (isSynth) {
-            if (startSynthLoop()) setPlaying(true);
-        } else if (audioRef.current) {
-            audioRef.current.play().then(() => setPlaying(true)).catch(() => { });
+            startSynthLoop().then((ok) => {
+                if (ok && wantSound.current) {
+                    setPlaying(true);
+                    if (duckCount.current > 0) ctxRef.current?.suspend?.().catch(() => { });
+                }
+            });
+            return;
         }
-    }, [isSynth, startSynthLoop]);
+        const a = audioRef.current;
+        if (!a) return;
+        if (duckCount.current > 0) {
+            if (volumeOk.current === null) volumeOk.current = canSetVolume(a);
+            if (!volumeOk.current) {
+                // Volume is read-only here: start once the duck lifts.
+                pausedByDuck.current = true;
+                setPlaying(true);
+                return;
+            }
+            applyVolume(DUCK_VOLUME, true);
+        }
+        if (a.preload !== 'auto') a.preload = 'auto';
+        const p = a.play();
+        if (p && typeof p.then === 'function') p.then(() => setPlaying(true)).catch(() => { });
+        else setPlaying(true);
+    }, [isSynth, startSynthLoop, applyVolume]);
 
-    // Autoplay attempt on mount
+    // Pressing the gift starts the download; the tap itself starts playback.
     useEffect(() => {
-        const timer = setTimeout(() => {
+        const onPrime = () => {
+            const a = audioRef.current;
+            if (!a || !wantSound.current || a.preload === 'auto') return;
+            a.preload = 'auto';
+            try { a.load(); } catch { }
+        };
+        const onOpened = () => {
+            openedRef.current = true;
             startPlayback();
-        }, 100);
-        return () => clearTimeout(timer);
-    }, [startPlayback]);
-
-    // Tap on gift box triggers audio playback reliably inside user gesture
-    useEffect(() => {
-        const onOpened = () => startPlayback();
+        };
+        window.addEventListener(AUDIO_PRIME_EVENT, onPrime);
         window.addEventListener(BIRTHDAY_OPENED_EVENT, onOpened);
-        return () => window.removeEventListener(BIRTHDAY_OPENED_EVENT, onOpened);
+        return () => {
+            window.removeEventListener(AUDIO_PRIME_EVENT, onPrime);
+            window.removeEventListener(BIRTHDAY_OPENED_EVENT, onOpened);
+        };
     }, [startPlayback]);
 
-    // Mobile fallback gesture unlock
+    // If the open gesture could not start audio (strict WebViews), the next
+    // tap anywhere does. Only armed after the card has been opened, so no
+    // audio is requested before the gift.
     useEffect(() => {
-        if (playing) return;
+        if (playing) return undefined;
         const unlockAudio = (e) => {
+            if (!openedRef.current || !wantSound.current) return;
             if (e?.target && e.target.closest?.('[data-audio-toggle]')) return;
-            if (wantSound.current) {
-                startPlayback();
+            startPlayback();
+        };
+        window.addEventListener('pointerdown', unlockAudio, { passive: true });
+        return () => window.removeEventListener('pointerdown', unlockAudio);
+    }, [playing, startPlayback]);
+
+    // Ducking for the voice note, the film and the mic.
+    useEffect(() => {
+        const onDuck = (e) => {
+            const on = !!e?.detail?.on;
+            const before = duckCount.current;
+            duckCount.current = Math.max(0, before + (on ? 1 : -1));
+            const now = duckCount.current;
+            if ((before > 0) === (now > 0)) return;
+            setDucked(now > 0);
+            if (isSynth) {
+                const ctx = ctxRef.current;
+                if (!ctx) return;
+                if (now > 0) ctx.suspend?.().catch(() => { });
+                else if (wantSound.current) ctx.resume?.().catch(() => { });
+                return;
+            }
+            const a = audioRef.current;
+            if (!a) return;
+            if (volumeOk.current === null) volumeOk.current = canSetVolume(a);
+            if (volumeOk.current) {
+                applyVolume(now > 0 ? DUCK_VOLUME : 1);
+                return;
+            }
+            if (now > 0) {
+                if (!a.paused) {
+                    pausedByDuck.current = true;
+                    a.pause();
+                }
+            } else if (pausedByDuck.current) {
+                pausedByDuck.current = false;
+                if (wantSound.current) a.play().catch(() => { });
             }
         };
-        window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
-        window.addEventListener('touchstart', unlockAudio, { once: true, passive: true });
-        return () => {
-            window.removeEventListener('pointerdown', unlockAudio);
-            window.removeEventListener('touchstart', unlockAudio);
-        };
-    }, [playing, startPlayback]);
+        window.addEventListener(AUDIO_DUCK_EVENT, onDuck);
+        return () => window.removeEventListener(AUDIO_DUCK_EVENT, onDuck);
+    }, [isSynth, applyVolume]);
 
     useEffect(() => {
         const onPreviewStarted = () => {
-            if (playing || wantSound.current) {
+            if (playingRef.current || wantSound.current) {
                 try { audioRef.current?.pause(); } catch { }
                 stopSynth();
                 setPlaying(false);
             }
         };
-
         const onPreviewStopped = () => {
-            if (wantSound.current) {
-                startPlayback();
-            }
+            if (wantSound.current && openedRef.current) startPlayback();
         };
-
         window.addEventListener('bgen:preview_started', onPreviewStarted);
         window.addEventListener('bgen:preview_stopped', onPreviewStopped);
-
         return () => {
             window.removeEventListener('bgen:preview_started', onPreviewStarted);
             window.removeEventListener('bgen:preview_stopped', onPreviewStopped);
         };
-    }, [playing, startPlayback, stopSynth]);
+    }, [startPlayback, stopSynth]);
 
-    // Hot-switch playback to VIP track immediately upon payment activation
+    // Hot-switch playback to the paid track immediately upon payment activation.
     useEffect(() => {
         const onVipActivated = (e) => {
             const newTrack = e?.detail?.track;
-            if (newTrack && newTrack !== 'off') {
-                const target = resolveTrackId(newTrack);
-                trackRef.current = target;
-                const newSrc = getTrackSrc(target);
-                if (audioRef.current && newSrc) {
-                    try { audioRef.current.pause(); } catch { }
-                    stopSynth();
-                    audioRef.current.src = newSrc;
+            if (!newTrack || newTrack === 'off') return;
+            const target = resolveTrackId(newTrack);
+            trackRef.current = target;
+            const newSrc = getTrackSrc(target);
+            const was = playingRef.current;
+            if (audioRef.current && newSrc) {
+                try { audioRef.current.pause(); } catch { }
+                stopSynth();
+                audioRef.current.src = newSrc;
+                if (was && wantSound.current) {
+                    audioRef.current.preload = 'auto';
                     audioRef.current.load();
-                    if (wantSound.current) {
-                        audioRef.current.play().then(() => setPlaying(true)).catch(() => { });
-                    }
-                } else if (!newSrc && target !== 'off') {
-                    try { audioRef.current?.pause(); } catch { }
-                    stopSynth();
-                    if (wantSound.current) {
-                        startSynthLoop();
-                        setPlaying(true);
-                    }
+                    audioRef.current.play().then(() => setPlaying(true)).catch(() => { });
+                }
+            } else if (!newSrc) {
+                try { audioRef.current?.pause(); } catch { }
+                stopSynth();
+                if (was && wantSound.current) {
+                    startSynthLoop().then((ok) => ok && setPlaying(true));
                 }
             }
         };
-
         window.addEventListener('bgen:vip_activated', onVipActivated);
         return () => window.removeEventListener('bgen:vip_activated', onVipActivated);
     }, [stopSynth, startSynthLoop]);
 
-    useEffect(() => () => stopSynth(), [stopSynth]);
+    useEffect(() => () => {
+        stopSynth();
+        window.cancelAnimationFrame(fadeRaf.current);
+    }, [stopSynth]);
 
-    // Track/Src switching
+    // Track / src switching (e.g. Customize saved a new song).
     const prevTrack = useRef(activeTrack);
     useEffect(() => {
         if (prevTrack.current === activeTrack) return;
         prevTrack.current = activeTrack;
-
-        if (!wantSound.current || !playing) return;
+        if (!wantSound.current || !playingRef.current) return;
         try { audioRef.current?.pause(); } catch { }
         stopSynth();
         if (isSynth) {
@@ -188,21 +313,23 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
                 audioRef.current?.play().catch(() => { });
             } catch { }
         }
-    });
+    }, [activeTrack, isSynth, stopSynth, startSynthLoop]);
 
-    const togglePlay = useCallback(async () => {
-        if (playing) {
+    const togglePlay = useCallback(() => {
+        if (playingRef.current) {
             wantSound.current = false;
+            pausedByDuck.current = false;
             if (!isSynth) audioRef.current?.pause();
             stopSynth();
             setPlaying(false);
         } else {
             wantSound.current = true;
+            openedRef.current = true;
             startPlayback();
         }
-    }, [playing, isSynth, startPlayback, stopSynth]);
+    }, [isSynth, startPlayback, stopSynth]);
 
-    // Listen for sticky CTA on mobile so the mute button glides up and never clashes.
+    // Listen for the /premium sticky CTA so the bottom chip never clashes.
     useEffect(() => {
         const onSticky = (e) => setStickyCta(Boolean(e.detail?.visible));
         window.addEventListener('bgen:paywall_sticky', onSticky);
@@ -217,30 +344,53 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
     if (activeTrack === 'off') return null;
 
     const displayName = getTrackName(activeTrack, customName);
+    const top = placement === 'top-right';
+    const position = top
+        ? { top: 'max(8px, env(safe-area-inset-top))', right: 'max(8px, env(safe-area-inset-right))' }
+        : { bottom: stickyCta ? 'calc(88px + env(safe-area-inset-bottom))' : 'max(16px, env(safe-area-inset-bottom))', right: 16 };
+    const animateBars = playing && !ducked;
 
     return (
-        <div className={`fixed right-4 z-50 flex flex-col items-end gap-1.5 transition-all duration-300 ${stickyCta ? 'bottom-24 sm:bottom-4' : 'bottom-4'}`}>
-            {activeTrack !== 'classic' && (
-                <span className="text-[10px] font-bold bg-gray-900/85 text-amber-300 backdrop-blur-md px-2.5 py-1 rounded-full flex items-center gap-1 shadow-lg max-w-[200px] truncate border border-amber-400/30">
-                    <Music className="w-3 h-3 shrink-0 text-amber-400" /> <span className="truncate">{displayName}</span>
-                </span>
-            )}
+        <div className="fixed z-[45]" style={position}>
             {!isSynth && resolvedSrc && (
-                <audio
-                    ref={audioRef}
-                    src={resolvedSrc}
-                    loop
-                    preload="auto"
-                />
+                <audio ref={audioRef} src={resolvedSrc} loop preload="none" playsInline />
             )}
             <button
+                type="button"
                 data-audio-toggle="true"
                 onClick={togglePlay}
-                className="bg-gray-900/90 text-white backdrop-blur-md p-3.5 rounded-full shadow-2xl hover:bg-gray-800 transition-all focus:outline-none focus:ring-4 focus:ring-purple-500 flex items-center justify-center cursor-pointer border border-white/20"
+                className="bgc-focus grid h-11 w-11 cursor-pointer place-items-center rounded-full"
                 aria-label={playing ? `Mute background music (${displayName})` : `Play background music (${displayName})`}
-                title={playing ? 'Mute music' : 'Play music'}
+                title={playing ? `Mute ${displayName}` : `Play ${displayName}`}
             >
-                {playing ? <Volume2 className="w-6 h-6 text-amber-400" /> : <VolumeX className="w-6 h-6 text-gray-400" />}
+                <span
+                    className="grid h-9 w-9 place-items-center rounded-full shadow-lift"
+                    style={{
+                        background: 'var(--card-solid, rgba(28, 25, 23, 0.88))',
+                        border: '1px solid var(--hairline, rgba(255, 255, 255, 0.14))',
+                        color: 'var(--text-primary, #F6EFE6)',
+                    }}
+                >
+                    {playing ? (
+                        <span className="flex h-3.5 items-end gap-[3px]" aria-hidden="true">
+                            {[0.6, 1, 0.75].map((h, i) => (
+                                <span
+                                    key={i}
+                                    className={animateBars ? 'eq-bar w-[3px] rounded-full' : 'w-[3px] rounded-full'}
+                                    style={{
+                                        height: `${h * 100}%`,
+                                        background: 'var(--accent-color, #F2C14E)',
+                                        animationDelay: `${i * -0.33}s`,
+                                        transform: animateBars ? undefined : 'scaleY(0.45)',
+                                        transformOrigin: 'bottom',
+                                    }}
+                                />
+                            ))}
+                        </span>
+                    ) : (
+                        <VolumeX size={16} strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                </span>
             </button>
             <span className="sr-only" aria-live="polite">
                 {playing ? 'Background birthday music is currently playing' : 'Background birthday music is muted'}

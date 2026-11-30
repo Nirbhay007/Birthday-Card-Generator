@@ -1,60 +1,158 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import confetti from 'canvas-confetti';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Crown, PencilLine, Link2, Check, Send, ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
+import Skeleton from '@/components/ui/Skeleton';
+import { usePrice } from '@/hooks/usePrice';
+import { loadBuyerContact, verifyPremiumPayment } from '@/lib/payments';
+import { prefersReducedMotion } from '@/lib/motion';
+import { track } from '@/lib/track';
+import { TRACKS, PREMIUM_TRACKS, getTrackSrc } from '@/lib/music';
 import PremiumExperience from './PremiumExperience';
 import Paywall from './Paywall';
-import Reveal from './Reveal';
+import StudioBar from './StudioBar';
 import CursorGlow from './CursorGlow';
-import CustomizePanel, { EMPTY_CUSTOM } from './CustomizePanel';
+import CustomizePanel, { EMPTY_CUSTOM, MAX_REASONS } from './CustomizePanel';
 import SupportCard from './SupportCard';
-import { getOccasion, OCCASION_IDS } from './occasions';
-import { PTHEME_IDS } from './looks';
+import { getOccasion } from './occasions';
+import { PTHEME_IDS, paletteFor } from './looks';
 import { REL_IDS, getTone } from './relationships';
-import { TRACKS, PREMIUM_TRACKS, getTrackSrc } from '@/lib/music';
 
-const DEVICE_KEY = 'bgen-premium-unlocked-v1'; // legacy session receipt
-const KEYS_KEY = 'bgen-premium-keys-v1'; // remembered magic-link keys
-const SNAP_KEY = 'bgen-premium-studio-v1'; // last paid universe (no key inside)
+// Only buyers ever see this, and only after paying: load it on demand.
+const GiftReadyPanel = dynamic(() => import('./GiftReadyPanel'), {
+    ssr: false,
+    loading: () => (
+        <div className="mx-auto mt-6 max-w-2xl px-4" aria-hidden="true">
+            <div className="h-[420px] rounded-[2rem] border border-velvet-line bg-velvet-2" />
+        </div>
+    ),
+});
+
+const DEVICE_KEY = 'bgen-premium-unlocked-v1'; // session receipt, bound to the recipient
+const KEYS_KEY = 'bgen-premium-keys-v1'; // remembered magic-link keys (array)
+const SNAP_KEY = 'bgen-premium-studio-v1'; // last paid universe's params (never a key)
 const SNAP_PARAMS = ['occasion', 'to', 'from', 'age', 'msg', 'rs', 'vs', 'theme', 'music', 'musicUrl', 'musicName', 'for', 'mode', 'photo', 'pics'];
+const KEY_RE = /^unlock_[0-9a-f]{48}$/;
+const MAX_KEY_CHECKS = 5;
+const CHECK_MIN_MS = 300;
+
+/** Same normalisation the server applies to boundTo (trimmed, lowercased). */
+function normName(v) {
+    return String(v || '').trim().toLowerCase().slice(0, 60);
+}
 
 function readStoredKeys() {
     try {
-        const raw = localStorage.getItem(KEYS_KEY);
-        const arr = JSON.parse(raw || '[]');
-        return Array.isArray(arr) ? arr.filter((k) => typeof k === 'string') : [];
+        const arr = JSON.parse(localStorage.getItem(KEYS_KEY) || '[]');
+        return Array.isArray(arr) ? arr.filter((k) => typeof k === 'string' && KEY_RE.test(k)) : [];
     } catch {
         return [];
     }
 }
 
-function celebrate() {
+function rememberKey(key) {
+    if (!KEY_RE.test(String(key || ''))) return;
     try {
-        confetti({ particleCount: 220, spread: 100, origin: { y: 0.6 }, disableForReducedMotion: true, colors: ['#f2c14e', '#fff7dd', '#fb7185', '#c084fc'] });
+        const keys = readStoredKeys();
+        if (!keys.includes(key)) localStorage.setItem(KEYS_KEY, JSON.stringify([...keys, key]));
     } catch { }
 }
 
+/** → 'ok' | 'bad' | 'offline'. Every key check carries the recipient name. */
+async function checkKey(key, to) {
+    try {
+        const d = await verifyPremiumPayment({ provider: 'key', key, to });
+        return d?.success ? 'ok' : 'bad';
+    } catch (e) {
+        return e?.code === 'VERIFY_UNKNOWN' ? 'offline' : 'bad';
+    }
+}
+
 /**
- * /premium — live demo, teaser locker, and paywall in one cinematic page.
- * Personalize: /premium?occasion=anniversary&to=Priya&from=Rahul&age=2&msg=...
- * Paid access: /premium?...&key=unlock_… (magic link, no accounts needed).
+ * The studio query string of a same-origin /premium snapshot (never a key),
+ * or '' when the snapshot is missing, foreign or nameless.
  */
-export default function PremiumPage({ to, from, message, age, occasion, unlockKey, customReasons, customVows, initialPTheme, initialMusic, initialMusicUrl, initialMusicName, initialRel, initialPhotoUrl, initialPics, giftPreview, initialMode, fromBuilder = false }) {
+function snapshotQuery(url) {
+    if (typeof url !== 'string' || !url) return '';
+    try {
+        const u = new URL(url, window.location.origin);
+        if (u.origin !== window.location.origin || u.pathname !== '/premium') return '';
+        const q = new URLSearchParams();
+        for (const k of SNAP_PARAMS) {
+            const v = u.searchParams.get(k);
+            if (v) q.set(k, v);
+        }
+        return q.get('to') ? q.toString() : '';
+    } catch {
+        return '';
+    }
+}
+
+function viewOnce(event) {
+    try {
+        const k = `bgen-viewonce:${event}`;
+        if (sessionStorage.getItem(k)) return;
+        sessionStorage.setItem(k, '1');
+    } catch { }
+    track(event);
+}
+
+function padReasons(list) {
+    const rs = (list || []).map((r) => ({ t: String(r?.t || ''), d: String(r?.d || '') })).slice(0, MAX_REASONS);
+    while (rs.length < 3) rs.push({ t: '', d: '' });
+    return rs;
+}
+
+function padVows(list) {
+    const vs = (list || []).map((v) => String(v || '')).slice(0, 3);
+    while (vs.length < 3) vs.push('');
+    return vs;
+}
+
+/**
+ * /premium: the Love Letter Universe. One page, two audiences.
+ *
+ * - Studio (the giver): StudioBar, a live preview behind the seal, the
+ *   editor, the paywall. After paying: the "gift is ready" moment.
+ * - Gift (the recipient, ?key=…): the universe only. Never the bar, the
+ *   editor, a price, a lock or the paywall.
+ *
+ * Integrity: a key only counts once the server confirms it for this
+ * recipient name; ?gift=1 alone never unlocks; stored keys are re-verified
+ * against the current name on every visit; the checkout snapshot is the
+ * built magic link (the giver's real edits).
+ */
+export default function PremiumPage({
+    to,
+    from,
+    message,
+    age,
+    occasion,
+    unlockKey,
+    customReasons,
+    customVows,
+    initialPTheme,
+    initialMusic,
+    initialMusicUrl,
+    initialMusicName,
+    initialRel,
+    initialPhotoUrl,
+    initialPics,
+    giftPreview,
+    initialMode,
+    fromBuilder = false,
+}) {
     const deck = getOccasion(occasion);
-    const [forceGift, setForceGift] = useState(false);
-    // Gift mode = the recipient's eyes only: pure universe, zero studio
-    // chrome (no ribbon, editor, paywall or closer). Magic links (?key=)
-    // always open this way; ?gift=1 previews it. Deliberately no way out
-    // from inside a gift view: recipients must never meet studio tools.
-    // Owners edit at /premium on their own device (snapshot restores it).
-    const giftMode = !!unlockKey || !!giftPreview || forceGift;
+    const { price } = usePrice();
+    const unlockLabel = `Unlock everything for ${price('universe').label}`;
+
+    // ---- Studio content ------------------------------------------------
     const [mode, setMode] = useState(() => (['cinema', 'keepsake'].includes(initialMode) ? initialMode : 'cinema'));
     const [ptheme, setPtheme] = useState(() => (PTHEME_IDS.includes(initialPTheme) ? initialPTheme : 'midnight'));
     const [music, setMusic] = useState(() => {
-        // Premium-exclusive recordings first; every legacy id still plays.
         const ids = [...PREMIUM_TRACKS.map((t) => t.id), ...TRACKS.map((t) => t.id), 'custom'];
         return ids.includes(initialMusic) ? initialMusic : 'beats';
     });
@@ -64,64 +162,58 @@ export default function PremiumPage({ to, from, message, age, occasion, unlockKe
     const [photoUrl, setPhotoUrl] = useState(() => {
         if (initialPhotoUrl) return initialPhotoUrl;
         try {
-            if (typeof window !== 'undefined') {
-                return sessionStorage.getItem('prm_cinema_temp_photo') || null;
-            }
-        } catch { }
-        return null;
-    });
-    // Memory album: up to 12 photos, each a keepsake card in the unlocked album.
-    const [photos, setPhotos] = useState(() =>
-        Array.isArray(initialPics) ? initialPics.filter((p) => typeof p === 'string' && p).slice(0, 12) : []
-    );
-    const [instantQuote, setInstantQuote] = useState(() => message || '');
-    const tone = getTone(rel);
-    // Studio identity: editable on-page (URL params only prefill). Recipients
-    // in gift mode always see the link's values.
-    const [toName, setToName] = useState(to);
-    const [fromName, setFromName] = useState(from);
-    const [ageInput, setAgeInput] = useState(age ? String(age) : '');
-    const effTo = String(toName || '').trim() || to;
-    const effFrom = String(fromName || '').trim() || from;
-    const parsedAge = /^\d{1,3}$/.test(String(ageInput || '').trim()) ? parseInt(String(ageInput || '').trim(), 10) : NaN;
-    const effAge = String(ageInput || '').trim() === '' ? age : Number.isFinite(parsedAge) && parsedAge >= 1 && parsedAge <= 120 ? parsedAge : null;
-    // Lazy init: remembered keys unlock instantly (verified when first saved).
-    // suppressHydrationWarning on <main> covers returning paid visitors.
-    const [unlocked, setUnlocked] = useState(() => {
-        try {
-            if (typeof window === 'undefined') return false;
-            if (unlockKey) return true;
-            if (sessionStorage.getItem(DEVICE_KEY)) return true;
-            return readStoredKeys().length > 0;
-        } catch {
-            return false;
-        }
-    });
-    const [lastKey, setLastKey] = useState(null);
-    const [knownKey] = useState(() => {
-        try {
-            return readStoredKeys()[0] || null;
+            return sessionStorage.getItem('prm_cinema_temp_photo') || null;
         } catch {
             return null;
         }
     });
-    const [receiptIssue, setReceiptIssue] = useState(false);
-    const [copied, setCopied] = useState(false);
-    const [keyError, setKeyError] = useState(false);
-    const [custom, setCustom] = useState(EMPTY_CUSTOM);
+    const [photos, setPhotos] = useState(() => (Array.isArray(initialPics) ? initialPics.filter((p) => typeof p === 'string' && p).slice(0, 12) : []));
+    const [instantQuote, setInstantQuote] = useState(() => message || '');
+    const [toName, setToName] = useState(to);
+    const [fromName, setFromName] = useState(from);
+    const [ageInput, setAgeInput] = useState(age ? String(age) : '');
+    // The editor starts with whatever the link already carries.
+    const [custom, setCustom] = useState(() => ({
+        ...EMPTY_CUSTOM,
+        letter: String(message || ''),
+        reasons: padReasons(customReasons),
+        vows: padVows(customVows),
+    }));
     const [cinemaPlayerOpen, setCinemaPlayerOpen] = useState(false);
-    const keyChecked = useRef(false);
+    const tone = getTone(rel);
+    const effTo = String(toName || '').trim() || to;
+    const effFrom = String(fromName || '').trim() || from;
+    const ageRaw = String(ageInput || '').trim();
+    const parsedAge = /^\d{1,3}$/.test(ageRaw) ? parseInt(ageRaw, 10) : NaN;
+    const effAge = ageRaw === '' ? age : Number.isFinite(parsedAge) && parsedAge >= 1 && parsedAge <= 120 ? parsedAge : null;
+    // Letter precedence: the giver's edit, then the link's message.
+    const effLetter = String(custom.letter || '').trim() || String(message || '').trim();
 
-    // Giver's live edits win; otherwise honour customs arriving via magic link.
-    const editorActive =
-        custom.letter.trim() ||
-        custom.reasons.some((r) => r.t.trim() || r.d.trim()) ||
-        custom.vows.some((v) => v.trim());
-    const effectiveCustom = editorActive
-        ? custom
-        : customReasons?.length || customVows?.length
-            ? { letter: '', reasons: customReasons || [], vows: customVows || [] }
-            : null;
+    // ---- Unlock state ----------------------------------------------------
+    const [keyState, setKeyState] = useState(unlockKey ? 'checking' : 'none'); // checking | ok | offline | bad | none
+    const [studioCheck, setStudioCheck] = useState('idle'); // idle | checking | done
+    const [verifiedKey, setVerifiedKey] = useState(null);
+    // The stored key that verified on mount, and the name it verified for.
+    // Renaming the recipient re-checks it (a legacy key passes for anyone;
+    // a bound key only for its own recipient).
+    const [storedHit, setStoredHit] = useState(null); // { key, okFor, okName }
+    const [sessionKey, setSessionKey] = useState(null);
+    const [sessionUnlock, setSessionUnlock] = useState(null); // { kind: 'test' | 'no-receipt' }
+    const [deviceReceipt, setDeviceReceipt] = useState(null); // 'test' | 'no-receipt' | null
+    const [freshUnlock, setFreshUnlock] = useState(false);
+    const [forceGift, setForceGift] = useState(false);
+    const [banner, setBanner] = useState(null); // { to, href }
+    const [bannerDismissed, setBannerDismissed] = useState(false);
+    const [buyerEmail, setBuyerEmail] = useState('');
+    const keyChecked = useRef(false);
+    const studioChecked = useRef(false);
+
+    const giftKeyLive = !!unlockKey && keyState !== 'bad';
+    const studioUnlocked = !!sessionKey || !!verifiedKey || !!sessionUnlock || !!deviceReceipt;
+    const giftMode = giftKeyLive || ((giftPreview || forceGift) && studioUnlocked);
+    const unlocked = giftKeyLive ? true : studioUnlocked;
+    const linkKey = sessionKey || verifiedKey;
+    const checking = !giftKeyLive && studioCheck === 'checking';
 
     const buildStudioParams = useCallback(
         (key) => {
@@ -130,15 +222,12 @@ export default function PremiumPage({ to, from, message, age, occasion, unlockKe
             p.set('to', effTo);
             p.set('from', effFrom);
             if (effAge) p.set('age', String(effAge));
-            const letter = custom.letter.trim() || message || '';
-            if (letter) p.set('msg', letter);
-            const eff = editorActive
-                ? custom
-                : customReasons?.length || customVows?.length
-                    ? { reasons: customReasons || [], vows: customVows || [] }
-                    : null;
-            const rs = (eff?.reasons || []).filter((r) => r.t || r.d);
-            const vs = (eff?.vows || []).filter((v) => v);
+            if (effLetter) p.set('msg', effLetter.slice(0, 800));
+            const rs = (custom.reasons || [])
+                .filter((r) => (r.t || '').trim() || (r.d || '').trim())
+                .slice(0, MAX_REASONS)
+                .map((r) => ({ t: r.t.trim(), d: r.d.trim() }));
+            const vs = (custom.vows || []).map((v) => (v || '').trim()).filter(Boolean).slice(0, 3);
             if (rs.length) p.set('rs', JSON.stringify(rs));
             if (vs.length) p.set('vs', JSON.stringify(vs));
             if (ptheme !== 'midnight') p.set('theme', ptheme);
@@ -154,7 +243,7 @@ export default function PremiumPage({ to, from, message, age, occasion, unlockKe
             if (key) p.set('key', key);
             return p;
         },
-        [deck.id, effTo, effFrom, effAge, message, custom, editorActive, customReasons, customVows, ptheme, music, musicUrl, musicName, rel, mode, photoUrl, photos]
+        [deck.id, effTo, effFrom, effAge, effLetter, custom, ptheme, music, musicUrl, musicName, rel, mode, photoUrl, photos]
     );
 
     const buildMagicLink = useCallback(
@@ -168,397 +257,376 @@ export default function PremiumPage({ to, from, message, age, occasion, unlockKe
         [buildStudioParams]
     );
 
-    const linkKey = lastKey || knownKey;
-    const magicLink = linkKey && !giftMode ? buildMagicLink(linkKey) : '';
+    const magicLink = linkKey ? buildMagicLink(linkKey) : '';
+    // Checkout snapshot: the built magic link (every current edit, no key).
+    const getSnapshotUrl = useCallback(() => buildMagicLink(''), [buildMagicLink]);
 
-    const handleStartFresh = useCallback((e) => {
-        if (e) e.preventDefault();
-        try {
-            localStorage.removeItem(SNAP_KEY);
-            localStorage.removeItem(KEYS_KEY);
-            sessionStorage.removeItem(DEVICE_KEY);
-        } catch { }
-        window.location.href = '/premium';
-    }, []);
-
-    // Snapshot the paid universe
-    // Storage-only effect, no setState.
-    const canSnapshot = !!(lastKey || (knownKey && unlocked));
-    const effectiveKey = lastKey || knownKey || '';
-    const snapString = canSnapshot ? JSON.stringify(Object.fromEntries(buildStudioParams(effectiveKey))) : '';
+    // ---- Mount: view event, ?fresh, the returning-payer banner ------------
     useEffect(() => {
-        if (!snapString) return;
+        viewOnce('premium_view');
+        let q;
         try {
-            localStorage.setItem(SNAP_KEY, snapString);
-        } catch { }
-    }, [snapString]);
-
-    // Bare /premium + snapshot on this device = returning payer. Restore
-    // their universe with a clean reload (server renders it, no hacks).
-    // ?fresh=1 clears the snapshot for starting a brand-new gift.
-    useEffect(() => {
+            q = new URLSearchParams(window.location.search);
+        } catch {
+            return;
+        }
+        if (q.get('fresh')) {
+            // A clean studio. Stored keys and the snapshot stay (links you
+            // already paid for keep working; the banner just stays out of
+            // the way for this visit).
+            try {
+                window.history.replaceState(null, '', '/premium');
+            } catch { }
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setBannerDismissed(true);
+            return;
+        }
+        if (q.get('key') || SNAP_PARAMS.some((k) => q.get(k))) return;
         try {
-            const q = new URLSearchParams(window.location.search);
-            if (q.get('fresh')) {
-                // Full reset for a brand-new gift: forget snapshot AND remembered
-                // keys/session, so the studio returns to locked demo and can be
-                // paid for again. (Paid magic links keep working independently.)
-                try {
-                    localStorage.removeItem(SNAP_KEY);
-                    localStorage.removeItem(KEYS_KEY);
-                    sessionStorage.removeItem(DEVICE_KEY);
-                } catch { }
-                window.location.replace('/premium');
-                return;
-            }
-            if (SNAP_PARAMS.concat('key').some((k) => q.get(k))) return;
-            const raw = localStorage.getItem(SNAP_KEY);
-            if (!raw) return;
-            const obj = JSON.parse(raw);
+            const obj = JSON.parse(localStorage.getItem(SNAP_KEY) || 'null');
+            if (!obj || typeof obj !== 'object' || !obj.to) return;
             const clean = new URLSearchParams();
             for (const k of SNAP_PARAMS) {
-                const v = obj?.[k];
+                const v = obj[k];
                 if (typeof v === 'string' && v) clean.set(k, v);
             }
-            const savedKey = obj?.key || readStoredKeys()[0];
-            if (savedKey && !clean.has('key')) {
-                clean.set('key', savedKey);
-            }
-            if ([...clean].length === 0) return;
-            window.location.replace(`/premium?${clean.toString()}`);
+            setBanner({ to: String(obj.to).slice(0, 40), href: `/premium?${clean.toString()}` });
         } catch { }
     }, []);
 
-    // URL magic link (?key=): verify once, then remember the key on this device.
+    // ---- Gift link (?key=): verify for THIS recipient, then remember it ----
     useEffect(() => {
         if (keyChecked.current || !unlockKey) return;
         keyChecked.current = true;
-
-        // Persist key and snapshot immediately
-        try {
-            const keys = readStoredKeys();
-            if (!keys.includes(unlockKey)) {
-                localStorage.setItem(KEYS_KEY, JSON.stringify([...keys, unlockKey]));
-            }
-            sessionStorage.setItem(DEVICE_KEY, '1');
-            const q = new URLSearchParams(window.location.search);
-            const clean = {};
-            for (const k of SNAP_PARAMS) {
-                const v = q.get(k);
-                if (v) clean[k] = v;
-            }
-            clean.key = unlockKey;
-            localStorage.setItem(SNAP_KEY, JSON.stringify(clean));
-        } catch { }
-
         (async () => {
-            try {
-                const r = await fetch('/api/premium/verify', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ provider: 'key', key: unlockKey }),
-                });
-                const d = await r.json().catch(() => ({}));
-                if (d.success) {
-                    setUnlocked(true);
-                    setKeyError(false);
-                    celebrate();
-                } else {
-                    setKeyError(true);
-                    setUnlocked(false);
-                }
-            } catch {
-                // Offline fallback: keep valid key unlocked
+            const result = await checkKey(unlockKey, to);
+            if (result === 'ok' || result === 'offline') {
+                rememberKey(unlockKey);
+                setKeyState(result);
+            } else {
+                setKeyState('bad');
             }
         })();
-    }, [unlockKey]);
+    }, [unlockKey, to]);
 
-    const scrollToPaywall = useCallback(() => {
-        try { document.getElementById('prm-paywall')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { }
-    }, []);
+    // ---- Studio: re-verify up to 5 stored keys against the current name ----
+    useEffect(() => {
+        if (studioChecked.current) return;
+        if (unlockKey && keyState !== 'bad') return;
+        studioChecked.current = true;
+        const norm = normName(to);
+        try {
+            const dev = sessionStorage.getItem(DEVICE_KEY) || '';
+            const [kind, ...rest] = dev.split(':');
+            if ((kind === 'test' || kind === 'no-receipt') && rest.join(':') === norm) {
+                // eslint-disable-next-line react-hooks/set-state-in-effect
+                setDeviceReceipt(kind);
+            }
+        } catch { }
+        const keys = readStoredKeys().slice(-MAX_KEY_CHECKS).reverse();
+        if (!keys.length) return;
+        setStudioCheck('checking');
+        const started = Date.now();
+        Promise.all(keys.map((k) => checkKey(k, to))).then((results) => {
+            const idx = results.indexOf('ok');
+            const wait = Math.max(0, CHECK_MIN_MS - (Date.now() - started));
+            setTimeout(() => {
+                setVerifiedKey(idx >= 0 ? keys[idx] : null);
+                if (idx >= 0) setStoredHit({ key: keys[idx], okFor: norm, okName: to });
+                setStudioCheck('done');
+            }, wait);
+        });
+    }, [unlockKey, keyState, to]);
 
-    // Locker CTA lands on the editor, not the cash register: names and words
-    // first, payment after they have seen what they are buying.
-    const scrollToCustomize = useCallback(() => {
-        try { document.getElementById('prm-customize')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { }
+    // Live binding: when the giver renames the recipient, re-verify the
+    // stored key for the new name (debounced) instead of trusting it blindly.
+    useEffect(() => {
+        if (!storedHit || sessionKey) return undefined;
+        const norm = normName(effTo);
+        if (norm === storedHit.okFor) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setVerifiedKey((v) => (v === storedHit.key ? v : storedHit.key));
+            return undefined;
+        }
+        let cancelled = false;
+        const t = setTimeout(async () => {
+            const r = await checkKey(storedHit.key, effTo);
+            if (cancelled) return;
+            if (r === 'ok') setStoredHit({ ...storedHit, okFor: norm, okName: effTo });
+            else setVerifiedKey(null);
+        }, 700);
+        return () => {
+            cancelled = true;
+            clearTimeout(t);
+        };
+        // verifiedKey is deliberately not a dependency: clearing it after a
+        // failed check must not schedule the same check again.
+    }, [effTo, storedHit, sessionKey]);
+
+    useEffect(() => {
+        if (!unlocked || giftKeyLive) return;
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setBuyerEmail(loadBuyerContact().email || '');
+    }, [unlocked, giftKeyLive]);
+
+    // Remember the paid universe on this device (params only, never a key),
+    // so a bare /premium can offer "Continue your universe".
+    const snapString = linkKey && !giftKeyLive ? JSON.stringify(Object.fromEntries(buildStudioParams(''))) : '';
+    // A bare /premium visit shows the default names. A legacy key (valid for
+    // any name) unlocks it too, but that must not overwrite the universe the
+    // giver actually saved until they change something here.
+    const [bareVisit] = useState(() => {
+        try {
+            const q = new URLSearchParams(window.location.search);
+            return !q.get('key') && !SNAP_PARAMS.some((k) => q.get(k));
+        } catch {
+            return false;
+        }
+    });
+    const firstSnap = useRef(null);
+    useEffect(() => {
+        if (!snapString) return;
+        if (firstSnap.current === null) firstSnap.current = snapString;
+        if (bareVisit && !sessionKey && snapString === firstSnap.current) return;
+        try {
+            localStorage.setItem(SNAP_KEY, snapString);
+        } catch { }
+    }, [snapString, bareVisit, sessionKey]);
+
+    const scrollToId = useCallback((id) => {
+        try {
+            document.getElementById(id)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+        } catch { }
     }, []);
+    const scrollToPaywall = useCallback(() => scrollToId('prm-paywall'), [scrollToId]);
+    const scrollToCustomize = useCallback(() => scrollToId('prm-customize'), [scrollToId]);
 
     const handleUnlocked = useCallback(
-        ({ testMode, unlockKey: key, receiptKept = true } = {}) => {
-            try { sessionStorage.setItem(DEVICE_KEY, '1'); } catch { }
+        ({ testMode, unlockKey: key, receiptKept = true, snapshotUrl = null } = {}) => {
+            const norm = normName(effTo);
+            const current = buildStudioParams('').toString();
             if (key) {
-                const keys = readStoredKeys();
-                if (!keys.includes(key)) {
-                    try { localStorage.setItem(KEYS_KEY, JSON.stringify([...keys, key])); } catch { }
+                rememberKey(key);
+                // A recovered order (the tab died during the UPI switch, or the
+                // recovery email) can land on a page without the giver's edits,
+                // or with other names. Reopen the universe exactly as it was
+                // paid for: the stored key re-verifies there for the bound name.
+                const paidFor = snapshotQuery(snapshotUrl);
+                if (paidFor && paidFor !== current) {
+                    try {
+                        window.location.replace(`/premium?${paidFor}`);
+                        return;
+                    } catch { }
                 }
-                setLastKey(key);
-                try {
-                    const magicUrl = buildMagicLink(key);
-                    if (magicUrl) {
-                        window.history.replaceState({ unlocked: true }, '', magicUrl);
-                    }
-                    const p = buildStudioParams(key);
-                    const clean = {};
-                    for (const [k, v] of p.entries()) {
-                        clean[k] = v;
-                    }
-                    clean.key = key;
-                    localStorage.setItem(SNAP_KEY, JSON.stringify(clean));
-                } catch { }
-            } else if (!testMode && receiptKept === false) {
-                // Real money moved but our receipt did not persist: the payer
-                // is unlocked here, but must hear it straight + get a path.
-                setReceiptIssue(true);
             }
-            setUnlocked(true);
-            celebrate();
-            // Paid moment: land them exactly on the magic link (or the honest
-            // notice when no link could be minted). Test unlocks continue in.
-            setTimeout(() => {
-                try { document.getElementById(key || receiptKept === false ? 'prm-magiclink' : 'prm-letter')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { }
-            }, key ? 650 : 450);
+            // The giver's own URL becomes the current studio URL (never a key),
+            // so a reload keeps editing the same universe for the same name.
+            try {
+                window.history.replaceState({ unlocked: true }, '', `/premium?${current}`);
+            } catch { }
+            if (key) {
+                setSessionKey(key);
+                // The key is bound to the name at checkout. If this page shows
+                // another name (and no snapshot could restore it), never hand
+                // out a link that cannot open: the receipt email carries the
+                // right one, and a human can resend it.
+                checkKey(key, effTo).then((r) => {
+                    if (r !== 'bad') return;
+                    setSessionKey((k) => (k === key ? null : k));
+                    setSessionUnlock({ kind: 'elsewhere' });
+                });
+            } else if (testMode) {
+                setSessionUnlock({ kind: 'test' });
+                try { sessionStorage.setItem(DEVICE_KEY, `test:${norm}`); } catch { }
+            } else if (receiptKept === false) {
+                // Real money moved but the receipt did not persist: unlocked
+                // here, told straight, and given a human to message.
+                setSessionUnlock({ kind: 'no-receipt' });
+                try { sessionStorage.setItem(DEVICE_KEY, `no-receipt:${norm}`); } catch { }
+            } else {
+                setSessionUnlock({ kind: 'test' });
+            }
+            setFreshUnlock(true);
+            setTimeout(() => scrollToId('prm-magiclink'), 120);
         },
-        [buildMagicLink]
+        [buildStudioParams, effTo, scrollToId]
     );
 
-    const copyMagicLink = async () => {
-        if (!magicLink) return;
-        try {
-            await navigator.clipboard.writeText(magicLink);
-        } catch {
-            try {
-                const ta = document.createElement('textarea');
-                ta.value = magicLink;
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
-            } catch { }
-        }
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-    };
-
-    const whatsappHref = magicLink
-        ? `https://wa.me/?text=${encodeURIComponent(`I made you something special. Open it when you are alone and can smile freely:\n${magicLink}`)}`
-        : '';
-
-    // Payer-only preview: see the universe exactly as the recipient will.
-    // A history entry is pushed so the browser BACK button exits the preview
-    // instead of dumping the giver out of the site mid-purchase.
+    // Payer-only preview: the universe exactly as the recipient sees it. A
+    // history entry makes the BACK button exit the preview, not the site.
     const previewAsRecipient = () => {
         try {
             window.history.pushState({ prmPreview: true }, '');
         } catch { }
+        // The sealing moment plays once; coming back from the preview is calm.
+        setFreshUnlock(false);
         setForceGift(true);
         setTimeout(() => {
-            try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { }
-        }, 80);
+            try {
+                window.scrollTo({ top: 0, behavior: 'auto' });
+            } catch { }
+        }, 40);
     };
     const exitPreview = () => {
         setForceGift(false);
-        setTimeout(() => {
-            try { document.getElementById('prm-magiclink')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { }
-        }, 80);
+        setTimeout(() => scrollToId('prm-magiclink'), 80);
     };
-
-    // Browser back inside the preview returns to the studio, not off-site.
-    // Event-handler setState only — no effect-lint concerns.
     useEffect(() => {
-        const onPopState = () => setForceGift(false);
+        const onPopState = () => {
+            setForceGift(false);
+            setTimeout(() => scrollToId('prm-magiclink'), 80);
+        };
         window.addEventListener('popstate', onPopState);
         return () => window.removeEventListener('popstate', onPopState);
-    }, []);
-    // Occasion pills carry the ENTIRE studio state, so switching vibes never
-    // drops names, words, look, music or relationship (reload-safe too).
-    const studioHref = (occId) => {
-        try {
-            const p = buildStudioParams('');
-            p.set('occasion', occId);
-            return `/premium?${p.toString()}`;
-        } catch {
-            return `/premium?occasion=${occId}`;
-        }
-    };
+    }, [scrollToId]);
+
+    const changeMode = useCallback(
+        (m) => {
+            if (!m || m === mode) return;
+            setMode(m);
+            track('mode_switch');
+        },
+        [mode]
+    );
+
+    // Occasion links carry the ENTIRE studio state (reload-safe).
+    const studioHref = useCallback(
+        (occId) => {
+            try {
+                const p = buildStudioParams('');
+                p.set('occasion', occId);
+                return `/premium?${p.toString()}`;
+            } catch {
+                return `/premium?occasion=${occId}`;
+            }
+        },
+        [buildStudioParams]
+    );
+
+    const readyState = sessionUnlock?.kind === 'no-receipt' || (!linkKey && deviceReceipt === 'no-receipt')
+        ? 'no-receipt'
+        : linkKey
+            ? 'paid'
+            : sessionUnlock?.kind === 'elsewhere'
+                ? 'elsewhere'
+                : 'test';
+
+    const reasonsCount = (custom.reasons || []).filter((r) => (r.t || '').trim() || (r.d || '').trim()).length;
+    const vowsCount = (custom.vows || []).filter((v) => (v || '').trim()).length;
+    const dedication = instantQuote || effLetter;
+    const keepsakeTheme = paletteFor(ptheme);
+    const keepsakeProps = useMemo(
+        () => ({ photoUrl: photoUrl || photos[0] || null, dedication, occasionLabel: deck.heroKicker, theme: keepsakeTheme }),
+        [photoUrl, photos, dedication, deck.heroKicker, keepsakeTheme]
+    );
 
     return (
-        <main className="min-h-screen bg-[#070412] text-[#f6f1e7]" data-ptheme={ptheme} suppressHydrationWarning>
+        <main className="prm-main" data-ptheme={ptheme} suppressHydrationWarning>
             <CursorGlow />
-            {forceGift && (lastKey || knownKey) && (
+
+            {forceGift && studioUnlocked ? (
                 <button
                     type="button"
-                    onClick={exitPreview}
-                    className="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-50 inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 text-xs font-extrabold text-white shadow-2xl transition-all max-w-[calc(100vw-2rem)]"
+                    onClick={() => {
+                        try {
+                            window.history.back();
+                        } catch {
+                            exitPreview();
+                        }
+                    }}
+                    className="press fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 z-50 inline-flex min-h-[44px] -translate-x-1/2 items-center gap-2 rounded-full border border-velvet-line bg-velvet-2 px-5 text-[15px] font-semibold text-velvet-ink shadow-[0_18px_40px_-16px_rgba(0,0,0,0.9)]"
                 >
-                    ← Back to your magic link
+                    <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+                    Back to your studio
                 </button>
-            )}
-            {/* Studio ribbon (givers only — recipients never see this) */}
-            {!giftMode && (
-                <div className="sticky top-0 z-40 border-b border-[rgba(242,193,78,0.25)] bg-[rgba(7,4,18,0.85)] backdrop-blur-md">
-                    <div className="max-w-5xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs sm:text-sm">
-                        {fromBuilder && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (typeof window !== 'undefined' && window.history.length > 1) {
-                                        window.history.back();
-                                    } else {
-                                        window.location.href = '/#create';
-                                    }
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f2c14e]/15 hover:bg-[#f2c14e]/25 text-[#f7dc9a] border border-[#f2c14e]/40 font-bold text-xs transition-colors cursor-pointer mr-auto sm:mr-0"
-                                title="Return to the card generator"
-                            >
-                                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Back to card editor</span>
-                            </button>
-                        )}
-                        <span className="inline-flex items-center gap-1.5">
-                            <Crown className="w-4 h-4 text-[#f2c14e] shrink-0" aria-hidden="true" />
-                            <span className="text-[#cfc4e8]">
-                                <strong className="text-[#f7dc9a]">Premium studio.</strong>{' '}
-                                <span className="hidden sm:inline">
-                                    {unlocked ? 'Card unlocked — all updates sync live. ' : 'Names first, then words, then unlock. '}
-                                </span>
-                                <span className="inline-flex items-center gap-3">
-                                    <button type="button" onClick={scrollToCustomize} className="underline decoration-dotted underline-offset-4 hover:text-white inline-flex items-center gap-1">
-                                        <PencilLine className="w-3.5 h-3.5" aria-hidden="true" /> Start below
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={handleStartFresh}
-                                        title="Forget this device's saved universe and start over"
-                                        className="underline decoration-dotted underline-offset-4 hover:text-white cursor-pointer"
-                                    >
-                                        Start fresh
-                                    </button>
-                                </span>
-                            </span>
-                        </span>
-                        <span className="inline-flex flex-wrap items-center justify-center gap-1.5" role="group" aria-label="Pick mode and occasion">
-                            <div className="inline-flex items-center p-0.5 rounded-full bg-black/50 border border-white/15">
-                                <button
-                                    type="button"
-                                    onClick={() => setMode('cinema')}
-                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold transition-all cursor-pointer ${mode === 'cinema'
-                                            ? 'bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] shadow-sm'
-                                            : 'text-[#b9aed4] hover:text-white'
-                                        }`}
-                                >
-                                    ⚡ Instant Cinema
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setMode('keepsake')}
-                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold transition-all cursor-pointer ${mode === 'keepsake'
-                                            ? 'bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] shadow-sm'
-                                            : 'text-[#b9aed4] hover:text-white'
-                                        }`}
-                                >
-                                    👑 Keepsake (Full Story)
-                                </button>
-                            </div>
-                            {OCCASION_IDS.map((id) => (
-                                <Link
-                                    key={id}
-                                    href={studioHref(id)}
-                                    aria-current={deck.id === id ? 'true' : undefined}
-                                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition-colors ${deck.id === id ? 'bg-[#f2c14e] text-[#241031]' : 'text-[#b9aed4] hover:text-white border border-white/15'}`}
-                                >
-                                    {getOccasion(id).label}
-                                </Link>
-                            ))}
-                        </span>
-                    </div>
-                </div>
-            )}
+            ) : null}
 
-            {keyError && (
-                <p role="alert" className="max-w-xl mx-auto mt-4 px-4 text-center text-xs font-semibold text-[#fda4af]">
-                    That link did not unlock anything. It may be mistyped. The preview below is still free.
-                    Paid already? WhatsApp us your payment ID (link below) and we will fix it.
-                </p>
-            )}
+            {!giftMode ? (
+                <StudioBar
+                    mode={mode}
+                    onModeChange={changeMode}
+                    occasionId={deck.id}
+                    occasionHref={studioHref}
+                    unlocked={unlocked}
+                    checking={checking}
+                    fromBuilder={fromBuilder}
+                    onEdit={scrollToCustomize}
+                />
+            ) : null}
 
-            {/* Fresh-purchase magic link: lands in view right after paying */}
-            {receiptIssue && !magicLink && (
-                <div id="prm-magiclink" className="max-w-2xl mx-auto px-4 mt-6 scroll-mt-24">
-                    <div className="rounded-2xl border border-amber-400/50 bg-amber-400/[0.07] p-5 text-center">
-                        <p className="font-extrabold text-[#f7dc9a] mb-1">You are unlocked on this device. One honest note.</p>
-                        <p className="text-xs text-[#b9aed4] mb-4 leading-relaxed">
-                            Your payment went through, but our receipt book hiccuped, so we could not
-                            mint your permanent shareable link yet. Nothing is lost. Message us your
-                            payment ID on WhatsApp and we will send your link within a day.
+            {!giftMode && banner && !bannerDismissed ? (
+                <div className="mx-auto mt-4 max-w-2xl px-4" role="region" aria-label="Your saved universe">
+                    <div className="flex items-center gap-3 rounded-2xl border border-velvet-line bg-velvet-2 py-2 pl-4 pr-1.5">
+                        <p className="min-w-0 flex-1 text-[15px] text-velvet-ink">
+                            <Link href={banner.href} prefetch={false} className="inline-flex min-h-[44px] items-center gap-1.5 font-semibold underline decoration-velvet-muted/60 underline-offset-4 hover:decoration-velvet-ink">
+                                {`Continue your universe for ${banner.to}`}
+                                <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                            </Link>
                         </p>
-                        <SupportCard compact />
+                        <button
+                            type="button"
+                            onClick={() => setBannerDismissed(true)}
+                            className="press inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-velvet-muted hover:text-velvet-ink"
+                        >
+                            <X size={16} strokeWidth={1.75} aria-hidden="true" />
+                            Start a new one
+                        </button>
                     </div>
                 </div>
-            )}
-            {magicLink && !giftMode && (
-                <div id="prm-magiclink" className="max-w-2xl mx-auto px-4 mt-6 scroll-mt-24">
-                    <div className="rounded-2xl border border-[rgba(242,193,78,0.5)] bg-[rgba(242,193,78,0.08)] p-5 text-center">
-                        <p className="font-extrabold text-[#f7dc9a] mb-1">{lastKey ? `🎉 Universe unlocked. Now send it to ${effTo}!` : '🔗 Your magic link. Still yours.'}</p>
-                        <p className="text-xs text-[#b9aed4] mb-4">{lastKey ? 'This magic link opens the full experience on any device. No account, no expiry. Send it before you forget.' : 'Opens the full experience on any device. No account, no expiry.'}</p>
-                        <div className="flex flex-col sm:flex-row gap-2">
-                            <code className="flex-1 min-w-0 truncate rounded-xl bg-black/40 border border-white/10 px-3 py-2.5 text-[11px] text-left text-[#e9e2f5]">{magicLink}</code>
-                            <div className="grid grid-cols-2 sm:flex gap-2 shrink-0">
-                                <button
-                                    type="button"
-                                    onClick={copyMagicLink}
-                                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] text-sm font-extrabold hover:opacity-95 transition-opacity"
-                                >
-                                    {copied ? <Check className="w-4 h-4" aria-hidden="true" /> : <Link2 className="w-4 h-4" aria-hidden="true" />}
-                                    {copied ? 'Copied!' : 'Copy link'}
-                                </button>
-                                <a
-                                    href={whatsappHref}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#25D366] text-white text-sm font-extrabold hover:brightness-105 transition-all"
-                                    aria-label={`Send the magic link to ${effTo} on WhatsApp`}
-                                >
-                                    <Send className="w-4 h-4" aria-hidden="true" /> WhatsApp
-                                </a>
-                                <button
-                                    type="button"
-                                    onClick={previewAsRecipient}
-                                    className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl border border-white/20 text-white text-sm font-extrabold hover:bg-white/10 transition-all cursor-pointer"
-                                >
-                                    <span aria-hidden="true">👁</span> Open recipient view
-                                </button>
-                            </div>
-                        </div>
-                        <div className="mt-3">
-                            <SupportCard compact />
-                        </div>
+            ) : null}
+
+            {keyState === 'bad' ? (
+                <div className="mx-auto mt-4 max-w-2xl px-4" role="alert">
+                    <div className="rounded-2xl border border-danger/50 bg-velvet-2 p-4">
+                        <p className="text-[15px] font-semibold text-velvet-ink">That link did not unlock anything.</p>
+                        <p className="mt-1 text-sm leading-relaxed text-velvet-muted">
+                            It may be mistyped, or it was made for someone else. The preview below is still free. Paid already? Message us your payment ID (details further down) and we will fix it.
+                        </p>
                     </div>
                 </div>
-            )}
+            ) : null}
+
+            {!giftMode && unlocked ? (
+                <GiftReadyPanel
+                    to={effTo}
+                    from={effFrom}
+                    link={magicLink}
+                    state={readyState}
+                    fresh={freshUnlock}
+                    buyerEmail={buyerEmail}
+                    keepsake={keepsakeProps}
+                    onPreview={previewAsRecipient}
+                />
+            ) : null}
 
             <PremiumExperience
-                to={effTo}
-                from={effFrom}
+                key={giftMode ? 'gift' : 'studio'}
+                to={giftKeyLive ? to : effTo}
+                from={giftKeyLive ? from : effFrom}
                 message={message}
+                letter={effLetter}
                 age={effAge}
                 deck={deck}
-                custom={effectiveCustom}
+                custom={custom}
                 tone={tone}
-                unlocked={unlocked || giftMode}
+                unlocked={unlocked}
                 giftMode={giftMode}
+                trackGiftOpen={giftKeyLive}
                 photoUrl={photoUrl}
                 photos={photos}
                 mode={mode}
                 ptheme={ptheme}
                 rel={rel}
-                customDedication={instantQuote || message}
+                customDedication={dedication}
                 cinemaOpen={cinemaPlayerOpen}
                 onCinemaToggle={setCinemaPlayerOpen}
-                onUnlockRequest={scrollToCustomize}
+                onUnlockRequest={scrollToPaywall}
+                onEditRequest={scrollToCustomize}
+                unlockLabel={unlockLabel}
                 audioSlot={<AudioPlayer track={music} src={getTrackSrc(music, musicUrl) || '/happy-birthday.mp3'} customName={music === 'custom' ? musicName : null} />}
             />
 
-            {!giftMode && (
+            {!giftMode ? (
                 <CustomizePanel
                     deck={deck}
                     to={effTo}
@@ -571,13 +639,8 @@ export default function PremiumPage({ to, from, message, age, occasion, unlockKe
                     musicUrl={musicUrl}
                     musicName={musicName}
                     onCustomMusicChange={(item) => {
-                        if (item) {
-                            setMusicUrl(item.url);
-                            setMusicName(item.name);
-                        } else {
-                            setMusicUrl('');
-                            setMusicName('');
-                        }
+                        setMusicUrl(item ? item.url : '');
+                        setMusicName(item ? item.name : '');
                     }}
                     rel={rel}
                     onRelChange={setRel}
@@ -590,7 +653,7 @@ export default function PremiumPage({ to, from, message, age, occasion, unlockKe
                     showContinue={!unlocked}
                     onContinue={scrollToPaywall}
                     mode={mode}
-                    onModeChange={setMode}
+                    onModeChange={changeMode}
                     photoUrl={photoUrl}
                     onPhotoChange={setPhotoUrl}
                     photos={photos}
@@ -598,47 +661,83 @@ export default function PremiumPage({ to, from, message, age, occasion, unlockKe
                     instantQuote={instantQuote}
                     onInstantQuoteChange={setInstantQuote}
                     onWatchCinema={() => setCinemaPlayerOpen(true)}
+                    lockTo={!!sessionKey || (!!sessionUnlock && sessionUnlock.kind !== 'elsewhere') || !!deviceReceipt}
                 />
-            )}
+            ) : null}
 
-            {!unlocked && !giftMode && <Paywall onUnlocked={handleUnlocked} recipientName={effTo} />}
+            {!giftMode && !unlocked && storedHit && !verifiedKey ? (
+                <p className="mx-auto mt-10 max-w-xl px-5 text-center text-[15px] leading-relaxed text-velvet-muted" role="status">
+                    {`Your saved unlock is made for ${storedHit.okName}. Change the name back to use it, or unlock this one.`}
+                </p>
+            ) : null}
 
-            {!unlocked && !giftMode && (
-                <div className="max-w-xl mx-auto px-5 sm:px-8 pb-4">
+            {!giftMode && !unlocked ? (
+                checking ? (
+                    <section id="prm-paywall" className="px-5 py-20 sm:px-8" aria-busy="true">
+                        <div className="room-velvet skeleton-sheen mx-auto max-w-5xl space-y-4 rounded-card p-6">
+                            <p className="text-[15px] font-medium text-velvet-ink" role="status">Checking your unlock…</p>
+                            <Skeleton className="h-10 w-2/3 rounded-xl" />
+                            <Skeleton className="h-40 w-full rounded-2xl" />
+                            <Skeleton className="h-14 w-full rounded-full" />
+                        </div>
+                    </section>
+                ) : (
+                    <Paywall
+                        onUnlocked={handleUnlocked}
+                        recipientName={effTo}
+                        fromName={effFrom}
+                        getSnapshotUrl={getSnapshotUrl}
+                        letterWritten={!!effLetter}
+                        reasonsCount={reasonsCount}
+                        vowsCount={vowsCount}
+                        photosCount={photos.length}
+                        photoUrl={photoUrl || photos[0] || null}
+                        dedication={dedication}
+                        occasionLabel={deck.heroKicker}
+                        keepsakeTheme={keepsakeTheme}
+                    />
+                )
+            ) : null}
+
+            {!giftMode && !unlocked ? (
+                <div className="mx-auto max-w-xl px-5 pb-6 sm:px-8">
                     <SupportCard />
                 </div>
-            )}
+            ) : null}
 
-            {/* Giver-facing closer (recipients never see the sales pitch) */}
-            {!giftMode && (
-                <section className="relative px-5 sm:px-8 pb-24 pt-4" aria-label="How premium works">
-                    <div className="max-w-3xl mx-auto text-center">
+            {/* Giver-facing closer (recipients never see the sales pitch). */}
+            {!giftMode ? (
+                <section className="relative px-5 pb-28 pt-10 sm:px-8" aria-labelledby="prm-how-title">
+                    <div className="mx-auto max-w-3xl">
                         <div className="prm-divider mb-14" aria-hidden="true" />
-                        <Reveal><p className="prm-eyebrow mb-6">✦ How gifting premium works ✦</p></Reveal>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-left">
-                            {[
-                                { n: '1', t: 'Preview the magic', d: 'Unseal the envelope above. Feel exactly what they will feel in the first ten seconds.' },
-                                { n: '2', t: 'Make it theirs, then unlock', d: 'Add names, write it in your words, pick the look and music. ₹99 / $1, one payment, no account.' },
-                                { n: '3', t: 'Send the magic link', d: 'You get a private link that opens everything on any device. Then wait for the voice note. There is always a voice note.' },
-                            ].map((s, i) => (
-                                <Reveal key={s.t} delay={i * 120}>
-                                    <div className="prm-card rounded-2xl p-6 h-full">
-                                        <p className="prm-serif text-4xl font-extrabold prm-gold-text" aria-hidden="true">{s.n}</p>
-                                        <h3 className="font-bold text-[#f7dc9a] mt-2 mb-1.5">{s.t}</h3>
-                                        <p className="text-sm leading-relaxed text-[#b9aed4]">{s.d}</p>
-                                    </div>
-                                </Reveal>
-                            ))}
+                        <div className="grid gap-8 md:grid-cols-[0.8fr_1.2fr] md:gap-12">
+                            <div>
+                                <p className="eyebrow-velvet">How it works</p>
+                                <h2 id="prm-how-title" className="mt-3 font-display text-display-m text-velvet-ink">
+                                    A text is forgotten in an hour. This is not.
+                                </h2>
+                            </div>
+                            <ol className="space-y-6">
+                                {[
+                                    { t: 'Preview it like they will', d: 'Break the seal above. Feel the first ten seconds exactly as they will.' },
+                                    { t: 'Make it theirs, then unlock', d: `Names, your words, photos, the look and the sound. ${price('universe').label} once, no account.` },
+                                    { t: 'Send one private link', d: 'It opens the whole universe on any phone, and it never expires. Then wait for their reply.' },
+                                ].map((s, i) => (
+                                    <li key={s.t} className="flex gap-4">
+                                        <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-velvet-line font-display text-sm font-semibold tabular-nums text-gold-300" aria-hidden="true">
+                                            {i + 1}
+                                        </span>
+                                        <div>
+                                            <h3 className="text-[17px] font-semibold text-velvet-ink">{s.t}</h3>
+                                            <p className="mt-1 text-[15px] leading-relaxed text-velvet-muted">{s.d}</p>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ol>
                         </div>
-                        <Reveal delay={150}>
-                            <p className="prm-lead text-sm mt-10 max-w-xl mx-auto">
-                                A quick text is forgotten in an hour.
-                                This costs less than chai for two, and feels like a personal keepsake they will revisit for years.
-                            </p>
-                        </Reveal>
                     </div>
                 </section>
-            )}
+            ) : null}
         </main>
     );
 }

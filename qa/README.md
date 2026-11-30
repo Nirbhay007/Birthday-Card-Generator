@@ -9,6 +9,8 @@ npm run qa
 That command:
 
 1. Starts Postgres 16 in Docker on `127.0.0.1:5433` (data is ephemeral).
+   If something already listens on that port, Docker is skipped (see
+   "Without Docker" below).
 2. Regenerates the Prisma client against the local database.
 3. Starts Next dev on `127.0.0.1:3100` with `NEXT_DIST_DIR=.next-qa`.
 4. Pushes the schema, wipes the QA tables, and runs the Playwright suite,
@@ -21,6 +23,35 @@ the QA database URL and blanks `R2_*`, `RESEND_API_KEY`, and
 the real test-mode checkout runs by default. Live keys are ignored and rejected
 under explicit opt-in. It refuses to run against a non-local DB host unless
 `QA_ALLOW_REMOTE=1` is set for a dedicated QA database.
+
+## Without Docker
+
+`npm run qa` checks the QA database port first. When anything already accepts
+connections on `127.0.0.1:5433` it uses that and skips Docker; otherwise it
+starts the Docker container. Overrides:
+
+| Env | Effect |
+| --- | --- |
+| `QA_SKIP_DOCKER=1` | Never touch Docker; assume the database is reachable |
+| `QA_FORCE_DOCKER=1` | Always run `docker compose up` (old behaviour) |
+| `QA_DATABASE_URL=...` | Use another *local* Postgres (still wiped every run) |
+
+Any local Postgres works. With no Postgres installed at all, an in-memory
+PGlite socket server is enough (it accepts any user/password/database):
+
+```bash
+# once, outside the repo (it is not a project dependency)
+mkdir -p /tmp/qa-pg && cd /tmp/qa-pg && npm init -y && npm i @electric-sql/pglite @electric-sql/pglite-socket
+./node_modules/.bin/pglite-server --db=memory:// --port=5433 --max-connections=40
+# then, in the repo
+npm run qa
+```
+
+PGlite runs every connection on one backend, so named prepared statements
+from different Prisma clients would collide (`prepared statement "s0" already
+exists`). The default QA URL therefore carries `pgbouncer=true`, which makes
+Prisma use unnamed statements; it is harmless on the Docker Postgres. Restart
+the PGlite server if an older run (without that flag) left statements behind.
 
 ## Useful commands
 
@@ -59,7 +90,27 @@ npx playwright test e2e/share-tracking.spec.js
   universe checkout in test mode, and a seeded paid magic link.
 - API contracts: create/edit auth, view/love/share endpoints, stats auth,
   support tracking, and cleanup retention.
-- Analytics CLI JSON: event-time shares, channel/source rows, legacy counter.
+- Analytics CLI JSON: event-time shares, channel/source rows, legacy counter,
+  the `monetization` section (paid orders by tier × currency, ladder funnels),
+  and a clear message (exit 1, nothing on stdout) when there is no database.
+- Pricing ladder (`pricing.spec.js`): SSR prices from `src/lib/pricing.js`, no
+  fake ratings / "% OFF" / strike-through MRP, plan order on phone and desktop,
+  the feature matrix, plan-intent CTAs, legal pages in the sitemap.
+- Premiere (`premiere.spec.js`): step-3 midnight switch, secret gift and a real
+  voice note (fake mic), test-mode Premiere purchase, sealed countdown (HTML
+  and API), reveal after midnight, candles, secret gift, the owner's open
+  receipt, pay-the-difference upgrades and `already_included`.
+- Entitlements API (`entitlements-api.spec.js`): grants only move up, free-card
+  gating in `GET /api/birthday/[id]`, owner block, candle stamp, Premiere-only
+  delivery (legacy VIP kept), SVG/voice uploads, group-wish moderation, track
+  amounts.
+- Phone UX (`mobile-ux.spec.js`, Pixel 7): hero name never in a URL, sticky
+  create bar, no overflow at 360px, fields never under the sticky action bar,
+  Escape closes the post-create sheet, server-rendered gift gate, no audio or
+  card fetch before/for recipients, CLS < 0.05 with the h1 as LCP.
+
+Tags: `@smoke`, `@critical`; `@mobile` runs on both projects, `@mobile-only`
+runs only on Pixel 7.
 
 ## Razorpay test-mode coverage
 

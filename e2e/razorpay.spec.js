@@ -5,6 +5,10 @@ const {
   RAZORPAY_TEST_KEY_ID,
   RAZORPAY_TEST_KEY_SECRET,
 } = require('../qa/env');
+// Every amount comes from the single price source (pricing.md ladder).
+const { priceOf } = require('../src/lib/pricing.js');
+const UNIVERSE_IN = priceOf('universe', 'IN').minor; // 9900
+const CARD_VIP_IN = priceOf('card_vip', 'IN').minor; // 4900 (free card → VIP)
 
 /**
  * Real Razorpay test-mode integration.
@@ -56,7 +60,7 @@ test.describe('Razorpay test-mode integration', () => {
     const universe = await universeRes.json();
     expect(universe.success).toBe(true);
     expect(universe.orderId).toMatch(/^order_/);
-    expect(universe.amount).toBe(4900);
+    expect(universe.amount).toBe(UNIVERSE_IN);
     expect(universe.currency).toBe('INR');
     expect(universe.keyId).toBe(keyId);
     expect(universe.pollToken).toMatch(/^[0-9a-f]{64}$/);
@@ -90,7 +94,7 @@ test.describe('Razorpay test-mode integration', () => {
     const browserOrder = await db.premiumOrder.findUnique({
       where: { orderId: pending.orderId },
     });
-    expect(browserOrder?.amount).toBe(4900);
+    expect(browserOrder?.amount).toBe(UNIVERSE_IN);
     expect(browserOrder?.currency).toBe('INR');
     expect(browserOrder?.status).toBe('created');
 
@@ -108,7 +112,7 @@ test.describe('Razorpay test-mode integration', () => {
     expect(orderRes.status()).toBe(200);
     const order = await orderRes.json();
     expect(order.orderId).toMatch(/^order_/);
-    expect(order.amount).toBe(2900);
+    expect(order.amount).toBe(CARD_VIP_IN);
     expect(order.currency).toBe('INR');
 
     const paymentId = `pay_${crypto.randomBytes(7).toString('hex')}`;

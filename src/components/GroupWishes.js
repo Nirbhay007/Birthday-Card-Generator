@@ -1,135 +1,426 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Heart, Loader2, Plus, Copy, Check, Users } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, PenLine, Users } from 'lucide-react';
 import { track } from '@/lib/track';
+import { toast } from '@/components/ui/toast';
+import { useInView } from '@/hooks/useInView';
+import { DUR, EASE, MAX_STAGGER, STAGGER, prefersReducedMotion } from '@/lib/motion';
 
 /**
- * The recipient-facing wishes wall for a group card, plus the creator's
- * contributor link. Wishes are public and append-only; React escapes them.
+ * GroupWishes({ pageId, isOwner = false, hideCta = false })
+ *   (also accepts the legacy `recipientName`, `isGroup` and an optional `headingLevel`)
+ *
+ * The wishes wall of a group card: a masonry of tilted sticky notes themed by
+ * the card's [data-theme] variables (--card-bg, --card-border, --text-primary…),
+ * so it belongs to whichever look the card wears.
+ *
+ * Owners (isOwner + bgen_edit_token_<id> in localStorage) get a 44px
+ * 'Hide wish' on every note: optimistic removal, an Undo toast, and
+ * PATCH /api/group-wishes { pageId, wishId, hidden } with x-edit-token.
+ * Owners also get 'Copy contributor link' and a WhatsApp invite.
+ * Wishes are plain text rendered by React (escaped). Listens for
+ * 'bgen:group-wish-added' (detail.wish, when present, is shown at once).
  */
-export default function GroupWishes({ pageId, recipientName = '', isOwner = false, isGroup = false, hideCta = false }) {
+
+const EASE_OUT = `cubic-bezier(${EASE.out.join(',')})`;
+
+function readToken(pageId) {
+    try {
+        return window.localStorage.getItem(`bgen_edit_token_${pageId}`) || '';
+    } catch {
+        return '';
+    }
+}
+
+/** A stable tilt in [-2deg, 2deg] from the wish id, so notes never jiggle between renders. */
+function tiltFor(id) {
+    let h = 0;
+    const s = String(id || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return (((Math.abs(h) % 41) - 20) / 10).toFixed(1);
+}
+
+function byCreated(a, b) {
+    return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
+}
+
+function initialOf(name) {
+    const ch = Array.from(String(name || '').trim())[0];
+    return ch ? ch.toUpperCase() : '?';
+}
+
+// Theme-variable surfaces (DESIGN.md §3: card chrome reads the theme).
+const NOTE_STYLE = {
+    background: 'var(--card-bg, rgba(255,255,255,0.9))',
+    border: 'var(--card-border, 1px solid rgba(0,0,0,0.08))',
+    color: 'var(--text-primary, #1c1917)',
+};
+const MUTED = { color: 'var(--text-secondary, #57534e)' };
+const INVERSE = { background: 'var(--text-primary, #1c1917)', color: 'var(--bg-primary, #fff)' };
+
+export default function GroupWishes({
+    pageId,
+    isOwner = false,
+    hideCta = false,
+    recipientName: recipientNameProp = '',
+    isGroup = true,
+    headingLevel = 2,
+}) {
     const [wishes, setWishes] = useState([]);
-    const [count, setCount] = useState(0);
+    const [hiddenWishes, setHiddenWishes] = useState([]);
+    const [recipientName, setRecipientName] = useState(recipientNameProp);
     const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
     const [reload, setReload] = useState(0);
     const [copied, setCopied] = useState(false);
     const [origin, setOrigin] = useState('');
+    const [token, setToken] = useState('');
+
+    const wallRef = useRef(null);
+    const nodes = useRef(new Map());
+    const seen = useRef(new Set());
+    const copyTimer = useRef(null);
+    // threshold 0 (any pixel, once the wall's top clears the bottom 10% of the
+    // viewport): a ratio threshold can never be reached by a wall taller than
+    // viewport ÷ ratio (≈40 notes on a phone), which would leave every note
+    // at opacity 0 forever.
+    const inView = useInView(wallRef, { threshold: 0, rootMargin: '0px 0px -10% 0px' });
+    const canMove = typeof window !== 'undefined' && !prefersReducedMotion();
+    const owner = !!(isOwner && token);
+    const name = recipientName || recipientNameProp || '';
+    const Heading = `h${Math.min(6, Math.max(2, Number(headingLevel) || 3))}`;
 
     useEffect(() => {
         try {
             // eslint-disable-next-line react-hooks/set-state-in-effect
             setOrigin(window.location.origin);
         } catch { }
-    }, []);
+        if (isOwner && pageId) setToken(readToken(pageId));
+        return () => clearTimeout(copyTimer.current);
+    }, [isOwner, pageId]);
 
     useEffect(() => {
-        const onAdded = () => setReload((n) => n + 1);
+        const onAdded = (event) => {
+            const wish = event?.detail?.wish;
+            if (wish && wish.id) {
+                setWishes((list) => (list.some((w) => w.id === wish.id) ? list : [...list, wish]));
+            }
+            setReload((n) => n + 1);
+        };
         window.addEventListener('bgen:group-wish-added', onAdded);
         return () => window.removeEventListener('bgen:group-wish-added', onAdded);
     }, []);
 
     useEffect(() => {
-        if (!isGroup || !pageId) return;
+        if (!isGroup || !pageId) return undefined;
         let alive = true;
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setLoading(true);
-        fetch(`/api/group-wishes?pageId=${encodeURIComponent(pageId)}`)
+        const headers = {};
+        if (isOwner && token) headers['x-edit-token'] = token;
+        fetch(`/api/group-wishes?pageId=${encodeURIComponent(pageId)}`, { headers, cache: 'no-store' })
             .then((r) => r.json())
             .then((data) => {
-                if (!alive || !data?.success) return;
-                setWishes(Array.isArray(data.wishes) ? data.wishes : []);
-                setCount(Number(data.count) || 0);
+                if (!alive) return;
+                if (!data?.success) {
+                    setFailed(true);
+                    return;
+                }
+                const all = Array.isArray(data.wishes) ? data.wishes : [];
+                setWishes(all.filter((w) => !w.hidden).sort(byCreated));
+                setHiddenWishes(all.filter((w) => w.hidden).sort(byCreated));
+                if (data.recipientName) setRecipientName((current) => current || data.recipientName);
+                setFailed(false);
             })
-            .catch(() => { })
+            .catch(() => { if (alive) setFailed(true); })
             .finally(() => { if (alive) setLoading(false); });
         return () => { alive = false; };
-    }, [isGroup, pageId, reload]);
+    }, [isGroup, isOwner, pageId, token, reload]);
+
+    // Staggered entrance: 60ms per note, at most 6 staggered, transform +
+    // opacity only (WAAPI). Runs before paint so a note never flashes.
+    // Reduced motion: notes are simply there.
+    useLayoutEffect(() => {
+        if (!inView || loading) return;
+        let k = 0;
+        for (const w of wishes) {
+            if (seen.current.has(w.id)) continue;
+            seen.current.add(w.id);
+            const el = nodes.current.get(w.id);
+            if (!canMove || !el || typeof el.animate !== 'function') continue;
+            el.animate(
+                [
+                    { opacity: 0, transform: 'translateY(18px) scale(0.97)' },
+                    { opacity: 1, transform: 'translateY(0) scale(1)' },
+                ],
+                { duration: DUR.reveal * 1000, delay: Math.min(k, MAX_STAGGER) * STAGGER * 1000, easing: EASE_OUT, fill: 'backwards' },
+            );
+            k += 1;
+        }
+    }, [inView, loading, wishes, canMove]);
+
+    const patchHidden = useCallback(async (wishId, hidden) => {
+        try {
+            const res = await fetch('/api/group-wishes', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'x-edit-token': token },
+                body: JSON.stringify({ pageId, wishId, hidden }),
+            });
+            const data = await res.json().catch(() => ({}));
+            return res.ok && data?.success !== false;
+        } catch {
+            return false;
+        }
+    }, [pageId, token]);
+
+    const showWish = useCallback(async (wish) => {
+        setHiddenWishes((list) => list.filter((w) => w.id !== wish.id));
+        setWishes((list) => [...list.filter((w) => w.id !== wish.id), { ...wish, hidden: false }].sort(byCreated));
+        const ok = await patchHidden(wish.id, false);
+        if (!ok) {
+            setWishes((list) => list.filter((w) => w.id !== wish.id));
+            setHiddenWishes((list) => [...list, wish].sort(byCreated));
+            toast({ title: 'Could not show that wish', description: 'Check your connection and try again.', tone: 'error' });
+        }
+    }, [patchHidden]);
+
+    const hideWish = useCallback(async (wish) => {
+        setWishes((list) => list.filter((w) => w.id !== wish.id));
+        setHiddenWishes((list) => [...list.filter((w) => w.id !== wish.id), { ...wish, hidden: true }].sort(byCreated));
+        toast({
+            title: 'Wish hidden',
+            description: `${wish.name || 'This'}’s wish is off the card. Only you can see it.`,
+            action: { label: 'Undo', onClick: () => showWish({ ...wish, hidden: true }) },
+        });
+        const ok = await patchHidden(wish.id, true);
+        if (!ok) {
+            setHiddenWishes((list) => list.filter((w) => w.id !== wish.id));
+            setWishes((list) => [...list.filter((w) => w.id !== wish.id), wish].sort(byCreated));
+            toast({ title: 'Could not hide that wish', description: 'It is still on the card. Try again in a moment.', tone: 'error' });
+        }
+    }, [patchHidden, showWish]);
 
     if (!isGroup) return null;
 
-    const addUrl = origin ? `${origin}/b/${pageId}/add` : `/b/${pageId}/add`;
+    const addPath = `/b/${pageId}/add`;
+    const addUrl = origin ? `${origin}${addPath}` : addPath;
+    const inviteText = name ? `Sign ${name}’s birthday card: ${addUrl}` : `Sign the birthday card: ${addUrl}`;
 
     const copyLink = async () => {
+        let ok = false;
         try {
             await navigator.clipboard.writeText(addUrl);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2200);
+            ok = true;
         } catch { }
+        if (!ok) {
+            // In-app browsers (older WhatsApp / Instagram WebViews) lack the async clipboard.
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = addUrl;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.top = '0';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+            } catch { }
+        }
+        if (!ok) {
+            toast({ title: 'Could not copy', description: addUrl, tone: 'error', durationMs: 8000 });
+            return;
+        }
+        setCopied(true);
+        clearTimeout(copyTimer.current);
+        copyTimer.current = setTimeout(() => setCopied(false), 2200);
+        toast({ title: 'Contributor link copied', description: 'Paste it in the group chat. Anyone with it can sign.' });
     };
 
+    const count = wishes.length;
+    const subline = loading
+        ? 'Loading wishes…'
+        : count > 0
+            ? `${count} ${count === 1 ? 'person has' : 'people have'} signed ${name ? `${name}’s` : 'this'} card.`
+            : `No one has signed ${name ? `${name}’s` : 'this'} card yet.`;
+
     return (
-        <section className="mb-14" aria-label={`Wishes for ${recipientName || 'the birthday person'}`}>
-            <div className="mx-auto max-w-2xl rounded-3xl border border-sky-200 bg-white/85 backdrop-blur-sm p-5 sm:p-7 shadow-sm">
-                <div className="text-center">
-                    <p className="inline-flex items-center gap-1.5 rounded-full bg-sky-100 border border-sky-200 px-3 py-1 text-[10px] font-extrabold uppercase tracking-widest text-sky-800">
-                        <Users className="w-3 h-3" aria-hidden="true" /> Group card
-                    </p>
-                    <h3 className="mt-2 text-2xl font-extrabold text-gray-900">
-                        Wishes from everyone 💌
-                    </h3>
-                    <p className="mt-1 text-sm text-gray-600">
-                        {count > 0
-                            ? `${count} ${count === 1 ? 'person has' : 'people have'} added a wish for ${recipientName || 'you'}.`
-                            : `Be the first to add a wish for ${recipientName || 'the birthday star'}.`}
-                    </p>
+        <section
+            ref={wallRef}
+            className="mx-auto mb-14 w-full max-w-3xl"
+            aria-label={`Wishes for ${name || 'the birthday person'}`}
+            style={{ color: 'var(--text-primary, #1c1917)' }}
+        >
+            <div className="text-center">
+                <p
+                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em]"
+                    style={{ border: 'var(--card-border, 1px solid rgba(0,0,0,0.1))', ...MUTED }}
+                >
+                    <Users size={14} strokeWidth={1.75} aria-hidden="true" /> Group card
+                </p>
+                <Heading
+                    className="mt-3 text-[1.75rem] font-bold leading-tight tracking-[-0.01em] sm:text-[2rem]"
+                    style={{ fontFamily: 'var(--font-heading, inherit)' }}
+                >
+                    Wishes from everyone
+                </Heading>
+                <p className="mt-1.5 text-[15px]" style={MUTED} aria-live="polite">{subline}</p>
+            </div>
+
+            {loading ? (
+                <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2" aria-hidden="true">
+                    {[0, 1, 2].map((i) => (
+                        <div key={i} className="h-36 rounded-[18px] opacity-60" style={{ ...NOTE_STYLE, rotate: `${[-1.5, 1.2, -0.6][i]}deg` }} />
+                    ))}
                 </div>
-
-                {loading ? (
-                    <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-500">
-                        <Loader2 className="w-4 h-4 animate-spin" /> Loading wishes…
-                    </div>
-                ) : wishes.length > 0 ? (
-                    <ul className="mt-5 space-y-3 max-h-[420px] overflow-y-auto pr-1">
-                        {wishes.map((wish) => (
-                            <li key={wish.id} className="rounded-2xl bg-sky-50/70 border border-sky-100 px-3.5 py-3">
-                                <div className="flex items-center gap-2">
-                                    <span className="w-7 h-7 rounded-full bg-gradient-to-br from-sky-400 to-purple-500 text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                                        {(wish.name || '?').trim().charAt(0).toUpperCase()}
-                                    </span>
-                                    <span className="text-xs font-extrabold text-gray-900">{wish.name}</span>
-                                    {wish.emoji ? <span aria-hidden="true">{wish.emoji}</span> : null}
-                                </div>
-                                <p className="mt-1.5 text-sm text-gray-700 leading-relaxed whitespace-pre-line">{wish.message}</p>
-                            </li>
-                        ))}
-                    </ul>
-                ) : (
-                    <div className="mt-5 rounded-2xl border border-dashed border-sky-200 bg-sky-50/50 px-4 py-6 text-center">
-                        <Heart className="w-6 h-6 text-sky-400 mx-auto" aria-hidden="true" />
-                        <p className="mt-2 text-sm font-bold text-gray-800">No wishes yet</p>
-                        <p className="text-xs text-gray-500 mt-0.5">Share the link and the wall fills up.</p>
-                    </div>
-                )}
-
-                {!hideCta && (
-                    <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-2.5">
-                        <Link
-                            href={`/b/${pageId}/add`}
-                            onClick={() => track('group_wish_cta_click', { path: '/b/[id]' })}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-sky-600 hover:bg-sky-700 text-white px-5 py-2.5 text-sm font-extrabold shadow-md transition-colors"
+            ) : failed && count === 0 ? (
+                <div className="mt-8 rounded-[18px] px-5 py-8 text-center" style={NOTE_STYLE}>
+                    <p className="text-[15px] font-semibold">We could not load the wishes just now.</p>
+                    <button
+                        type="button"
+                        onClick={() => { setLoading(true); setReload((n) => n + 1); }}
+                        className="press mt-4 inline-flex min-h-[44px] items-center rounded-full px-5 text-sm font-semibold"
+                        style={INVERSE}
+                    >
+                        Try again
+                    </button>
+                </div>
+            ) : count > 0 ? (
+                <ul className="mt-8 columns-1 gap-4 sm:columns-2 [&>li]:mb-5">
+                    {wishes.map((wish) => (
+                        <li
+                            key={wish.id}
+                            ref={(el) => {
+                                if (el) nodes.current.set(wish.id, el);
+                                else nodes.current.delete(wish.id);
+                            }}
+                            className="break-inside-avoid px-1 pt-3"
+                            style={canMove && !inView ? { opacity: 0 } : undefined}
                         >
-                            <Plus className="w-4 h-4" aria-hidden="true" /> Add your wish
+                            <article
+                                className="relative rounded-[18px] px-4 pb-4 pt-6 shadow-[0_14px_28px_-18px_rgba(0,0,0,0.45)] sm:px-5"
+                                style={{ ...NOTE_STYLE, rotate: `${tiltFor(wish.id)}deg` }}
+                            >
+                                <span
+                                    aria-hidden="true"
+                                    className="absolute -top-2.5 left-1/2 h-5 w-16 -translate-x-1/2 -rotate-3 rounded-[3px] opacity-40"
+                                    style={{ background: 'var(--accent-color, #c5401a)' }}
+                                />
+                                <div className="flex items-center gap-2.5">
+                                    <span
+                                        aria-hidden="true"
+                                        className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold"
+                                        style={{
+                                            background: 'var(--bg-secondary, #f3efe9)',
+                                            color: 'var(--text-primary, #1c1917)',
+                                            boxShadow: '0 0 0 2px var(--accent-color, #c5401a)',
+                                        }}
+                                    >
+                                        {initialOf(wish.name)}
+                                    </span>
+                                    <p className="min-w-0 flex-1 truncate text-[15px] font-semibold" style={{ fontFamily: 'var(--font-heading, inherit)' }}>
+                                        {wish.name}
+                                    </p>
+                                    {wish.emoji ? <span className="text-xl leading-none">{wish.emoji}</span> : null}
+                                </div>
+                                <p className="mt-3 whitespace-pre-line text-[15px] leading-relaxed" style={{ fontFamily: 'var(--font-body, inherit)' }}>
+                                    {wish.message}
+                                </p>
+                                {owner ? (
+                                    <div className="mt-2 flex justify-end">
+                                        <button
+                                            type="button"
+                                            onClick={() => hideWish(wish)}
+                                            aria-label={`Hide wish from ${wish.name || 'this person'}`}
+                                            className="press -mb-2 -mr-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-sm font-medium opacity-80 hover:opacity-100"
+                                            style={MUTED}
+                                        >
+                                            <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
+                                            Hide
+                                        </button>
+                                    </div>
+                                ) : null}
+                            </article>
+                        </li>
+                    ))}
+                </ul>
+            ) : (
+                <div
+                    className="mx-auto mt-8 max-w-sm rounded-[18px] px-6 py-8 text-center"
+                    style={{ ...NOTE_STYLE, borderStyle: 'dashed', rotate: '-1deg' }}
+                >
+                    <PenLine size={24} strokeWidth={1.75} aria-hidden="true" className="mx-auto" style={{ color: 'var(--accent-color, #c5401a)' }} />
+                    <p className="mt-3 text-lg font-semibold" style={{ fontFamily: 'var(--font-heading, inherit)' }}>Be the first to sign</p>
+                    <p className="mt-1 text-sm" style={MUTED}>Share the link and the wall fills up.</p>
+                </div>
+            )}
+
+            {!hideCta || owner ? (
+                <div className="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
+                    {!hideCta ? (
+                        <Link
+                            href={addPath}
+                            onClick={() => track('group_wish_cta_click', { path: '/b/[id]' })}
+                            className="press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-6 text-[15px] font-semibold"
+                            style={INVERSE}
+                        >
+                            <PenLine size={18} strokeWidth={1.75} aria-hidden="true" /> Add your wish
                         </Link>
-                        {isOwner && (
+                    ) : null}
+                    {owner ? (
+                        <>
                             <button
                                 type="button"
                                 onClick={copyLink}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-white hover:bg-sky-50 text-sky-800 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer"
+                                className="press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold"
+                                style={{ border: 'var(--card-border, 1px solid rgba(0,0,0,0.14))', background: 'var(--card-bg, transparent)' }}
                             >
-                                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                {copied ? <Check size={18} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={18} strokeWidth={1.75} aria-hidden="true" />}
                                 {copied ? 'Contributor link copied' : 'Copy contributor link'}
                             </button>
-                        )}
-                    </div>
-                )}
-                {isOwner && !hideCta && (
-                    <p className="mt-2 text-center text-[10.5px] text-gray-400">
-                        Share this with the group. Only you see this copy button.
-                    </p>
-                )}
-            </div>
+                            <a
+                                href={`https://wa.me/?text=${encodeURIComponent(inviteText)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-whatsapp px-5 text-[15px] font-semibold text-ink hover:bg-[#1FBF5B]"
+                            >
+                                Invite the group on WhatsApp
+                            </a>
+                        </>
+                    ) : null}
+                </div>
+            ) : null}
+            {owner ? (
+                <p className="mt-3 text-center text-sm" style={MUTED}>
+                    Only you see these buttons and the Hide option.
+                </p>
+            ) : null}
+
+            {owner && hiddenWishes.length > 0 ? (
+                <details className="group/hidden mx-auto mt-6 max-w-xl rounded-[18px] px-4 py-1" style={{ border: 'var(--card-border, 1px solid rgba(0,0,0,0.1))' }}>
+                    <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                        <span>Hidden wishes ({hiddenWishes.length}) · only you can see these</span>
+                        <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
+                    </summary>
+                    <ul className="pb-3">
+                        {hiddenWishes.map((wish) => (
+                            <li key={wish.id} className="flex items-center gap-3 border-t py-2" style={{ borderColor: 'rgba(127,127,127,0.2)' }}>
+                                <p className="min-w-0 flex-1 truncate text-sm" style={MUTED}>
+                                    <span className="font-semibold" style={{ color: 'var(--text-primary, #1c1917)' }}>{wish.name}</span>: {wish.message}
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => showWish(wish)}
+                                    aria-label={`Show wish from ${wish.name || 'this person'} again`}
+                                    className="press inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium"
+                                >
+                                    <Eye size={16} strokeWidth={1.75} aria-hidden="true" /> Show again
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </details>
+            ) : null}
         </section>
     );
 }

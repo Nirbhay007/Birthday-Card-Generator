@@ -174,7 +174,7 @@ function SheetLayer({
                     tabIndex={-1}
                     data-sheet=""
                     className={cn(
-                        'pointer-events-auto relative flex w-full flex-col overflow-hidden outline-none',
+                        'pointer-events-auto relative flex w-full flex-col overflow-hidden outline-none focus-visible:outline-0',
                         full
                             ? 'h-[100dvh] max-h-[100dvh] md:h-full md:max-h-full md:rounded-sheet'
                             : 'max-h-[92dvh] rounded-t-sheet md:max-h-[88dvh] md:rounded-sheet',

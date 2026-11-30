@@ -1,146 +1,197 @@
 'use client';
 
-import React, { useState } from 'react';
-import { createPortal } from 'react-dom';
-import { X, Sparkles, Check, Heart, Laugh, Users, Award, MessageCircle } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { haptic } from '@/lib/motion';
 import { WISH_CATEGORIES } from '@/lib/wishesData';
+import Sheet from '@/components/ui/Sheet';
+import Button from '@/components/ui/Button';
 
-const ICONS = {
-  'best-friend': Users,
-  'funny': Laugh,
-  'romantic': Heart,
-  'family': Heart,
-  'milestones': Award,
-  'short-sweet': MessageCircle,
+// Relationship chip in the create flow → wish library category.
+const RELATIONSHIP_SLUG = {
+    Mom: 'mom', Dad: 'dad', 'Best Friend': 'best-friend', Partner: 'romantic', Sister: 'sister', Brother: 'brother',
+    Wife: 'wife', Husband: 'husband', Boyfriend: 'boyfriend', Girlfriend: 'girlfriend', Son: 'son', Daughter: 'daughter',
+    Grandma: 'grandma', Grandpa: 'grandpa', Friend: 'friend', Colleague: 'coworker', Boss: 'boss', Teacher: 'teacher',
 };
 
-export default function WishInspirationModal({ isOpen, onClose, onSelectWish }) {
-  const [activeCategory, setActiveCategory] = useState(WISH_CATEGORIES[0].slug);
-  const [selectedWishId, setSelectedWishId] = useState(null);
+const GENERAL_SLUGS = ['short-sweet', 'funny', 'best-friend', 'romantic', 'family', 'milestones', 'hindi', 'belated', 'friend', 'whatsapp-status', 'quotes'];
 
-  if (!isOpen || typeof document === 'undefined') return null;
+const BY_SLUG = Object.fromEntries(WISH_CATEGORIES.map((c) => [c.slug, c]));
 
-  const currentCategory = WISH_CATEGORIES.find((c) => c.slug === activeCategory) || WISH_CATEGORIES[0];
+const CHIP_LABEL = {
+    'short-sweet': 'Short & sweet',
+    funny: 'Funny',
+    'best-friend': 'Best friend',
+    romantic: 'Romantic',
+    family: 'Family',
+    milestones: 'Milestones',
+    hindi: 'Hindi',
+    belated: 'Belated',
+    friend: 'Friend',
+    'whatsapp-status': 'WhatsApp status',
+    quotes: 'Quotes',
+};
 
-  const handlePick = (wish) => {
-    setSelectedWishId(wish.id);
-    onSelectWish(wish.text);
-    setTimeout(() => {
-      setSelectedWishId(null);
-      onClose();
-    }, 300);
-  };
+const ALL_WISHES = (() => {
+    const seen = new Set();
+    const out = [];
+    for (const cat of WISH_CATEGORIES) {
+        for (const wish of cat.wishes || []) {
+            if (!wish?.text || seen.has(wish.text)) continue;
+            seen.add(wish.text);
+            out.push({ key: `${cat.slug}:${wish.id}`, text: wish.text, tags: wish.tags || [] });
+        }
+    }
+    return out;
+})();
 
-  // Portalled to body: the creator form uses backdrop-blur, which would
-  // otherwise trap this fixed overlay inside the form box.
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200"
-    >
-      <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-purple-100 overflow-hidden">
-        {/* Modal Header */}
-        <div className="p-5 border-b border-gray-100 flex items-center justify-between bg-purple-50/60">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-purple-600 text-white flex items-center justify-center shadow-xs">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 id="modal-title" className="text-lg font-bold text-gray-900 leading-tight">
-                Birthday Wish Inspiration
-              </h2>
-              <p className="text-xs text-gray-500">Pick any wish to instantly paste it into your card</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            type="button"
-            aria-label="Close inspiration modal"
-            className="p-2 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+function WishPicker({ relationship, hasOwnText, onSelectWish, onClose }) {
+    const relSlug = RELATIONSHIP_SLUG[relationship] || null;
+    const chips = useMemo(() => {
+        const slugs = [relSlug, ...GENERAL_SLUGS].filter((s, i, arr) => s && BY_SLUG[s] && arr.indexOf(s) === i);
+        return slugs.map((slug) => ({
+            slug,
+            label: slug === relSlug ? `For ${relationship}` : (CHIP_LABEL[slug] || BY_SLUG[slug].navTitle),
+        }));
+    }, [relSlug, relationship]);
 
-        {/* Category Tabs */}
-        <div className="px-5 pt-3 pb-2 border-b border-gray-100 flex gap-2 overflow-x-auto no-scrollbar scroll-smooth">
-          {WISH_CATEGORIES.map((cat) => {
-            const Icon = ICONS[cat.slug] || Sparkles;
-            const isActive = cat.slug === activeCategory;
-            return (
-              <button
-                key={cat.slug}
-                onClick={() => setActiveCategory(cat.slug)}
-                type="button"
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
-                  isActive
-                    ? 'bg-purple-600 text-white shadow-sm'
-                    : 'bg-gray-100 text-gray-600 hover:bg-purple-50 hover:text-purple-700'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{cat.navTitle}</span>
-              </button>
-            );
-          })}
-        </div>
+    const [active, setActive] = useState(chips[0]?.slug || 'short-sweet');
+    const [query, setQuery] = useState('');
+    const [pending, setPending] = useState(null);
+    const replaceRef = useRef(null);
 
-        {/* Wishes List */}
-        <div className="p-5 overflow-y-auto space-y-3.5 flex-1">
-          {currentCategory.wishes.map((wish) => {
-            const isPicked = selectedWishId === wish.id;
-            return (
-              <div
-                key={wish.id}
-                onClick={() => handlePick(wish)}
-                className={`p-4 rounded-2xl border transition-all cursor-pointer group flex flex-col justify-between ${
-                  isPicked
-                    ? 'border-green-500 bg-green-50/50 ring-2 ring-green-200'
-                    : 'border-gray-200 hover:border-purple-300 hover:bg-purple-50/30'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3 mb-2">
-                  <div className="flex gap-1.5 flex-wrap">
-                    {wish.tags?.map((tag, idx) => (
-                      <span
-                        key={idx}
-                        className="text-[10px] font-semibold uppercase tracking-wider text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                  {isPicked ? (
-                    <span className="text-xs text-green-600 font-bold flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5" /> Inserted!
-                    </span>
-                  ) : (
-                    <span className="text-xs text-purple-600 font-semibold opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                      Use this wish →
-                    </span>
-                  )}
+    const q = query.trim().toLowerCase();
+    const results = useMemo(() => {
+        if (q) return ALL_WISHES.filter((w) => w.text.toLowerCase().includes(q) || w.tags.some((t) => t.toLowerCase().includes(q))).slice(0, 30);
+        const cat = BY_SLUG[active];
+        return (cat?.wishes || []).map((w) => ({ key: `${cat.slug}:${w.id}`, text: w.text, tags: w.tags || [] }));
+    }, [q, active]);
+
+    const use = (wish) => {
+        haptic('select');
+        if (hasOwnText) {
+            setPending(wish);
+            requestAnimationFrame(() => replaceRef.current?.focus());
+            return;
+        }
+        onSelectWish?.(wish.text);
+        onClose?.();
+    };
+
+    if (pending) {
+        return (
+            <div className="pb-2 pt-1">
+                <h2 id="wish-sheet-title" className="pr-12 font-display text-display-m text-ink">Replace your message?</h2>
+                <p className="mt-2 text-[15px] leading-relaxed text-muted">Your own words will be swapped for this wish. You can still edit it after.</p>
+                <blockquote className="mt-4 rounded-2xl border border-line bg-surface p-4 text-[15px] leading-relaxed text-ink">
+                    {pending.text}
+                </blockquote>
+                <div className="mt-5 flex flex-col gap-2 sm:flex-row-reverse">
+                    <Button
+                        ref={replaceRef}
+                        size="lg"
+                        fullWidth
+                        onClick={() => {
+                            onSelectWish?.(pending.text);
+                            onClose?.();
+                        }}
+                    >
+                        Replace
+                    </Button>
+                    <Button variant="secondary" size="lg" fullWidth onClick={() => onClose?.()}>
+                        Keep mine
+                    </Button>
                 </div>
-                <p className="text-sm text-gray-700 leading-relaxed italic">&ldquo;{wish.text}&rdquo;</p>
-              </div>
-            );
-          })}
-        </div>
+            </div>
+        );
+    }
 
-        {/* Modal Footer */}
-        <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
-          <span>Click any wish to use it instantly</span>
-          <button
-            onClick={onClose}
-            type="button"
-            className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-xl font-medium transition-colors"
-          >
-            Cancel
-          </button>
+    return (
+        <div className="pb-2 pt-1">
+            <h2 id="wish-sheet-title" className="pr-12 font-display text-display-m text-ink">Pick a wish</h2>
+            <p className="mt-1 text-[15px] text-muted">Tap one to use it. You can edit it after.</p>
+
+            <div className="relative mt-4">
+                <label htmlFor="wish-search" className="sr-only">Search wishes</label>
+                <Search size={18} strokeWidth={1.75} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+                <input
+                    id="wish-search"
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search: funny, mom, Hindi, 21st…"
+                    autoComplete="off"
+                    enterKeyHint="search"
+                    className="h-[52px] w-full rounded-xl border border-line-strong bg-surface pl-11 pr-12 text-base text-ink placeholder:text-subtle focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+                />
+                {query ? (
+                    <button
+                        type="button"
+                        onClick={() => setQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-muted fine:hover:text-ink"
+                    >
+                        <X size={18} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                ) : null}
+            </div>
+
+            {!q ? (
+                <div className="snap-rail -mx-5 mt-3 gap-2 px-5 pb-1 md:-mx-7 md:px-7" role="group" aria-label="Wish categories">
+                    {chips.map((chip) => (
+                        <button
+                            key={chip.slug}
+                            type="button"
+                            aria-pressed={active === chip.slug}
+                            onClick={() => setActive(chip.slug)}
+                            className={cn(
+                                'snap-item press inline-flex h-11 items-center whitespace-nowrap rounded-full px-4 text-[15px] font-medium',
+                                active === chip.slug ? 'bg-ink text-white' : 'border border-line-strong bg-surface text-ink fine:hover:border-ink/30',
+                            )}
+                        >
+                            {chip.label}
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+
+            <p className="sr-only" aria-live="polite">{q ? `${results.length} wishes found` : ''}</p>
+            <ul className="mt-4 flex flex-col gap-2.5">
+                {results.map((wish) => (
+                    <li key={wish.key}>
+                        <button
+                            type="button"
+                            onClick={() => use(wish)}
+                            className="press group flex w-full items-start gap-3 rounded-2xl border border-line bg-surface p-4 text-left fine:hover:border-brand-600/40"
+                        >
+                            <span className="min-w-0 flex-1 whitespace-pre-line text-[15px] leading-relaxed text-ink">{wish.text}</span>
+                            <span className="inline-flex h-9 shrink-0 items-center rounded-full bg-brand-50 px-3.5 text-sm font-semibold text-brand-700 fine:group-hover:bg-brand-100">
+                                Use
+                            </span>
+                        </button>
+                    </li>
+                ))}
+            </ul>
+            {!results.length ? (
+                <p className="mt-6 text-center text-[15px] text-muted">No wishes match “{query.trim()}”. Try “funny” or “mom”.</p>
+            ) : null}
         </div>
-      </div>
-    </div>,
-    document.body
-  );
+    );
+}
+
+/**
+ * WishInspirationModal({ isOpen, onClose, onSelectWish, relationship, hasOwnText })
+ *
+ * The wish library on a Sheet (bottom sheet on phones). Relationship chips
+ * come preselected, a search field covers the whole library, and each wish
+ * is a real button with a visible 'Use'. If the creator already wrote their
+ * own message, we ask before replacing it.
+ */
+export default function WishInspirationModal({ isOpen, onClose, onSelectWish, relationship, hasOwnText = false }) {
+    return (
+        <Sheet open={!!isOpen} onClose={onClose} labelledBy="wish-sheet-title" size="lg" closeLabel="Close wishes">
+            <WishPicker relationship={relationship} hasOwnText={hasOwnText} onSelectWish={onSelectWish} onClose={onClose} />
+        </Sheet>
+    );
 }

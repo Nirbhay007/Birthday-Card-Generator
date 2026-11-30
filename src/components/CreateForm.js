@@ -1,55 +1,49 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import PhotoUploader from './PhotoUploader';
-import CinemaTeaserCard from './premium/CinemaTeaserCard';
-import WishInspirationModal from './WishInspirationModal';
+import dynamic from 'next/dynamic';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-    Loader2, Sparkles, ArrowLeft, ArrowRight, Check,
-    User, Palette, Camera, Heart, Laugh, Scissors, Music, Crown, Play, Square,
+    ArrowLeft, ArrowRight, Cake, Camera, Crown, Gift, Heart, Laugh, Link2, Lock, Mic, MoonStar,
+    Music2, Palette, Quote, Scissors, Sparkles, Undo2, X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getAttributionSource } from '@/lib/attribution';
 import { track } from '@/lib/track';
-import { FREE_TRACKS, VIP_TRACKS, PRO_TRACKS, ALL_TRACKS, getTrackName, playAudioPreview, stopAllAudioPreviews } from '@/lib/music';
+import { haptic, stepVariants } from '@/lib/motion';
+import { FREE_PHOTO_LIMIT, MAX_PHOTOS, PICKER_THEMES } from '@/lib/entitlements';
+import { COUNTS, PREMIERE_ENABLED } from '@/lib/pricing';
+import {
+    consumePrefill, getPlanIntent, markCreateStarted, PREFILL_EVENT, readPrefill, scrollToCreate, setPlanIntent,
+} from '@/lib/prefill';
+import { runPool, uploadFile } from '@/lib/upload';
+import { ALL_TRACKS, getTrackName, stopAllAudioPreviews } from '@/lib/music';
+import PhotoUploader from './PhotoUploader';
+import StickyActionBar from './ui/StickyActionBar';
+import { toast } from './ui/toast';
+import { Price } from './ui/Price';
+import RelationshipPicker, { RELATIONSHIPS } from './create/RelationshipPicker';
+import ThemeCarousel, { freeThemeFor, isVipTheme, normalizeTheme, themeName } from './create/ThemeCarousel';
+import MusicRail, { isVipTrack } from './create/MusicRail';
+import PremiereExtras, { formatBirthday, isFutureBirthday } from './create/PremiereExtras';
+import VipExplainerSheet from './create/VipExplainerSheet';
+import WrapOverlay from './create/WrapOverlay';
+import { StepRibbon, STEP_TITLES } from './create/StepStrip';
+import useUndoStack from './create/useUndoStack';
+
+const WishInspirationModal = dynamic(() => import('./WishInspirationModal'), { ssr: false });
 
 const DRAFT_KEY = 'birthdaygen-draft-v1';
+const MESSAGE_MAX = 2000;
+const MESSAGE_COUNTER_FROM = 1500;
+const AGE_CHIPS = [18, 21, 25, 30, 40, 50];
+const NAME_ERROR = 'Please add their name. It makes the whole surprise personal.';
 
-const THEMES = [
-    // 2 Free Themes
-    { id: 'fun', name: 'Fun & Colorful', color: '#ff69b4', bg: '#fff0f5', textColor: '#262626', badge: 'Free' },
-    { id: 'elegant', name: 'Classic Ivory', color: '#d4af37', bg: '#fdfbf7', textColor: '#2c2c2c', badge: 'Free' },
-    // VIP Themes (unlocked with paid ₹49 upgrade)
-    { id: 'royal', name: 'Royal Gold', color: '#f5c518', bg: '#120722', textColor: '#fff9e6', vip: true },
-    { id: 'neon', name: 'Cyber Neon', color: '#00f2fe', bg: '#070814', textColor: '#ffffff', vip: true },
-    { id: 'midnight', name: 'Cosmic Galaxy', color: '#818cf8', bg: '#060919', textColor: '#f1f5f9', vip: true },
-    { id: 'princess', name: 'Fairy Princess', color: '#ec4899', bg: '#fff2f6', textColor: '#701a3c', vip: true },
-    { id: 'retro', name: 'Retro Arcade', color: '#39ff14', bg: '#12131c', textColor: '#ffffff', vip: true },
-    { id: 'sunset', name: 'Sunset Luxe', color: '#ff9052', bg: '#1f0b24', textColor: '#fff5eb', vip: true },
-    // VIP Themes continued — cinematic finishes
-    { id: 'holo', name: 'Holographic Dream', color: '#7dd3fc', bg: '#0b1026', textColor: '#e0f2fe', vip: true },
-    { id: 'aurora', name: 'Arctic Aurora', color: '#059669', bg: '#f2f8ff', textColor: '#0c4a3e', vip: true },
-];
-
-const FORM_TRACKS = [
-    ...FREE_TRACKS,
-    ...VIP_TRACKS,
-    ...PRO_TRACKS,
-];
-
-const RELATIONSHIPS = [
-    'Mom', 'Dad', 'Sister', 'Brother', 'Best Friend', 'Partner',
-    'Husband', 'Wife', 'Boyfriend', 'Girlfriend', 'Son', 'Daughter',
-    'Grandma', 'Grandpa', 'Friend', 'Colleague', 'Boss', 'Teacher',
-];
-
-const THEME_SUGGESTION = {
-    Mom: 'princess', Dad: 'elegant', Sister: 'princess', Brother: 'retro',
-    'Best Friend': 'fun', Partner: 'royal', Husband: 'royal', Wife: 'royal',
-    Boyfriend: 'midnight', Girlfriend: 'princess', Son: 'unicorn', Daughter: 'unicorn',
-    Grandma: 'elegant', Grandpa: 'elegant', Friend: 'fun', Colleague: 'minimal',
-    Boss: 'minimal', Teacher: 'elegant',
+const STEP_CTA = { 1: 'Continue · Words & look', 2: 'Continue · Photos' };
+const STEP_SUB = {
+    1: 'Their name makes the whole surprise personal.',
+    2: 'Say it your way, then pick how it looks and sounds.',
 };
 
 const FUNNY_LINES = [
@@ -59,13 +53,37 @@ const FUNNY_LINES = [
     'P.S. Cake calories don\'t count on birthdays. Science(ish). Enjoy! 🍰',
 ];
 
-const STEPS = [
-    { id: 1, label: 'Who', icon: User },
-    { id: 2, label: 'Words & Style', icon: Palette },
-    { id: 3, label: 'Photos & Finish', icon: Camera },
-];
+// Wish/age hubs → relationship + look. Only picker themes.
+const FROM_MAP = {
+    'wishes/best-friend': { relationship: 'Best Friend', theme: 'fun' },
+    'wishes/mom': { relationship: 'Mom', theme: 'princess' },
+    'wishes/dad': { relationship: 'Dad', theme: 'elegant' },
+    'wishes/sister': { relationship: 'Sister', theme: 'princess' },
+    'wishes/brother': { relationship: 'Brother', theme: 'retro' },
+    'wishes/romantic': { relationship: 'Partner', theme: 'royal' },
+    'wishes/husband': { relationship: 'Husband', theme: 'royal' },
+    'wishes/wife': { relationship: 'Wife', theme: 'royal' },
+    'wishes/boyfriend': { relationship: 'Boyfriend', theme: 'midnight' },
+    'wishes/girlfriend': { relationship: 'Girlfriend', theme: 'princess' },
+    'wishes/son': { relationship: 'Son', theme: 'retro' },
+    'wishes/daughter': { relationship: 'Daughter', theme: 'princess' },
+    'wishes/grandma': { relationship: 'Grandma', theme: 'elegant' },
+    'wishes/grandpa': { relationship: 'Grandpa', theme: 'elegant' },
+    'wishes/coworker': { relationship: 'Colleague', theme: 'elegant' },
+    'wishes/teacher': { relationship: 'Teacher', theme: 'elegant' },
+    'wishes/funny': { relationship: 'Friend', theme: 'fun' },
+    'wishes/short-sweet': { relationship: 'Friend', theme: 'fun' },
+};
 
-const inputCls = 'w-full px-4 py-3 rounded-xl border border-gray-300 text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-purple-600 focus:border-transparent outline-none transition-all';
+const SOURCE_RE = /^(wishes|ages)\/[a-z0-9-]+$/;
+const PLAN_PARAMS = ['vip', 'premiere', 'group'];
+
+const inputCls = 'h-[52px] w-full rounded-xl border bg-surface px-4 text-base text-ink placeholder:text-subtle transition-[border-color,box-shadow] duration-160 focus:outline-none focus:ring-4';
+const inputOk = 'border-line-strong focus:border-brand-600 focus:ring-brand-600/15';
+const inputBad = 'border-danger focus:border-danger focus:ring-danger/15';
+const labelCls = 'block text-[15px] font-semibold leading-6 text-ink';
+const optionalCls = 'font-normal text-muted';
+const primaryCta = 'press inline-flex h-14 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-brand-600 px-5 text-base font-semibold text-white fine:hover:bg-brand-700 fine:hover:shadow-glow-flame disabled:cursor-not-allowed';
 
 function applyTone(message, tone, name) {
     const base = (message || '').trim();
@@ -90,6 +108,14 @@ function applyTone(message, tone, name) {
     return first.split(' ').slice(0, 26).join(' ') + '…';
 }
 
+const TONE_MSG = { warmer: 'Made it warmer', funnier: 'Added some giggles', shorter: 'Trimmed it short' };
+
+const STEP_VARIANTS = {
+    initial: (dir) => stepVariants(dir).initial,
+    animate: (dir) => stepVariants(dir).animate,
+    exit: (dir) => stepVariants(dir).exit,
+};
+
 function formatDateInputValue(date) {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -97,954 +123,1103 @@ function formatDateInputValue(date) {
     return `${year}-${month}-${day}`;
 }
 
-const FROM_MAP = {
-    'wishes/best-friend': { relationship: 'Best Friend', theme: 'fun' },
-    'wishes/mom': { relationship: 'Mom', theme: 'princess' },
-    'wishes/dad': { relationship: 'Dad', theme: 'elegant' },
-    'wishes/sister': { relationship: 'Sister', theme: 'princess' },
-    'wishes/brother': { relationship: 'Brother', theme: 'retro' },
-    'wishes/romantic': { relationship: 'Partner', theme: 'royal' },
-    'wishes/husband': { relationship: 'Husband', theme: 'royal' },
-    'wishes/wife': { relationship: 'Wife', theme: 'royal' },
-    'wishes/boyfriend': { relationship: 'Boyfriend', theme: 'midnight' },
-    'wishes/girlfriend': { relationship: 'Girlfriend', theme: 'princess' },
-    'wishes/son': { relationship: 'Son', theme: 'unicorn' },
-    'wishes/daughter': { relationship: 'Daughter', theme: 'unicorn' },
-    'wishes/grandma': { relationship: 'Grandma', theme: 'elegant' },
-    'wishes/grandpa': { relationship: 'Grandpa', theme: 'elegant' },
-    'wishes/coworker': { relationship: 'Colleague', theme: 'minimal' },
-    'wishes/teacher': { relationship: 'Teacher', theme: 'elegant' },
-    'wishes/funny': { relationship: 'Friend', theme: 'fun' },
-    'wishes/short-sweet': { relationship: 'Friend', theme: 'fun' },
-};
+function dateBounds() {
+    const now = new Date();
+    return {
+        minDate: formatDateInputValue(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30)),
+        maxDate: formatDateInputValue(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 365)),
+    };
+}
 
-export default function CreateForm({ formData, setFormData }) {
+/** Once per browser session (view-type guard key from contracts §16). */
+function trackOnce(event) {
+    try {
+        const key = `bgen-viewonce:${event}`;
+        if (window.sessionStorage.getItem(key)) return;
+        window.sessionStorage.setItem(key, '1');
+    } catch { }
+    track(event);
+}
+
+/**
+ * Pure read of the autosaved draft (birthdaygen-draft-v1). Skipped when the
+ * visit carries a ?wish or ?remix hand-off, which always wins. Photos can
+ * never be restored (they only live in memory until Generate), so the draft
+ * records how many there were.
+ * → null | { fields, step, photosCount }
+ */
+export function loadDraft() {
+    if (typeof window === 'undefined') return null;
+    try {
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.get('wish') || sp.get('remix')) return null;
+        const raw = window.localStorage.getItem(DRAFT_KEY);
+        if (!raw) return null;
+        const d = JSON.parse(raw);
+        if (!d || typeof d !== 'object' || !(d.recipientName || d.message)) return null;
+        const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+        const age = Number.parseInt(d.age, 10);
+        const fields = {
+            recipientName: str(d.recipientName, 80),
+            relationship: RELATIONSHIPS.includes(d.relationship) ? d.relationship : '',
+            birthdayDate: /^\d{4}-\d{2}-\d{2}$/.test(d.birthdayDate || '') ? d.birthdayDate : '',
+            age: Number.isFinite(age) && age >= 1 && age <= 120 ? age : '',
+            senderName: str(d.senderName, 80),
+            message: str(d.message, MESSAGE_MAX),
+            theme: normalizeTheme(d.theme),
+            music: ALL_TRACKS.some((t) => t.id === d.music) ? d.music : 'classic',
+            secretGift: str(d.secretGift, 140),
+            revealAtMidnight: d.revealAtMidnight === true,
+        };
+        if (typeof d.source === 'string' && SOURCE_RE.test(d.source)) fields.source = d.source;
+        const step = [1, 2, 3].includes(d.savedStep) ? d.savedStep : 1;
+        const legacyPhotos = Array.isArray(d.photos) ? d.photos.length : 0;
+        const photosCount = Math.max(0, Number(d.photosCount) || 0, legacyPhotos);
+        return { fields, step, photosCount };
+    } catch {
+        return null;
+    }
+}
+
+function draftOf(formData, step) {
+    return {
+        recipientName: formData.recipientName || '',
+        relationship: formData.relationship || '',
+        birthdayDate: formData.birthdayDate || '',
+        age: formData.age || '',
+        senderName: formData.senderName || '',
+        message: formData.message || '',
+        theme: formData.theme,
+        music: formData.music,
+        source: formData.source || undefined,
+        secretGift: formData.secretGift || '',
+        revealAtMidnight: !!formData.revealAtMidnight,
+        photosCount: (formData.photos || []).length,
+        savedStep: step,
+        savedAt: Date.now(),
+    };
+}
+
+function Notice({ children, onDismiss }) {
+    return (
+        <div className="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50 py-2 pl-4 pr-1 text-ink">
+            <Sparkles size={18} strokeWidth={1.75} aria-hidden="true" className="mt-[11px] shrink-0 text-brand-600" />
+            <p className="min-w-0 flex-1 py-2 text-[15px] leading-relaxed">{children}</p>
+            <button
+                type="button"
+                onClick={onDismiss}
+                aria-label="Dismiss notice"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted fine:hover:bg-brand-100 fine:hover:text-ink"
+            >
+                <X size={18} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+        </div>
+    );
+}
+
+/** Generate: arms ~800ms after step 3 opens and shows it by filling 60% → 100%. */
+function GenerateButton({ busy, onArmedClick }) {
+    const reduce = useReducedMotion();
+    const shownAt = useRef(0);
+    useEffect(() => {
+        shownAt.current = Date.now();
+    }, []);
+    return (
+        <motion.div
+            className="flex min-w-0 flex-1"
+            initial={{ opacity: 0.6 }}
+            animate={{ opacity: 1 }}
+            transition={reduce ? { duration: 0, delay: 0.8 } : { duration: 0.8, ease: 'linear' }}
+        >
+            <button
+                id="generate-btn"
+                type="submit"
+                disabled={busy}
+                aria-busy={busy || undefined}
+                onClick={(event) => {
+                    // The bar's Continue sat exactly here: a double-tap on Continue
+                    // must not land its second tap on Generate.
+                    if (Date.now() - shownAt.current < 800) {
+                        event.preventDefault();
+                        return;
+                    }
+                    onArmedClick();
+                }}
+                className={primaryCta}
+            >
+                <Sparkles size={18} strokeWidth={1.75} aria-hidden="true" className="hidden shrink-0 min-[380px]:block" />
+                <span className="truncate">Generate Free Birthday Page</span>
+            </button>
+        </motion.div>
+    );
+}
+
+function Tag({ kind }) {
+    const styles = {
+        free: 'border-line bg-paper-2 text-muted',
+        vip: 'border-gold-600/40 bg-gold-soft text-gold-800',
+        premiere: 'border-gold-600/40 bg-gold-soft text-gold-800',
+    };
+    const label = { free: 'Free', vip: 'VIP', premiere: 'Premiere' }[kind];
+    return (
+        <span className={cn('inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-semibold leading-4', styles[kind])}>
+            {label}
+        </span>
+    );
+}
+
+function GetsRow({ icon: Icon, kind, children }) {
+    return (
+        <li className="flex items-center gap-3 py-3">
+            <Icon size={18} strokeWidth={1.75} aria-hidden="true" className={cn('shrink-0', kind === 'free' ? 'text-muted' : 'text-gold-600')} />
+            <span className="min-w-0 flex-1 text-[15px] leading-snug text-ink">{children}</span>
+            <Tag kind={kind} />
+        </li>
+    );
+}
+
+export default function CreateForm({ formData, setFormData, step, direction = 1, goToStep, restoredPhotos = 0 }) {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const [loading, setLoading] = useState(false);
-    const [loadingMessage, setLoadingMessage] = useState('');
-    const [inspirationOpen, setInspirationOpen] = useState(false);
-    const [step, setStep] = useState(1);
+    const reduce = useReducedMotion();
+    const undo = useUndoStack(5);
+
     const [nameError, setNameError] = useState('');
     const [dateError, setDateError] = useState('');
     const [toneMsg, setToneMsg] = useState('');
-    const [successModalOpen, setSuccessModalOpen] = useState(false);
-    const [createdCard, setCreatedCard] = useState(null);
-    const [previewTrackId, setPreviewTrackId] = useState(null);
-    const audioControllerRef = useRef(null);
-    const [wishLoadedNotice, setWishLoadedNotice] = useState('');
-    const wishAppliedRef = useRef(false);
-    // Funnel instrumentation: first interaction marks the start; each step
-    // counts once per page load so back-and-forth navigation cannot inflate it.
+    const [notice, setNotice] = useState(null);
+    const [inspirationOpen, setInspirationOpen] = useState(false);
+    const [wishMounted, setWishMounted] = useState(false);
+    const [vipSheetOpen, setVipSheetOpen] = useState(false);
+    const [sheenId, setSheenId] = useState(null);
+    const [extrasOpen, setExtrasOpen] = useState(() => getPlanIntent() === 'premiere' || searchParams.get('plan') === 'premiere');
+    const [wrap, setWrap] = useState({ open: false, phase: 'ribbon', uploaded: 0, total: 0, error: null });
+    const [{ minDate, maxDate }] = useState(dateBounds);
+
+    const topRef = useRef(null);
+    const messageRef = useRef(null);
     const startedRef = useRef(false);
     const completedStepsRef = useRef(new Set());
     const photoCapTrackedRef = useRef(false);
-    const remixAppliedRef = useRef(false);
-
-    const toggleAudioPreview = (e, trackId) => {
-        e.stopPropagation();
-        if (previewTrackId === trackId) {
-            stopAllAudioPreviews();
-            audioControllerRef.current = null;
-            setPreviewTrackId(null);
-            return;
-        }
-        stopAllAudioPreviews();
-        audioControllerRef.current = null;
-        const controller = playAudioPreview(trackId, () => {
-            setPreviewTrackId((curr) => (curr === trackId ? null : curr));
-        });
-        audioControllerRef.current = controller;
-        setPreviewTrackId(trackId);
-    };
-
-    useEffect(() => {
-        return () => {
-            stopAllAudioPreviews();
-            audioControllerRef.current = null;
-        };
-    }, []);
-
-    // Allow belated birthdays up to 30 days in the past, and upcoming up to 365 days ahead
-    const { minDate, maxDate } = React.useMemo(() => {
-        const now = new Date();
-        const min = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
-        const max = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 365);
-        return {
-            minDate: formatDateInputValue(min),
-            maxDate: formatDateInputValue(max),
-        };
-    }, []);
-    const restoredRef = useRef(false);
-    // Guards against accidental submits: the Generate button sits exactly
-    // where Continue was, so a double-click/double-tap on Continue would
-    // otherwise land its second click on Generate and submit instantly.
-    const stepShownAt = useRef(0);
+    const step3ViewedRef = useRef(false);
+    const appliedParamsRef = useRef(null);
+    const restoredToastRef = useRef(false);
+    const submittingRef = useRef(false);
     const armedSubmit = useRef(false);
-    const formRef = useRef(null);
+    const toneTimer = useRef(null);
+    const wishTextRef = useRef('');
+    const prevStepRef = useRef(null);
+    // The voice note's uploaded URL, kept across Try again so it is sent once.
+    const voiceUploadRef = useRef({ blob: null, url: null });
 
-    const scrollToFormTop = () => {
-        setTimeout(() => {
-            const el = document.getElementById('create') || formRef.current;
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-        }, 50);
-    };
+    const photos = useMemo(() => formData.photos || [], [formData.photos]);
+    const name = (formData.recipientName || '').trim();
 
-    const markStarted = () => {
+    // ── Funnel instrumentation ────────────────────────────────────────────
+    const markStarted = useCallback(() => {
         if (startedRef.current) return;
         startedRef.current = true;
         track('create_start');
-    };
-
-    const markStep = (stepNumber) => {
-        if (completedStepsRef.current.has(stepNumber)) return;
-        completedStepsRef.current.add(stepNumber);
-        track(`create_step_${stepNumber}`);
-    };
-
-    const set = (patch) => {
-        markStarted();
-        setFormData((prev) => ({ ...prev, ...patch }));
-    };
-
-    // Timestamp each step + drop focus so a stray Enter/Space can't
-    // re-trigger the just-unmounted Continue button.
-    useEffect(() => {
-        stepShownAt.current = Date.now();
-        armedSubmit.current = false;
-        try { document.activeElement?.blur?.(); } catch { }
-    }, [step]);
-
-    // Restore autosaved draft once (only when form is untouched and no incoming wish param)
-    useEffect(() => {
-        if (restoredRef.current) return;
-        restoredRef.current = true;
-        const t = setTimeout(() => {
-            try {
-                if (wishAppliedRef.current) return;
-                const raw = localStorage.getItem(DRAFT_KEY);
-                if (!raw) return;
-                const draft = JSON.parse(raw);
-                if (draft && (draft.recipientName || draft.message)) {
-                    setFormData((prev) => {
-                        const untouched = !prev.recipientName && !prev.message && (prev.photos || []).length === 0;
-                        if (untouched) {
-                            const { savedStep: _s, ...restDraft } = draft;
-                            return { ...prev, ...restDraft };
-                        }
-                        return prev;
-                    });
-                    if (draft.savedStep && draft.savedStep >= 1 && draft.savedStep <= 3) {
-                        setStep(draft.savedStep);
-                    }
-                }
-            } catch { }
-        }, 0);
-        return () => clearTimeout(t);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        markCreateStarted();
     }, []);
 
-    // Autosave draft on change (skip empty)
+    const markStep = (n) => {
+        if (completedStepsRef.current.has(n)) return;
+        completedStepsRef.current.add(n);
+        track(`create_step_${n}`);
+    };
+
+    const set = useCallback((patch) => {
+        markStarted();
+        setFormData((prev) => ({ ...prev, ...patch }));
+    }, [markStarted, setFormData]);
+
+    // ── Prefill hand-off (hero, try-on, pricing, remix…) ─────────────────
+    const applyPrefill = useCallback((p) => {
+        if (!p || typeof p !== 'object') return false;
+        setFormData((prev) => {
+            const patch = {};
+            const incoming = typeof p.recipientName === 'string' ? p.recipientName.trim() : '';
+            if (incoming && (!prev.recipientName.trim() || p.source === 'hero')) patch.recipientName = incoming.slice(0, 80);
+            if (p.source === 'remix' && typeof p.senderName === 'string' && p.senderName.trim()) patch.senderName = p.senderName.trim().slice(0, 80);
+            if (RELATIONSHIPS.includes(p.relationship)) patch.relationship = p.relationship;
+            if (PICKER_THEMES.includes(p.theme)) patch.theme = p.theme;
+            return Object.keys(patch).length ? { ...prev, ...patch } : prev;
+        });
+        if (PLAN_PARAMS.includes(p.plan)) {
+            setPlanIntent(p.plan);
+            if (p.plan === 'premiere') setExtrasOpen(true);
+        }
+        if (p.source === 'remix') {
+            const who = typeof p.senderName === 'string' ? p.senderName.trim() : '';
+            setNotice({ kind: 'remix', text: who ? `Your turn, ${who}. Who’s next?` : 'Your turn. Who’s next?' });
+        }
+        consumePrefill();
+        return true;
+    }, [setFormData]);
+
     useEffect(() => {
-        try {
-            if (formData.recipientName || formData.message || (formData.photos || []).length > 0) {
-                const cleanPhotos = (formData.photos || []).filter((p) => typeof p === 'string' && p.startsWith('http'));
-                localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...formData, photos: cleanPhotos, savedStep: step, savedAt: Date.now() }));
-            }
-        } catch { }
-    }, [formData, step]);
+        const onPrefill = (event) => applyPrefill(event.detail || readPrefill());
+        window.addEventListener(PREFILL_EVENT, onPrefill);
+        return () => window.removeEventListener(PREFILL_EVENT, onPrefill);
+    }, [applyPrefill]);
 
-    // Auto-populate message if user arrived from /wishes/[slug] or /ages/[age] with ?wish=...
+    // ── Deep links: ?wish&from, ?remix, ?plan, ?theme, ?from + mount prefill ─
+    const paramsKey = searchParams.toString();
     useEffect(() => {
-        const wishParam = searchParams.get('wish');
-        const fromParam = searchParams.get('from');
+        if (appliedParamsRef.current === paramsKey) return;
+        const firstRun = appliedParamsRef.current === null;
+        appliedParamsRef.current = paramsKey;
+        const sp = new URLSearchParams(paramsKey);
+        const patch = {};
+        let arrived = false;
 
-        if (wishParam && !wishAppliedRef.current) {
-            wishAppliedRef.current = true;
-            const patch = { message: wishParam };
-
+        const wishParam = sp.get('wish');
+        const fromParam = sp.get('from');
+        if (wishParam) {
+            patch.message = wishParam.slice(0, MESSAGE_MAX);
+            wishTextRef.current = patch.message;
             if (fromParam && FROM_MAP[fromParam]) {
                 patch.relationship = FROM_MAP[fromParam].relationship;
                 patch.theme = FROM_MAP[fromParam].theme;
             } else if (fromParam) {
                 const ageMatch = fromParam.match(/^ages\/(\d+)$/);
-                if (ageMatch) {
-                    patch.age = parseInt(ageMatch[1], 10);
-                }
+                if (ageMatch) patch.age = parseInt(ageMatch[1], 10);
             }
+            setNotice({ kind: 'wish', text: 'Selected wish loaded into your card. Enter their name below to begin.' });
+            arrived = true;
+        }
+        // An explicit ?from= always beats first-touch UTM data.
+        if (fromParam && SOURCE_RE.test(fromParam)) patch.source = fromParam;
 
-            if (fromParam && /^(wishes|ages)\/[a-z0-9-]+$/.test(fromParam)) {
-                patch.source = fromParam;
-            }
+        if (sp.get('remix')) {
+            const rel = sp.get('relationship');
+            const theme = sp.get('theme');
+            if (rel && RELATIONSHIPS.includes(rel)) patch.relationship = rel;
+            if (theme && PICKER_THEMES.includes(theme)) patch.theme = theme;
+            if (!wishParam) setNotice({ kind: 'remix', text: 'Remix mode: the look is ready. Just add their name and make it yours.' });
+            arrived = true;
+        } else if (sp.get('theme') && PICKER_THEMES.includes(sp.get('theme'))) {
+            patch.theme = sp.get('theme');
+            arrived = true;
+        }
 
+        const plan = sp.get('plan');
+        if (PLAN_PARAMS.includes(plan)) {
+            setPlanIntent(plan);
+            if (plan === 'premiere') setExtrasOpen(true);
+            arrived = true;
+        }
+
+        if (Object.keys(patch).length) {
             setFormData((prev) => ({ ...prev, ...patch }));
-            setWishLoadedNotice('✨ Selected wish loaded into your card! Enter their name below to begin.');
+        }
 
-            // Scroll smoothly to creator form
+        // Marketing hand-off written before this chunk loaded.
+        const prefilled = firstRun ? applyPrefill(readPrefill()) : false;
+
+        const cameFromCta = firstRun && typeof window !== 'undefined' && window.location.hash === '#create';
+        if (arrived || prefilled || cameFromCta) {
+            // Not cleared on cleanup: the ref above makes this run once per
+            // URL, and StrictMode's re-run must not cancel the hand-off.
             setTimeout(() => {
-                const el = document.getElementById('create');
-                if (el) {
-                    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                if (arrived) scrollToCreate();
+                const field = document.getElementById('recipientName');
+                if (field && document.activeElement !== field) {
+                    try { field.focus({ preventScroll: true }); } catch { field.focus(); }
                 }
-            }, 100);
+            }, 120);
         }
-    }, [searchParams, setFormData]);
+    }, [paramsKey, setFormData, applyPrefill]);
 
-    // Attribute creations that land on a /wishes or /ages page without a
-    // preselected wish. An explicit ?from= always beats first-touch UTM data.
+    // Draft restored at boot, but its photos could not be.
     useEffect(() => {
-        const fromParam = searchParams.get('from');
-        if (fromParam && /^(wishes|ages)\/[a-z0-9-]+$/.test(fromParam)) {
-            setFormData((prev) => (prev.source === fromParam ? prev : { ...prev, source: fromParam }));
-        }
-    }, [searchParams, setFormData]);
+        if (!restoredPhotos || restoredToastRef.current) return;
+        restoredToastRef.current = true;
+        toast({ title: 'Your text is back. Photos need re-adding after a refresh.' });
+    }, [restoredPhotos]);
 
-    // Recipient remix: a card that just made someone feel something can send
-    // them back into the generator with the relationship/theme already chosen.
+    // ── Draft autosave (text, Premiere text inputs, photosCount) ──────────
     useEffect(() => {
-        if (remixAppliedRef.current) return;
-        if (!searchParams.get('remix')) return;
-        remixAppliedRef.current = true;
+        if (submittingRef.current) return undefined;
+        const t = setTimeout(() => {
+            if (submittingRef.current) return;
+            try {
+                if (formData.recipientName || formData.message || photos.length) {
+                    window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draftOf(formData, step)));
+                }
+            } catch { }
+        }, 300);
+        return () => clearTimeout(t);
+    }, [formData, photos.length, step]);
 
-        const relationship = searchParams.get('relationship');
-        const theme = searchParams.get('theme');
-        const patch = {};
-        if (relationship && RELATIONSHIPS.includes(relationship)) patch.relationship = relationship;
-        if (theme && THEMES.some((t) => t.id === theme)) patch.theme = theme;
-        if (Object.keys(patch).length > 0) {
-            setFormData((prev) => ({ ...prev, ...patch }));
-        }
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setWishLoadedNotice('✨ Remix mode: the look is ready. Just add their name and make it yours.');
-        setTimeout(() => {
-            const el = document.getElementById('create');
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 100);
-    }, [searchParams, setFormData]);
-
-    // The strongest free-to-paid signal in the product: a creator who adds a
-    // 4th photo has already decided this card is worth effort. Count it once.
+    // ── Photo cap: the strongest free-to-paid signal, counted once ───────
     useEffect(() => {
-        if (photoCapTrackedRef.current) return;
-        if ((formData.photos || []).length < 4) return;
+        if (photoCapTrackedRef.current || photos.length < 4) return;
         photoCapTrackedRef.current = true;
         track('photo_cap_hit');
-    }, [formData.photos]);
+    }, [photos.length]);
+
+    // ── Step side effects ────────────────────────────────────────────────
+    useEffect(() => {
+        armedSubmit.current = false;
+        if (prevStepRef.current !== step) {
+            // A real step change (never the lazy mount, which may land while
+            // they are typing in the hero): stop previews, drop focus so a
+            // stray Enter/Space can't re-trigger the bar's new button.
+            if (prevStepRef.current !== null) {
+                stopAllAudioPreviews();
+                try { document.activeElement?.blur?.(); } catch { }
+            }
+            prevStepRef.current = step;
+        }
+        if (step === 3 && !step3ViewedRef.current) {
+            step3ViewedRef.current = true;
+            track('create_step_3_view');
+            if (PREMIERE_ENABLED && extrasOpen) trackOnce('premiere_extras_open');
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [step]);
+
+    useEffect(() => () => {
+        if (toneTimer.current) clearTimeout(toneTimer.current);
+    }, []);
+
+    // Message grows from 4 to 10 rows.
+    useLayoutEffect(() => {
+        const el = messageRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight + 2, 266)}px`;
+    }, [formData.message, step]);
+
+    const scrollToFormTop = () => {
+        const el = topRef.current;
+        if (!el) return;
+        const top = el.getBoundingClientRect().top;
+        if (top >= 112 && top < window.innerHeight * 0.5) return;
+        el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    };
+
+    const validateStep1 = () => {
+        if (!formData.recipientName.trim()) {
+            setNameError(NAME_ERROR);
+            return 'recipientName';
+        }
+        if (formData.birthdayDate) {
+            if (formData.birthdayDate < minDate) {
+                setDateError('That date is more than 30 days ago. Belated wishes work up to 30 days late.');
+                return 'birthdayDate';
+            }
+            if (formData.birthdayDate > maxDate) {
+                setDateError('Please pick a birthday within the next 12 months.');
+                return 'birthdayDate';
+            }
+        }
+        return null;
+    };
 
     const goNext = () => {
         if (step === 1) {
-            if (!formData.recipientName.trim()) {
-                setNameError('Please add their name. It makes the whole surprise personal ✨');
+            const bad = validateStep1();
+            if (bad) {
+                haptic('tap');
+                requestAnimationFrame(() => document.getElementById(bad)?.focus());
                 return;
-            }
-            if (formData.birthdayDate) {
-                if (formData.birthdayDate < minDate) {
-                    setDateError('Date cannot be more than 30 days in the past (for belated wishes)');
-                    return;
-                }
-                if (formData.birthdayDate > maxDate) {
-                    setDateError('Please select a birthday within the next 12 months');
-                    return;
-                }
             }
         }
         setNameError('');
         setDateError('');
+        haptic('tap');
         markStarted();
         markStep(step);
-        setStep((s) => Math.min(3, s + 1));
+        goToStep(Math.min(3, step + 1));
         scrollToFormTop();
     };
 
+    const goBack = () => {
+        haptic('tap');
+        goToStep(Math.max(1, step - 1));
+        scrollToFormTop();
+    };
+
+    const goToDate = () => {
+        goToStep(1);
+        scrollToFormTop();
+        setTimeout(() => document.getElementById('birthdayDate')?.focus(), reduce ? 50 : 420);
+    };
+
+    // Enter in a text field moves forward instead of submitting the form.
+    const onFormKeyDown = (event) => {
+        if (event.key !== 'Enter' || event.nativeEvent?.isComposing) return;
+        const t = event.target;
+        if (!t || t.tagName !== 'INPUT') return;
+        if (['checkbox', 'radio', 'file', 'button', 'submit'].includes(t.type)) return;
+        event.preventDefault();
+        if (step < 3) goNext();
+    };
+
+    // ── Message tools ─────────────────────────────────────────────────────
+    const flashTone = (text) => {
+        setToneMsg(text);
+        if (toneTimer.current) clearTimeout(toneTimer.current);
+        toneTimer.current = setTimeout(() => setToneMsg(''), 2600);
+    };
+
     const handleTone = (tone) => {
-        const next = applyTone(formData.message, tone, formData.recipientName.trim());
-        set({ message: next });
-        setToneMsg(tone === 'warmer' ? 'Made it warmer 💜' : tone === 'funnier' ? 'Added some giggles 😄' : 'Trimmed it short ✂️');
-        setTimeout(() => setToneMsg(''), 2200);
+        haptic('tap');
+        undo.push(formData.message || '');
+        set({ message: applyTone(formData.message, tone, name).slice(0, MESSAGE_MAX) });
+        flashTone(TONE_MSG[tone]);
     };
 
-    const handleGenerateClick = (e) => {
-        // Ignore taps that are really the 2nd half of a double-tap on Continue
-        if (Date.now() - stepShownAt.current < 800) {
-            e.preventDefault();
-            return;
-        }
-        armedSubmit.current = true;
+    const handleUndo = () => {
+        if (!undo.canUndo) return;
+        const prev = undo.pop();
+        set({ message: prev ?? '' });
+        flashTone('Back to your words');
     };
 
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-        // Only an explicit click/tap/keypress ON the Generate button may submit.
-        // This blocks Enter-key implicit submits from text inputs.
-        if (step !== 3) {
-            goNext();
-            return;
+    const openWishes = () => {
+        setWishMounted(true);
+        setInspirationOpen(true);
+    };
+
+    // ── Look & sound ──────────────────────────────────────────────────────
+    // Stable callbacks: ThemeCarousel, MusicRail and RelationshipPicker are
+    // memoised, so typing the message never re-renders them.
+    const onThemeChange = useCallback((id) => {
+        set({ theme: id });
+        if (isVipTheme(id)) {
+            setSheenId(id);
+            trackOnce('create_vip_theme_pick');
+        } else {
+            setSheenId(null);
         }
-        if (!armedSubmit.current) return;
-        armedSubmit.current = false;
-        if (!formData.recipientName.trim()) {
-            setStep(1);
-            setNameError('Please add their name. It makes the whole surprise personal ✨');
+    }, [set]);
+
+    const onMusicChange = useCallback((id) => {
+        set({ music: id });
+        if (isVipTrack(id)) trackOnce('create_vip_track_pick');
+    }, [set]);
+
+    const onRelationshipChange = useCallback((rel) => set({ relationship: rel }), [set]);
+
+    // ── Photos & extras ───────────────────────────────────────────────────
+    const setPhotos = useCallback((next) => {
+        markStarted();
+        setFormData((prev) => ({ ...prev, photos: typeof next === 'function' ? next(prev.photos || []) : next }));
+    }, [markStarted, setFormData]);
+
+    const toggleExtras = (open) => {
+        setExtrasOpen(open);
+        if (open) trackOnce('premiere_extras_open');
+    };
+
+    const commitVip = () => {
+        setPlanIntent('vip');
+        setVipSheetOpen(false);
+        setTimeout(() => {
+            const btn = document.getElementById('generate-btn');
+            if (!btn) return;
+            try { btn.focus({ preventScroll: true }); } catch { btn.focus(); }
+            btn.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
+        }, 80);
+    };
+
+    // ── Submit ────────────────────────────────────────────────────────────
+    const runSubmit = async ({ skipPhotos = false } = {}) => {
+        // One submission at a time (a double tap on Try again must not create two cards).
+        if (submittingRef.current) return;
+        const bad = validateStep1();
+        if (bad) {
+            goToStep(1);
+            scrollToFormTop();
+            setTimeout(() => document.getElementById(bad)?.focus(), reduce ? 50 : 420);
             return;
-        }
-        if (formData.birthdayDate) {
-            if (formData.birthdayDate < minDate) {
-                setStep(1);
-                setDateError('Date cannot be more than 30 days in the past (for belated wishes)');
-                return;
-            }
-            if (formData.birthdayDate > maxDate) {
-                setStep(1);
-                setDateError('Please select a birthday within the next 12 months');
-                return;
-            }
         }
         markStarted();
         markStep(3);
         track('create_submit');
-        setLoading(true);
-        setLoadingMessage('Uploading photos...');
-        try {
-            const rawPhotos = formData.photos || [];
-            const results = new Array(rawPhotos.length).fill(null);
-            const jobs = [];
+        stopAllAudioPreviews();
+        submittingRef.current = true;
 
-            rawPhotos.forEach((item, index) => {
-                if (typeof item === 'string') {
-                    results[index] = item;
-                } else if (item && item.file) {
-                    jobs.push({ item, index });
+        const raw = skipPhotos ? [] : photos;
+        // Photos already uploaded on an earlier attempt keep their url and are
+        // not sent twice; only local files that still need a home are queued.
+        const jobs = raw
+            .map((item, index) => ({ item, index }))
+            .filter(({ item }) => item && typeof item === 'object' && item.file && !item.url);
+        setWrap({ open: true, phase: jobs.length ? 'upload' : 'ribbon', uploaded: 0, total: jobs.length, error: null });
+
+        try {
+            const results = await runPool(
+                jobs,
+                ({ item }) => uploadFile(item.file, { kind: 'photo', attempts: 2, filename: item.name }),
+                { concurrency: 3, onProgress: (done) => setWrap((w) => ({ ...w, uploaded: done })) },
+            );
+
+            const finalPhotos = raw.map((item) => (typeof item === 'string' ? item : item?.url || null));
+            const remaining = [...raw];
+            let failedCount = 0;
+            results.forEach((result, i) => {
+                const { index, item } = jobs[i];
+                if (result?.ok) {
+                    finalPhotos[index] = result.value;
+                    remaining[index] = { ...item, url: result.value };
+                } else {
+                    failedCount += 1;
+                    console.warn(`Photo ${index + 1} upload failed:`, result?.error?.message || result?.error);
                 }
             });
+            const photoUrls = finalPhotos.filter((v) => typeof v === 'string' && v);
+            if (jobs.length) setFormData((prev) => ({ ...prev, photos: remaining }));
 
-            // Bounded parallel uploads. Sequential uploads were the biggest
-            // create-funnel leak: one slow/failed photo aborted the entire card.
-            // Three at a time keeps R2 + the upload route comfortable while
-            // cutting the wall-clock wait for a 6-photo card roughly in half.
-            const uploadPhoto = async (item) => {
-                let lastError = null;
-                for (let attempt = 1; attempt <= 2; attempt++) {
-                    try {
-                        const fd = new FormData();
-                        fd.append('file', item.file);
-                        const uploadRes = await fetch('/api/upload', { method: 'POST', body: fd });
-                        if (!uploadRes.ok) {
-                            let errMsg = `Upload failed with status ${uploadRes.status}`;
-                            try {
-                                const errJson = await uploadRes.json();
-                                errMsg = errJson.error || errMsg;
-                            } catch {
-                                if (uploadRes.status === 413) {
-                                    errMsg = 'That photo is too large. Please select a smaller photo.';
-                                }
-                            }
-                            throw new Error(errMsg);
-                        }
-                        const uploadData = await uploadRes.json();
-                        if (uploadData?.success && uploadData.url) return uploadData.url;
-                        throw new Error(uploadData?.error || 'Failed to upload photo');
-                    } catch (uploadErr) {
-                        lastError = uploadErr;
-                        if (attempt < 2) await new Promise((r) => setTimeout(r, 600));
-                    }
-                }
-                throw lastError || new Error('Failed to upload photo');
-            };
-
-            let cursor = 0;
-            let completed = 0;
-            const total = jobs.length;
-            const worker = async () => {
-                while (cursor < jobs.length) {
-                    const job = jobs[cursor++];
-                    try {
-                        results[job.index] = await uploadPhoto(job.item);
-                    } catch (uploadErr) {
-                        // Keep the original file in state so a retry only
-                        // re-uploads what failed, not the whole gallery.
-                        results[job.index] = job.item;
-                        console.warn(`Photo ${job.index + 1} upload failed:`, uploadErr?.message || uploadErr);
-                    }
-                    completed += 1;
-                    setLoadingMessage(`Uploading photos… ${completed} of ${total}`);
-                }
-            };
-            await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, worker));
-
-            const finalPhotoUrls = results.filter((value) => typeof value === 'string');
-            const failedCount = results.filter((value) => value && typeof value === 'object' && value.file).length;
-            const remainingPhotos = results.filter(Boolean);
-
-            if (jobs.length > 0 && finalPhotoUrls.length === 0) {
+            if (jobs.length > 0 && failedCount === jobs.length && photoUrls.length === 0) {
                 track('create_failed');
-                setFormData((prev) => ({ ...prev, photos: remainingPhotos }));
-                alert('We could not upload your photos. Please check your connection and try again — your words and theme are still saved.');
+                submittingRef.current = false;
+                const reason = results.find((r) => !r.ok)?.error?.message;
+                setWrap((w) => ({ ...w, error: { kind: 'photos', message: reason || 'Please check your connection and try again.' } }));
                 return;
             }
             if (failedCount > 0) {
                 track('create_partial_upload');
-                setFormData((prev) => ({ ...prev, photos: remainingPhotos }));
+                toast({
+                    title: `${failedCount} photo${failedCount === 1 ? '' : 's'} didn’t upload`,
+                    description: 'Your card was created with the rest.',
+                });
             }
 
-            setLoadingMessage('Wrapping your surprise...');
+            setWrap((w) => ({ ...w, phase: 'ribbon', uploaded: w.total }));
+
+            let voiceUrl = null;
+            const voiceBlob = PREMIERE_ENABLED ? formData.voice?.blob : null;
+            if (voiceBlob && voiceUploadRef.current.blob === voiceBlob && voiceUploadRef.current.url) {
+                voiceUrl = voiceUploadRef.current.url;
+            } else if (voiceBlob) {
+                try {
+                    voiceUrl = await uploadFile(voiceBlob, { kind: 'voice', attempts: 2 });
+                    voiceUploadRef.current = { blob: voiceBlob, url: voiceUrl };
+                } catch (err) {
+                    console.warn('Voice note upload failed:', err?.message || err);
+                    toast({ title: 'Your voice note didn’t upload', description: 'Your card is fine. You can record it again from the card.' });
+                }
+            }
+
+            const revealAt = PREMIERE_ENABLED && formData.revealAtMidnight && isFutureBirthday(formData.birthdayDate)
+                ? new Date(`${formData.birthdayDate}T00:00:00`).toISOString()
+                : null;
+            const secretGift = PREMIERE_ENABLED ? (formData.secretGift || '').trim().slice(0, 140) : '';
+
             // First-touch campaign/referrer attribution when no internal
             // wish/age page already claimed the source. Server allowlists it.
             const source = formData.source || getAttributionSource();
-            // Reminder capture now happens after creation, in the success
-            // modal. Strip any stale draft fields so an old draft can never
-            // silently subscribe someone.
-            const { remindNextYear: _remind, reminderEmail: _email, reminderPhone: _phone, ...cardData } = formData;
+            // Explicit allowlist: reminder fields are never sent from here.
+            const body = {
+                recipientName: formData.recipientName.trim(),
+                relationship: formData.relationship || '',
+                birthdayDate: formData.birthdayDate || '',
+                age: formData.age === '' || formData.age == null ? '' : formData.age,
+                senderName: (formData.senderName || '').trim(),
+                message: formData.message || '',
+                theme: normalizeTheme(formData.theme),
+                music: formData.music || 'classic',
+                photos: photoUrls,
+                ...(source ? { source } : {}),
+                ...(voiceUrl ? { voiceUrl } : {}),
+                ...(revealAt ? { revealAt } : {}),
+                ...(secretGift ? { secretGift } : {}),
+            };
+
             const res = await fetch('/api/birthday', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    ...cardData,
-                    ...(source ? { source } : {}),
-                    photos: finalPhotoUrls,
-                }),
+                body: JSON.stringify(body),
             });
             const data = await res.json().catch(() => ({}));
-            if (data.success) {
+            if (data.success && data.id) {
                 try {
-                    localStorage.removeItem(DRAFT_KEY);
-                    localStorage.setItem(`bgen_owner_${data.id}`, '1');
+                    window.localStorage.removeItem(DRAFT_KEY);
+                    window.localStorage.setItem(`bgen_owner_${data.id}`, '1');
                     // Ownership secret — required by PATCH /api/birthday/[id].
                     // This browser is the only place it is kept.
-                    if (data.editToken) {
-                        localStorage.setItem(`bgen_edit_token_${data.id}`, data.editToken);
-                    }
+                    if (data.editToken) window.localStorage.setItem(`bgen_edit_token_${data.id}`, data.editToken);
                 } catch { }
                 track('card_created');
+                haptic('success');
+                setWrap((w) => ({ ...w, phase: 'lights' }));
                 const warning = failedCount > 0 ? `&uploadWarning=${failedCount}` : '';
                 router.push(`/b/${data.id}?created=1${warning}`);
-            } else {
-                track('create_failed');
-                alert('Failed to create page: ' + (data.error || 'Please try again.'));
+                // Local previews are no longer needed once the card page takes over.
+                const previews = raw.filter((p) => p && typeof p === 'object' && p.preview).map((p) => p.preview);
+                setTimeout(() => previews.forEach((u) => { try { URL.revokeObjectURL(u); } catch { } }), 4000);
+                return;
             }
+            track('create_failed');
+            submittingRef.current = false;
+            setWrap((w) => ({ ...w, error: { kind: 'create', message: data.error || 'Something went wrong on our side.' } }));
         } catch (error) {
             console.error('Error creating page:', error);
             track('create_failed');
+            submittingRef.current = false;
             const isNetworkErr = error?.message === 'Failed to fetch' || error?.name === 'TypeError';
-            const userMsg = isNetworkErr
-                ? 'Network connection was interrupted while creating your page. Your draft is saved — please try again.'
-                : (error.message || 'An error occurred. Please try again.');
-            alert(userMsg);
-        } finally {
-            setLoading(false);
-            setLoadingMessage('');
+            setWrap((w) => ({
+                ...w,
+                error: {
+                    kind: 'create',
+                    message: isNetworkErr ? 'The connection dropped while we were creating it.' : (error?.message || 'Something went wrong.'),
+                },
+            }));
         }
     };
 
-    const suggestedTheme = formData.relationship ? THEME_SUGGESTION[formData.relationship] : null;
-    const themeName = (THEMES.find((t) => t.id === formData.theme) || {}).name || formData.theme;
+    const handleSubmit = (event) => {
+        event.preventDefault();
+        if (step !== 3) {
+            goNext();
+            return;
+        }
+        // Only an explicit, armed click on Generate may submit.
+        if (!armedSubmit.current || submittingRef.current) return;
+        armedSubmit.current = false;
+        runSubmit();
+    };
+
+    // ── Derived copy ──────────────────────────────────────────────────────
+    const lockedCount = Math.max(0, photos.length - FREE_PHOTO_LIMIT);
+    const messageLength = (formData.message || '').length;
+    const hasOwnText = !!(formData.message || '').trim() && formData.message !== wishTextRef.current;
+    const vipLook = isVipTheme(formData.theme);
+    const vipSong = isVipTrack(formData.music);
+    const future = isFutureBirthday(formData.birthdayDate);
+
+    // Function variants resolved with AnimatePresence's `custom`, so the step
+    // that is leaving uses the CURRENT direction (on Back it exits to the
+    // right instead of keeping the forward direction it last rendered with).
+    const stepVariantsFor = reduce
+        ? { initial: { opacity: 0 }, animate: { opacity: 1, transition: { duration: 0 } }, exit: { opacity: 0, transition: { duration: 0 } } }
+        : STEP_VARIANTS;
 
     return (
         <>
-            <form ref={formRef} onSubmit={handleSubmit} className="max-w-2xl mx-auto p-6 sm:p-8 bg-white rounded-3xl shadow-soft border border-ink/[0.06]">
-                <div className="space-y-2 text-center mb-6">
-                    <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink">
-                        Create a Birthday Page
-                    </h2>
-                    <p className="text-gray-600 text-sm">Three quick steps. Your draft saves automatically.</p>
-                </div>
+            <div ref={topRef} className="scroll-mt-[136px]" aria-hidden="true" />
+            <form
+                inert={wrap.open || undefined}
+                onSubmit={handleSubmit}
+                onKeyDown={onFormKeyDown}
+                noValidate
+                aria-label="Create a birthday page"
+                className="pt-5 lg:rounded-card lg:border lg:border-line lg:bg-surface lg:px-8 lg:pb-8 lg:pt-7 lg:shadow-soft"
+            >
+                <StepRibbon step={step} className="mb-6 hidden lg:grid" />
 
-                {/* Stepper */}
-                <ol className="flex items-center gap-1 sm:gap-2 mb-8" aria-label="Creation progress">
-                    {STEPS.map((s, i) => {
-                        const Icon = s.icon;
-                        const done = step > s.id;
-                        const active = step === s.id;
-                        return (
-                            <li key={s.id} className="flex-1">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        if (s.id < step || s.id === 1) {
-                                            setStep(s.id);
-                                            scrollToFormTop();
-                                        }
-                                    }}
-                                    className={cn(
-                                        'w-full flex items-center justify-center gap-1.5 rounded-full px-2 py-2 text-xs font-bold transition-all',
-                                        active ? 'bg-purple-600 text-white shadow-md'
-                                            : done ? 'bg-purple-100 text-purple-700 hover:bg-purple-200 cursor-pointer'
-                                                : 'bg-gray-100 text-gray-400'
-                                    )}
-                                    aria-current={active ? 'step' : undefined}
-                                >
-                                    {done ? <Check className="w-3.5 h-3.5" /> : <Icon className="w-3.5 h-3.5" />}
-                                    <span className="hidden sm:inline">{i + 1}. {s.label}</span>
-                                    <span className="sm:hidden">{i + 1}</span>
-                                </button>
-                            </li>
-                        );
-                    })}
-                </ol>
+                <div className="min-h-[440px]">
+                    <AnimatePresence mode="wait" initial={false} custom={direction}>
+                        <motion.div
+                            key={step}
+                            custom={direction}
+                            variants={stepVariantsFor}
+                            initial="initial"
+                            animate="animate"
+                            exit="exit"
+                        >
+                            <header className="mb-6">
+                                <p className="hidden text-sm font-medium text-muted lg:block">Step {step} of 3</p>
+                                <h3 className="font-display text-display-m text-ink [text-wrap:balance] lg:mt-1">
+                                    {step === 3 ? 'Add favorite photos' : STEP_TITLES[step]}
+                                </h3>
+                                <p className="mt-1 text-[15px] leading-relaxed text-muted">
+                                    {step === 3 ? `${COUNTS.freePhotos} show free · up to ${COUNTS.maxPhotos} with VIP` : STEP_SUB[step]}
+                                </p>
+                            </header>
 
-                {/* STEP 1 — Who */}
-                {step === 1 && (
-                    <div className="space-y-5 pop-in">
-                        {wishLoadedNotice && (
-                            <div className="flex items-center justify-between gap-2 p-3 bg-purple-50 border border-purple-200 text-purple-900 rounded-xl text-xs font-semibold shadow-xs">
-                                <span className="flex items-center gap-1.5">
-                                    <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
-                                    {wishLoadedNotice}
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={() => setWishLoadedNotice('')}
-                                    className="text-purple-600 hover:text-purple-800 font-bold px-1.5 py-0.5 rounded hover:bg-purple-100 transition-colors"
-                                    aria-label="Dismiss notice"
-                                >
-                                    ✕
-                                </button>
-                            </div>
-                        )}
-                        <div>
-                            <label htmlFor="recipientName" className="block text-sm font-semibold text-gray-800 mb-1">
-                                Who is it for? <span className="text-red-500" aria-hidden="true">*</span>
-                            </label>
-                            <input
-                                id="recipientName"
-                                name="recipientName"
-                                type="text"
-                                required
-                                aria-required="true"
-                                placeholder="Recipient's Name (e.g. Sarah)"
-                                className={cn(inputCls, nameError && 'border-red-400 ring-2 ring-red-100')}
-                                value={formData.recipientName}
-                                onChange={(e) => { set({ recipientName: e.target.value }); if (e.target.value.trim()) setNameError(''); }}
-                            />
-                            {nameError ? <p className="text-xs text-red-600 font-semibold mt-1.5">{nameError}</p> : null}
-                        </div>
+                            {step === 1 ? (
+                                <div className="flex flex-col gap-6">
+                                    {notice ? <Notice onDismiss={() => setNotice(null)}>{notice.text}</Notice> : null}
 
-                        <div>
-                            <label htmlFor="relationship" className="block text-sm font-semibold text-gray-800 mb-1">
-                                Who are they to you? <span className="text-gray-400 text-xs font-normal">(Optional, personalizes the page)</span>
-                            </label>
-                            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Relationship">
-                                {RELATIONSHIPS.map((r) => (
-                                    <button
-                                        key={r}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={formData.relationship === r}
-                                        onClick={() => set({ relationship: formData.relationship === r ? '' : r })}
-                                        className={cn(
-                                            'px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer',
-                                            formData.relationship === r
-                                                ? 'bg-purple-600 text-white border-purple-600 shadow-md'
-                                                : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-purple-300 hover:text-purple-700'
-                                        )}
-                                    >
-                                        {r}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
+                                    <div>
+                                        <label htmlFor="recipientName" className={labelCls}>Their name</label>
+                                        <input
+                                            id="recipientName"
+                                            name="recipientName"
+                                            type="text"
+                                            required
+                                            aria-required="true"
+                                            aria-invalid={nameError ? true : undefined}
+                                            aria-describedby={nameError ? 'recipientName-error' : undefined}
+                                            autoComplete="off"
+                                            autoCapitalize="words"
+                                            enterKeyHint="next"
+                                            maxLength={80}
+                                            placeholder="e.g. Ananya"
+                                            className={cn(inputCls, 'mt-2', nameError ? inputBad : inputOk)}
+                                            value={formData.recipientName}
+                                            onChange={(e) => {
+                                                set({ recipientName: e.target.value });
+                                                if (e.target.value.trim()) setNameError('');
+                                            }}
+                                        />
+                                        {nameError ? (
+                                            <p id="recipientName-error" role="alert" className="mt-2 text-sm font-medium text-danger">{nameError}</p>
+                                        ) : null}
+                                    </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div>
-                                <label htmlFor="birthdayDate" className="block text-sm font-semibold text-gray-800 mb-1">
-                                    Birthday date <span className="text-gray-400 text-xs font-normal">(needed for the free reminder 🎂)</span>
-                                </label>
-                                <input
-                                    id="birthdayDate"
-                                    name="birthdayDate"
-                                    type="date"
-                                    min={minDate}
-                                    max={maxDate}
-                                    className={cn(inputCls, dateError && 'border-red-400 ring-2 ring-red-100')}
-                                    value={formData.birthdayDate || ''}
-                                    onChange={(e) => {
-                                        set({ birthdayDate: e.target.value });
-                                        if (dateError) setDateError('');
-                                    }}
-                                />
-                                {dateError ? (
-                                    <p className="text-xs text-red-600 font-semibold mt-1.5">{dateError}</p>
-                                ) : (
-                                    <p className="text-[11px] text-gray-400 mt-1">Upcoming or up to 30 days belated</p>
-                                )}
-                            </div>
-                            <div>
-                                <label htmlFor="age" className="block text-sm font-semibold text-gray-800 mb-1">
-                                    Turning age? 🎂 <span className="text-gray-400 text-xs font-normal">(sets the candles)</span>
-                                </label>
-                                <input
-                                    id="age"
-                                    name="age"
-                                    type="number"
-                                    min="1"
-                                    max="120"
-                                    placeholder="e.g. 21"
-                                    className={inputCls}
-                                    value={formData.age || ''}
-                                    onChange={(e) => set({ age: e.target.value ? parseInt(e.target.value, 10) : '' })}
-                                />
-                            </div>
-                        </div>
-
-                        <div>
-                            <label htmlFor="senderName" className="block text-sm font-semibold text-gray-800 mb-1">
-                                Your name <span className="text-gray-400 text-xs font-normal">(adds &ldquo;With love, &hellip;&rdquo;)</span>
-                            </label>
-                            <input
-                                id="senderName"
-                                name="senderName"
-                                type="text"
-                                placeholder="e.g. Aarav"
-                                maxLength={80}
-                                className={inputCls}
-                                value={formData.senderName || ''}
-                                onChange={(e) => set({ senderName: e.target.value })}
-                            />
-                        </div>
-                    </div>
-                )}
-
-                {/* STEP 2 — Words & Style */}
-                {step === 2 && (
-                    <div className="space-y-5 pop-in">
-                        <div>
-                            <div className="flex items-center justify-between mb-1 gap-2">
-                                <label htmlFor="message" className="block text-sm font-semibold text-gray-800">
-                                    Your message <span className="text-gray-400 text-xs font-normal">(Optional)</span>
-                                </label>
-                                <button
-                                    type="button"
-                                    onClick={() => setInspirationOpen(true)}
-                                    className="inline-flex items-center gap-1 text-xs font-semibold text-purple-600 bg-purple-50 hover:bg-purple-100 px-2.5 py-1 rounded-full transition-colors cursor-pointer shrink-0"
-                                >
-                                    <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-                                    <span>Pick a wish</span>
-                                </button>
-                            </div>
-                            <textarea
-                                id="message"
-                                name="message"
-                                rows={4}
-                                placeholder="Write something sweet, funny, or memorable..."
-                                className={cn(inputCls, 'resize-none')}
-                                value={formData.message}
-                                onChange={(e) => set({ message: e.target.value })}
-                            />
-                            <div className="flex flex-wrap items-center gap-2 mt-2">
-                                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Magic touch:</span>
-                                <button type="button" onClick={() => handleTone('warmer')} className="inline-flex items-center gap-1 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-full transition-colors cursor-pointer">
-                                    <Heart className="w-3.5 h-3.5" /> Warmer
-                                </button>
-                                <button type="button" onClick={() => handleTone('funnier')} className="inline-flex items-center gap-1 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-full transition-colors cursor-pointer">
-                                    <Laugh className="w-3.5 h-3.5" /> Funnier
-                                </button>
-                                <button type="button" onClick={() => handleTone('shorter')} className="inline-flex items-center gap-1 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-full transition-colors cursor-pointer">
-                                    <Scissors className="w-3.5 h-3.5" /> Shorter
-                                </button>
-                                {toneMsg && <span className="text-xs font-semibold text-green-700 pop-in">{toneMsg}</span>}
-                            </div>
-                        </div>
-
-                        <div>
-                            <div className="flex items-center justify-between mb-1.5">
-                                <span id="theme-label" className="text-sm font-semibold text-gray-800">
-                                    Choose visual theme
-                                </span>
-                                <span className="text-[11px] font-bold text-amber-900 bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded-full shadow-2xs">
-                                    2 Free · 8 VIP Themes 👑
-                                </span>
-                            </div>
-                            {suggestedTheme && suggestedTheme !== formData.theme && (
-                                <button
-                                    type="button"
-                                    onClick={() => set({ theme: suggestedTheme })}
-                                    className="mb-2 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-full transition-colors cursor-pointer"
-                                >
-                                    ✨ Recommended for {formData.relationship || 'them'}: {(THEMES.find((t) => t.id === suggestedTheme) || {}).name}. Tap to apply
-                                </button>
-                            )}
-                            <div role="radiogroup" aria-labelledby="theme-label" className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-2">
-                                {THEMES.map((theme) => (
-                                    <button
-                                        key={theme.id}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={formData.theme === theme.id}
-                                        onClick={() => set({ theme: theme.id })}
-                                        className={cn(
-                                            'relative p-3 rounded-2xl border-2 transition-all text-left overflow-hidden group focus:outline-none focus:ring-2 focus:ring-purple-600 cursor-pointer',
-                                            formData.theme === theme.id
-                                                ? theme.vip
-                                                    ? 'border-amber-400 ring-2 ring-amber-300/60 shadow-lg scale-[1.02]'
-                                                    : 'border-purple-600 ring-2 ring-purple-200 shadow-md'
-                                                : 'border-gray-200 hover:border-gray-300'
-                                        )}
-                                        style={{ backgroundColor: theme.bg }}
-                                    >
-                                        <div className="relative z-10">
-                                            <div
-                                                className="w-7 h-7 rounded-full mb-2 border-2 border-white/60 shadow-xs flex items-center justify-center text-[10px]"
-                                                style={{ backgroundColor: theme.color }}
-                                            >
-                                                {theme.vip ? '👑' : '✨'}
-                                            </div>
-                                            <span className="text-xs sm:text-sm font-bold block" style={{ color: theme.textColor }}>
-                                                {theme.name}
-                                            </span>
-                                            <span className="text-[10px] opacity-75 font-medium block" style={{ color: theme.textColor }}>
-                                                {theme.vip ? 'Luminous VIP Glow' : 'Simple & Clean'}
-                                            </span>
-                                        </div>
-                                        {theme.vip ? (
-                                            <span className="absolute top-2 right-2 text-[9px] font-extrabold bg-amber-300 text-amber-950 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 shadow-xs">
-                                                👑 VIP
-                                            </span>
-                                        ) : (
-                                            <span className="absolute top-2 right-2 text-[9px] font-bold bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded-full">
-                                                Free
-                                            </span>
-                                        )}
-                                        {formData.theme === theme.id && (
-                                            <div className="absolute bottom-2 right-2 text-amber-500" aria-hidden="true">
-                                                <Check className="w-4 h-4 font-bold" />
-                                            </div>
-                                        )}
-                                    </button>
-                                ))}
-                            </div>
-                            {THEMES.find((t) => t.id === formData.theme)?.vip && (
-                                <div className="mt-2.5 p-3 rounded-2xl bg-amber-50 border border-amber-300/80 flex items-center gap-2.5 text-xs text-amber-950 pop-in shadow-2xs">
-                                    <Crown className="w-4 h-4 text-amber-600 shrink-0" />
-                                    <span>
-                                        <strong>{(THEMES.find((t) => t.id === formData.theme) || {}).name} (VIP Theme)</strong>: Radiant illuminated borders, custom luxury gift box, and glowing atmosphere selected!
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-
-                        <div>
-                            <div className="flex items-center justify-between mb-1.5">
-                                <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-800">
-                                    <Music className="w-4 h-4 text-purple-600" /> Birthday soundtrack
-                                </span>
-                                <span className="text-[11px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full">
-                                    1 Free Tune · 11 VIP Soundtracks 👑
-                                </span>
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5" role="radiogroup" aria-label="Music choice">
-                                {FORM_TRACKS.map((t) => {
-                                    const isPlayingThis = previewTrackId === t.id;
-                                    const isSelected = (formData.music || 'classic') === t.id;
-                                    return (
-                                        <div
-                                            key={t.id}
-                                            role="radio"
-                                            tabIndex={0}
-                                            aria-checked={isSelected}
-                                            onClick={() => set({ music: t.id })}
-                                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set({ music: t.id }); } }}
-                                            className={cn(
-                                                'p-3 rounded-2xl border-2 text-left transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-600 relative group flex flex-col justify-between select-none',
-                                                isSelected
-                                                    ? t.vip
-                                                        ? 'border-amber-400 bg-amber-50/70 ring-2 ring-amber-300/60 shadow-md'
-                                                        : 'border-purple-600 bg-purple-50 ring-2 ring-purple-200 shadow-sm'
-                                                    : 'border-gray-200 hover:border-gray-300 bg-white'
-                                            )}
-                                        >
-                                            <div>
-                                                <div className="flex items-center justify-between gap-1 mb-1">
-                                                    <span className="text-xl" aria-hidden="true">{t.emoji}</span>
-                                                    {t.vip ? (
-                                                        <span className="text-[9px] font-extrabold bg-[#f2c14e] text-[#241031] px-1.5 py-0.5 rounded-full shadow-2xs">
-                                                            👑 VIP
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-[9px] font-bold bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded-full">
-                                                            Free
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <span className="block text-xs font-bold text-gray-900 leading-snug">{t.name}</span>
-                                                <span className="block text-[10.5px] text-gray-500 leading-tight mt-0.5">{t.desc}</span>
-                                            </div>
-                                            {t.id !== 'off' && (
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        set({ music: t.id });
-                                                        toggleAudioPreview(e, t.id);
-                                                    }}
-                                                    className={cn(
-                                                        'mt-2.5 w-full inline-flex items-center justify-center gap-1.5 text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl transition-all cursor-pointer shadow-2xs',
-                                                        isPlayingThis
-                                                            ? 'bg-amber-400 text-gray-950 ring-2 ring-amber-300 animate-pulse'
-                                                            : 'bg-purple-100 hover:bg-purple-200 text-purple-800'
-                                                    )}
-                                                    title={isPlayingThis ? 'Stop preview' : 'Listen to preview'}
-                                                >
-                                                    {isPlayingThis ? (
-                                                        <>
-                                                            <Square className="w-2.5 h-2.5 fill-gray-950" />
-                                                            <span>Stop</span>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <Play className="w-2.5 h-2.5 fill-purple-800" />
-                                                            <span>Preview</span>
-                                                        </>
-                                                    )}
-                                                </button>
-                                            )}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                            {FORM_TRACKS.find((t) => t.id === formData.music)?.vip && (
-                                <div className="mt-2.5 p-3 rounded-2xl bg-purple-50/90 border border-purple-200/90 flex items-center gap-2.5 text-xs text-purple-950 pop-in shadow-2xs">
-                                    <Crown className="w-4 h-4 text-purple-600 shrink-0" />
-                                    <span>
-                                        You selected <strong>{(FORM_TRACKS.find((t) => t.id === formData.music) || {}).name}</strong>. Ready to play on your card!
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                {/* STEP 3 — Photos & Finish */}
-                {step === 3 && (
-                    <div className="space-y-5 pop-in">
-                        <div>
-                            <span className="block text-sm font-semibold text-gray-800 mb-1">
-                                Add favorite photos <span className="text-gray-500 text-xs font-normal">(up to 12 photos)</span>
-                            </span>
-                            <PhotoUploader
-                                photos={formData.photos}
-                                setPhotos={(photos) => setFormData((prev) => ({ ...prev, photos: typeof photos === 'function' ? photos(prev.photos) : photos }))}
-                                maxPhotos={12}
-                            />
-                            {(formData.photos || []).length > 3 && (
-                                <div className="mt-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-amber-50 to-pink-50 border border-amber-300/80 text-amber-950 pop-in shadow-xs">
-                                    <div className="flex items-start gap-2.5">
-                                        <div className="w-8 h-8 rounded-xl bg-amber-400/30 border border-amber-400/50 flex items-center justify-center shrink-0">
-                                            <Crown className="w-4 h-4 text-amber-700" />
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-xs font-extrabold">
-                                                {(formData.photos || []).length} photos added — only 3 show on the free card.
-                                            </p>
-                                            <p className="text-[11px] text-amber-900/80 mt-0.5 leading-relaxed">
-                                                They stay saved. Create free now, then unlock the full gallery (and the VIP finish) for ₹49 / $1.
-                                            </p>
+                                    <div>
+                                        <p id="relationship-label" className={labelCls}>
+                                            Who are they to you? <span className={optionalCls}>(optional)</span>
+                                        </p>
+                                        <div className="mt-2.5">
+                                            <RelationshipPicker
+                                                value={formData.relationship}
+                                                onChange={onRelationshipChange}
+                                                describedBy="relationship-label"
+                                            />
                                         </div>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            track('photo_cap_upsell_click');
-                                            document.getElementById('generate-btn')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                            document.getElementById('generate-btn')?.focus?.();
-                                        }}
-                                        className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gray-950 text-amber-300 px-3 py-2 text-[11px] font-extrabold hover:bg-gray-900 transition-colors cursor-pointer"
-                                    >
-                                        <Sparkles className="w-3.5 h-3.5" />
-                                        Keep all {(formData.photos || []).length} photos
-                                    </button>
+
+                                    <div>
+                                        <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                                            <div className="flex flex-col">
+                                                <label htmlFor="birthdayDate" className={labelCls}>
+                                                    Their birthday <span className={cn(optionalCls, 'text-sm')}>(optional)</span>
+                                                </label>
+                                                <input
+                                                    id="birthdayDate"
+                                                    name="birthdayDate"
+                                                    type="date"
+                                                    min={minDate}
+                                                    max={maxDate}
+                                                    aria-invalid={dateError ? true : undefined}
+                                                    aria-describedby="birthdayDate-help"
+                                                    className={cn(inputCls, 'mt-2 appearance-none px-3 [&::-webkit-date-and-time-value]:text-left', dateError ? inputBad : inputOk, !formData.birthdayDate && 'text-subtle')}
+                                                    value={formData.birthdayDate || ''}
+                                                    onChange={(e) => {
+                                                        set({ birthdayDate: e.target.value });
+                                                        if (dateError) setDateError('');
+                                                    }}
+                                                />
+                                            </div>
+                                            <div className="flex flex-col">
+                                                <label htmlFor="age" className={labelCls}>
+                                                    Turning<span className="sr-only"> (optional)</span>
+                                                </label>
+                                                <input
+                                                    id="age"
+                                                    name="age"
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    pattern="[0-9]*"
+                                                    min="1"
+                                                    max="120"
+                                                    enterKeyHint="next"
+                                                    placeholder="e.g. 21"
+                                                    className={cn(inputCls, 'mt-2', inputOk)}
+                                                    value={formData.age || ''}
+                                                    onWheel={(e) => e.currentTarget.blur()}
+                                                    onChange={(e) => {
+                                                        const n = parseInt(e.target.value, 10);
+                                                        set({ age: Number.isFinite(n) ? Math.min(120, Math.max(0, n)) : '' });
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+                                        <p id="birthdayDate-help" role={dateError ? 'alert' : undefined} className={cn('mt-2 text-sm', dateError ? 'font-medium text-danger' : 'text-muted')}>
+                                            {dateError || 'Add it to schedule a midnight surprise.'}
+                                        </p>
+                                        {!formData.age ? (
+                                            <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Quick age">
+                                                {AGE_CHIPS.map((n) => (
+                                                    <button
+                                                        key={n}
+                                                        type="button"
+                                                        aria-label={`Age ${n}`}
+                                                        onClick={() => {
+                                                            haptic('select');
+                                                            set({ age: n });
+                                                        }}
+                                                        className="press inline-flex h-11 min-w-[44px] items-center justify-center rounded-full border border-line-strong bg-surface px-3 text-[15px] font-medium tabular-nums text-ink fine:hover:border-ink/30"
+                                                    >
+                                                        {n}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        ) : null}
+                                    </div>
+
+                                    <div>
+                                        <label htmlFor="senderName" className={labelCls}>
+                                            Your name <span className={optionalCls}>(they’ll see this)</span>
+                                        </label>
+                                        <input
+                                            id="senderName"
+                                            name="senderName"
+                                            type="text"
+                                            autoComplete="given-name"
+                                            autoCapitalize="words"
+                                            enterKeyHint="next"
+                                            maxLength={80}
+                                            placeholder="e.g. Aarav"
+                                            className={cn(inputCls, 'mt-2', inputOk)}
+                                            value={formData.senderName || ''}
+                                            onChange={(e) => set({ senderName: e.target.value })}
+                                        />
+                                    </div>
                                 </div>
-                            )}
-                        </div>
+                            ) : null}
 
-                        <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100 flex items-start gap-2.5">
-                            <span className="text-base leading-none mt-0.5" aria-hidden="true">🔔</span>
-                            <p className="text-[11px] text-purple-900/80 leading-relaxed">
-                                <strong className="font-bold text-purple-900">Never miss next year:</strong> after your card is ready, add your email in one tap and we&apos;ll remind you in the week before their birthday. Your photos stay saved.
-                            </p>
-                        </div>
+                            {step === 2 ? (
+                                <div className="flex flex-col gap-8">
+                                    <div>
+                                        <div className="flex items-end justify-between gap-3">
+                                            <label htmlFor="message" className={labelCls}>
+                                                Your message <span className={optionalCls}>(optional)</span>
+                                            </label>
+                                            <button
+                                                type="button"
+                                                onClick={openWishes}
+                                                onPointerEnter={() => { import('./WishInspirationModal'); }}
+                                                onFocus={() => { import('./WishInspirationModal'); }}
+                                                className="press -mb-1 -mr-2 inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[15px] font-semibold text-brand-700 fine:hover:bg-brand-50"
+                                            >
+                                                <Quote size={16} strokeWidth={1.75} aria-hidden="true" />
+                                                Pick a wish
+                                            </button>
+                                        </div>
+                                        <textarea
+                                            ref={messageRef}
+                                            id="message"
+                                            name="message"
+                                            rows={4}
+                                            maxLength={MESSAGE_MAX}
+                                            placeholder={`Write something only you would say${name ? ` to ${name}` : ''}…`}
+                                            className={cn(
+                                                'mt-2 block min-h-[120px] w-full resize-none rounded-xl border bg-surface px-4 py-3 text-base leading-6 text-ink placeholder:text-subtle',
+                                                'transition-[border-color,box-shadow] duration-160 focus:outline-none focus:ring-4',
+                                                inputOk,
+                                            )}
+                                            value={formData.message}
+                                            onChange={(e) => {
+                                                if (undo.canUndo) undo.clear();
+                                                set({ message: e.target.value });
+                                            }}
+                                        />
+                                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                                            {[
+                                                { tone: 'warmer', label: 'Warmer', icon: Heart },
+                                                { tone: 'funnier', label: 'Funnier', icon: Laugh },
+                                                { tone: 'shorter', label: 'Shorter', icon: Scissors },
+                                            ].map(({ tone, label, icon: Icon }) => (
+                                                <button
+                                                    key={tone}
+                                                    type="button"
+                                                    onClick={() => handleTone(tone)}
+                                                    className="press inline-flex h-11 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3.5 text-[15px] font-medium text-ink fine:hover:border-ink/30"
+                                                >
+                                                    <Icon size={16} strokeWidth={1.75} aria-hidden="true" className="text-brand-600" />
+                                                    {label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <div
+                                            className={cn(
+                                                'mt-1 flex items-center justify-between gap-3 text-sm',
+                                                toneMsg || undo.canUndo || messageLength > MESSAGE_COUNTER_FROM ? 'min-h-[44px]' : 'min-h-[4px]',
+                                            )}
+                                        >
+                                            <p aria-live="polite" className="font-medium text-success">{toneMsg}</p>
+                                            <div className="flex items-center gap-3">
+                                                {messageLength > MESSAGE_COUNTER_FROM ? (
+                                                    <p className={cn('tabular-nums', messageLength >= MESSAGE_MAX ? 'font-medium text-danger' : 'text-muted')}>
+                                                        {messageLength.toLocaleString('en-IN')} / {MESSAGE_MAX.toLocaleString('en-IN')}
+                                                    </p>
+                                                ) : null}
+                                                {undo.canUndo ? (
+                                                    <motion.button
+                                                        type="button"
+                                                        onClick={handleUndo}
+                                                        initial={reduce ? false : { opacity: 0, scale: 0.9 }}
+                                                        animate={{ opacity: 1, scale: 1 }}
+                                                        className="press -mr-3 inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[15px] font-semibold text-brand-700 fine:hover:bg-brand-50"
+                                                    >
+                                                        <Undo2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                                                        Undo
+                                                    </motion.button>
+                                                ) : null}
+                                            </div>
+                                        </div>
+                                    </div>
 
-                        {/* Summary */}
-                        <div className="rounded-2xl border border-gray-200 overflow-hidden">
-                            <div className="px-4 py-2 bg-gray-50 text-[11px] font-bold uppercase tracking-widest text-gray-500">Your surprise, at a glance</div>
-                            <div className="p-4 text-sm space-y-1.5" data-theme={formData.theme} style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
-                                <p className="text-lg font-extrabold" style={{ fontFamily: 'var(--font-heading)' }}>
-                                    Happy Birthday {formData.recipientName || '…'}! 🎉
-                                </p>
-                                <p className="text-xs opacity-80">
-                                    {[formData.relationship && `For your ${formData.relationship}`, formData.age && `Turning ${formData.age}`, `${(formData.photos || []).length} photo${(formData.photos || []).length === 1 ? '' : 's'}`, themeName, getTrackName(formData.music || 'classic')].filter(Boolean).join(' • ')}
-                                </p>
-                                {formData.message && <p className="text-xs italic opacity-75 line-clamp-2">&ldquo;{formData.message}&rdquo;</p>}
-                                {formData.senderName && <p className="text-xs font-semibold opacity-70">— With love, {formData.senderName}</p>}
-                            </div>
-                        </div>
+                                    <ThemeCarousel
+                                        value={formData.theme}
+                                        onChange={onThemeChange}
+                                        name={name}
+                                        relationship={formData.relationship}
+                                        sheenId={sheenId}
+                                    />
 
-                        {/* Mobile-only Premium Teaser — desktop sees this in the LivePreview sidebar */}
-                        <div className="lg:hidden mt-2">
-                            <CinemaTeaserCard
-                                recipientName={formData.recipientName}
-                                senderName={formData.senderName}
-                                relationship={formData.relationship}
-                                photoSrc={
-                                    formData.photos && formData.photos.length > 0
-                                        ? (typeof formData.photos[0] === 'string' ? formData.photos[0] : formData.photos[0]?.preview)
-                                        : null
-                                }
-                                compact
-                            />
-                        </div>
-                    </div>
-                )}
+                                    <MusicRail value={formData.music || 'classic'} onChange={onMusicChange} />
+                                </div>
+                            ) : null}
 
-                {/* Nav — stacked on phones (Generate on top), side-by-side on desktop */}
-                <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-3 mt-8">
-                    {step > 1 && (
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setStep((s) => s - 1);
-                                scrollToFormTop();
-                            }}
-                            className="inline-flex items-center justify-center gap-1.5 px-5 py-3.5 rounded-xl border-2 border-gray-200 text-gray-700 font-bold hover:border-purple-300 hover:text-purple-700 transition-all cursor-pointer"
-                        >
-                            <ArrowLeft className="w-4 h-4" /> Back
-                        </button>
-                    )}
-                    {step < 3 ? (
-                        <button
-                            type="button"
-                            onClick={goNext}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 py-3.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold shadow-md transition-all cursor-pointer focus:outline-none focus:ring-4 focus:ring-purple-300"
-                        >
-                            Continue <ArrowRight className="w-4 h-4" />
-                        </button>
-                    ) : (
-                        <button
-                            id="generate-btn"
-                            type="submit"
-                            disabled={loading}
-                            aria-busy={loading}
-                            onClick={handleGenerateClick}
-                            className="flex-1 py-3.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold text-base sm:text-lg shadow-md transform hover:-translate-y-0.5 active:scale-[0.98] disabled:transform-none transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-4 focus-visible:ring-purple-300 cursor-pointer"
-                        >
-                            {loading ? (
-                                <><Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> {loadingMessage || 'Wrapping your surprise...'}</>
-                            ) : (
-                                <><Sparkles className="w-5 h-5" aria-hidden="true" /> Generate Free Birthday Page</>
-                            )}
-                        </button>
-                    )}
+                            {step === 3 ? (
+                                <div className="flex flex-col gap-6">
+                                    <div>
+                                        <PhotoUploader photos={photos} setPhotos={setPhotos} maxPhotos={MAX_PHOTOS} freeLimit={FREE_PHOTO_LIMIT} />
+                                        {photos.length > FREE_PHOTO_LIMIT ? (
+                                            <motion.div
+                                                initial={reduce ? false : { opacity: 0, y: 8 }}
+                                                animate={{ opacity: 1, y: 0 }}
+                                                className="mt-4 rounded-2xl border border-gold-600/40 bg-gold-soft p-4"
+                                            >
+                                                <div className="flex gap-3">
+                                                    <span aria-hidden="true" className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-gold-400">
+                                                        <Lock size={15} strokeWidth={2} />
+                                                    </span>
+                                                    <div className="text-[15px] leading-relaxed text-gold-800">
+                                                        <p className="font-semibold">Photos 4 to 12 unlock with VIP.</p>
+                                                        <p>
+                                                            They’re saved with your card. Unlock all {photos.length} for <Price tier="card_vip" /> right after you create.
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        track('photo_cap_upsell_click');
+                                                        setVipSheetOpen(true);
+                                                    }}
+                                                    className="press mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-ink px-5 text-[15px] font-semibold text-white fine:hover:bg-ink-2"
+                                                >
+                                                    <Crown size={16} strokeWidth={1.75} aria-hidden="true" className="text-gold-300" />
+                                                    Keep all {photos.length} photos with VIP
+                                                </button>
+                                            </motion.div>
+                                        ) : null}
+                                    </div>
+
+                                    <PremiereExtras
+                                        open={extrasOpen}
+                                        onOpenChange={toggleExtras}
+                                        birthdayDate={formData.birthdayDate}
+                                        revealAtMidnight={!!formData.revealAtMidnight}
+                                        onRevealChange={(v) => set({ revealAtMidnight: v })}
+                                        voice={formData.voice || null}
+                                        onVoiceChange={(v) => set({ voice: v })}
+                                        secretGift={formData.secretGift || ''}
+                                        onSecretGiftChange={(v) => set({ secretGift: v })}
+                                        onGoToDate={goToDate}
+                                        onEvent={(event) => track(event)}
+                                    />
+
+                                    <section aria-labelledby="gets-title" className="rounded-card border border-line bg-surface px-4 pt-4 sm:px-5">
+                                        <h4 id="gets-title" className="text-[15px] font-semibold text-ink">
+                                            What {name || 'they'} get{name ? 's' : ''}
+                                        </h4>
+                                        <ul className="mt-1 divide-y divide-line">
+                                            <GetsRow icon={Cake} kind="free">Gift reveal, real candles and confetti</GetsRow>
+                                            <GetsRow icon={Palette} kind={vipLook ? 'vip' : 'free'}>
+                                                {vipLook
+                                                    ? <>{themeName(freeThemeFor(formData.theme))} now · <strong className="font-semibold">{themeName(formData.theme)}</strong> with VIP</>
+                                                    : themeName(formData.theme)}
+                                            </GetsRow>
+                                            <GetsRow icon={Music2} kind={vipSong ? 'vip' : 'free'}>
+                                                {vipSong
+                                                    ? <>Classic now · <strong className="font-semibold">{getTrackName(formData.music)}</strong> with VIP</>
+                                                    : formData.music === 'off' ? 'No music' : getTrackName('classic')}
+                                            </GetsRow>
+                                            <GetsRow icon={Camera} kind={lockedCount ? 'vip' : 'free'}>
+                                                {photos.length === 0
+                                                    ? 'No photos yet'
+                                                    : lockedCount
+                                                        ? <>{FREE_PHOTO_LIMIT} photos now · <strong className="font-semibold">{lockedCount} saved for VIP</strong></>
+                                                        : `${photos.length} photo${photos.length === 1 ? '' : 's'}`}
+                                            </GetsRow>
+                                            {PREMIERE_ENABLED && formData.voice ? (
+                                                <GetsRow icon={Mic} kind="premiere">Voice note saved · plays with Premiere</GetsRow>
+                                            ) : null}
+                                            {PREMIERE_ENABLED && formData.revealAtMidnight && future ? (
+                                                <GetsRow icon={MoonStar} kind="premiere">Opens at 12:00 AM on {formatBirthday(formData.birthdayDate)} · with Premiere</GetsRow>
+                                            ) : null}
+                                            {PREMIERE_ENABLED && (formData.secretGift || '').trim() ? (
+                                                <GetsRow icon={Gift} kind="premiere">Secret gift saved · revealed with Premiere</GetsRow>
+                                            ) : null}
+                                            <GetsRow icon={Link2} kind="free">A WhatsApp-ready link, no signup</GetsRow>
+                                        </ul>
+                                    </section>
+                                </div>
+                            ) : null}
+                        </motion.div>
+                    </AnimatePresence>
                 </div>
 
-                <p className="text-center text-xs text-gray-500 mt-5">
-                    Free to create, no signup 💜
-                </p>
+                <StickyActionBar className="-mx-4 mt-8 max-lg:!bg-paper lg:mx-0 lg:pt-6 lg:shadow-[inset_0_1px_0_rgba(28,25,23,0.08)]">
+                        <div className="flex w-full flex-col gap-0.5 py-1.5 lg:py-0">
+                            <div className="flex items-center gap-3">
+                                {step > 1 ? (
+                                    <button
+                                        type="button"
+                                        onClick={goBack}
+                                        aria-label="Back"
+                                        className="press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface text-ink fine:hover:bg-paper-2"
+                                    >
+                                        <ArrowLeft size={20} strokeWidth={1.75} aria-hidden="true" />
+                                    </button>
+                                ) : null}
+                                {step < 3 ? (
+                                    <button type="button" onClick={goNext} className={primaryCta}>
+                                        <span className="truncate">{STEP_CTA[step]}</span>
+                                        <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+                                    </button>
+                                ) : (
+                                    <GenerateButton
+                                        key="generate"
+                                        busy={wrap.open && !wrap.error}
+                                        onArmedClick={() => {
+                                            armedSubmit.current = true;
+                                        }}
+                                    />
+                                )}
+                            </div>
+                            {step === 3 ? (
+                                <p className="text-center text-xs leading-4 text-muted lg:mt-2 lg:text-sm">Free · no signup · upgrade any time</p>
+                            ) : null}
+                        </div>
+                </StickyActionBar>
             </form>
 
-            <WishInspirationModal
-                isOpen={inspirationOpen}
-                onClose={() => setInspirationOpen(false)}
-                onSelectWish={(text) => { set({ message: text }); }}
+            {wishMounted ? (
+                <WishInspirationModal
+                    isOpen={inspirationOpen}
+                    onClose={() => setInspirationOpen(false)}
+                    relationship={formData.relationship}
+                    hasOwnText={hasOwnText}
+                    onSelectWish={(text) => {
+                        wishTextRef.current = text;
+                        undo.clear();
+                        set({ message: text });
+                    }}
+                />
+            ) : null}
+
+            <VipExplainerSheet open={vipSheetOpen} onClose={() => setVipSheetOpen(false)} data={formData} onCommit={commitVip} />
+
+            <WrapOverlay
+                open={wrap.open}
+                phase={wrap.phase}
+                uploaded={wrap.uploaded}
+                total={wrap.total}
+                name={name}
+                error={wrap.error}
+                onRetry={() => runSubmit()}
+                onSkipPhotos={() => runSubmit({ skipPhotos: true })}
+                onBack={() => {
+                    setWrap((w) => ({ ...w, open: false, error: null }));
+                    // The overlay took focus; hand it back to Generate, not <body>.
+                    setTimeout(() => {
+                        const btn = document.getElementById('generate-btn');
+                        try { btn?.focus({ preventScroll: true }); } catch { btn?.focus(); }
+                    }, 50);
+                }}
             />
         </>
     );

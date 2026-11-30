@@ -25,7 +25,7 @@ async function mockUnconfiguredCheckout(page) {
 }
 
 test.describe('VIP and premium payments', () => {
-  test('card VIP test-mode checkout unlocks the card and the customizer saves @critical', async ({
+  test('card VIP test-mode checkout unlocks the card and the customizer saves @critical @mobile', async ({
     page,
     cards,
     db,
@@ -97,7 +97,7 @@ test.describe('VIP and premium payments', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('premium universe checkout falls back to test mode and unlocks the studio @critical', async ({
+  test('premium universe checkout falls back to test mode and unlocks the studio @critical @mobile', async ({
     page,
     pageErrors,
   }) => {
@@ -118,7 +118,9 @@ test.describe('VIP and premium payments', () => {
 
     // The paywall disappears and the studio reports the unlocked state.
     await expect(unlockCta).toHaveCount(0, { timeout: 20_000 });
-    await expect(page.getByText(/Card unlocked — all updates sync live/i)).toBeVisible();
+    // StudioBar: 'Card unlocked — your link updates as you edit' (visible from
+    // 640px, screen-reader text below).
+    await expect(page.getByText(/Card unlocked/i)).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });
@@ -221,7 +223,7 @@ test.describe('VIP and premium payments', () => {
     expect(unlocked.isVipPro).toBe(true);
   });
 
-  test('owner sees the proof-moment upsell after real love @critical', async ({
+  test('owner sees the proof-moment upsell after real love @critical @mobile', async ({
     page,
     cards,
     db,

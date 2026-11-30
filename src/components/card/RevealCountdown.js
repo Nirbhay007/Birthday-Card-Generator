@@ -1,0 +1,133 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Lock } from 'lucide-react';
+import { haptic, prefersReducedMotion } from '@/lib/motion';
+import { GateBadge, GiftArt } from './GiftGateStatic';
+import { lightBurst } from './GiftGate';
+
+const pad = (n) => String(Math.max(0, n)).padStart(2, '0');
+
+function parts(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    return { days, hours, minutes, seconds, total };
+}
+
+/** "Tuesday, 2 December", "Tue, 2 Dec" and "12:00 AM", in the viewer's own timezone. */
+export function formatReveal(iso) {
+    try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return { date: '', shortDate: '', time: '' };
+        const date = d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+        const shortDate = d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+        const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        return { date, shortDate, time };
+    } catch {
+        return { date: '', shortDate: '', time: '' };
+    }
+}
+
+/**
+ * RevealCountdown({ page, revealAt, isOwner, onDone, onSkip })
+ *
+ * Premiere's midnight lock: a sealed, breathing gift with a live
+ * "Opens in HH:MM:SS" (tabular numbers, ticking each second). At zero the
+ * seal cracks, light blooms, and onDone() hands over to the gift gate.
+ * Owners also get a bar to skip it for their own preview.
+ */
+export default function RevealCountdown({ page, revealAt, isOwner = false, onDone, onSkip }) {
+    const target = new Date(revealAt).getTime();
+    const [now, setNow] = useState(() => Date.now());
+    const [cracking, setCracking] = useState(false);
+    const giftRef = useRef(null);
+    const doneRef = useRef(false);
+    const name = page?.recipientName || 'Friend';
+    const { date, shortDate, time } = formatReveal(revealAt);
+    const left = parts(target - now);
+
+    // Tick on whole seconds so the digits change together.
+    useEffect(() => {
+        let timer = 0;
+        const tick = () => {
+            const t = Date.now();
+            setNow(t);
+            timer = window.setTimeout(tick, 1000 - (t % 1000) + 5);
+        };
+        timer = window.setTimeout(tick, 1000 - (Date.now() % 1000) + 5);
+        return () => window.clearTimeout(timer);
+    }, []);
+
+    useEffect(() => {
+        if (left.total > 0 || doneRef.current) return undefined;
+        doneRef.current = true;
+        if (prefersReducedMotion()) {
+            onDone?.();
+            return undefined;
+        }
+        // Seal cracks, then the light, then the gift gate.
+        const raf = window.requestAnimationFrame(() => setCracking(true));
+        haptic('open');
+        const t1 = window.setTimeout(() => lightBurst(giftRef.current, { size: 220, duration: 600 }), 260);
+        const t2 = window.setTimeout(() => onDone?.(), 820);
+        return () => {
+            window.cancelAnimationFrame(raf);
+            window.clearTimeout(t1);
+            window.clearTimeout(t2);
+        };
+    }, [left.total, onDone]);
+
+    const cells = [
+        ...(left.days > 0 ? [{ v: left.days, l: left.days === 1 ? 'day' : 'days' }] : []),
+        { v: pad(left.hours), l: 'hrs' },
+        { v: pad(left.minutes), l: 'min' },
+        { v: pad(left.seconds), l: 'sec' },
+    ];
+    const spoken = `${left.days ? `${left.days} days ` : ''}${left.hours} hours ${left.minutes} minutes`;
+
+    return (
+        <section className={`bgc-gate${isOwner ? ' is-owner' : ''}`} aria-label={`A sealed birthday surprise for ${name}`}>
+            <div className="flex flex-col items-center gap-6">
+                <GateBadge page={page} />
+                <div className="grid place-items-center" style={{ width: 168, height: 168 }}>
+                    <GiftArt sealed cracked={cracking} giftRef={giftRef} breathe={!cracking} />
+                </div>
+                <h1 className="bgc-gate-name" style={{ maxWidth: '18ch' }}>
+                    {name}, something&rsquo;s waiting for you
+                </h1>
+                <div className="flex flex-col items-center gap-3">
+                    <p className="bgc-muted m-0 text-[15px] font-semibold" aria-hidden="true">Opens in</p>
+                    <div className="bgc-count" aria-hidden="true">
+                        {cells.map((c) => (
+                            <span key={c.l} className="bgc-count-cell">
+                                <span className="bgc-count-num">{c.v}</span>
+                                <span className="bgc-count-label">{c.l}</span>
+                            </span>
+                        ))}
+                    </div>
+                    <p className="sr-only">Opens in {spoken}</p>
+                    {date ? (
+                        <p className="bgc-muted m-0 text-[15px]">
+                            {date} at {time}
+                        </p>
+                    ) : null}
+                </div>
+            </div>
+
+            {isOwner ? (
+                <div className="bgc-solid mt-8 flex w-full max-w-sm flex-col items-center gap-3 rounded-3xl px-4 py-4 text-center">
+                    <p className="m-0 flex items-center gap-2 text-[15px] font-semibold leading-snug" style={{ textWrap: 'balance' }}>
+                        <Lock size={16} strokeWidth={1.75} className="bgc-ink shrink-0" aria-hidden="true" />
+                        <span>Locked for them until {time || '12:00 AM'} {shortDate}</span>
+                    </p>
+                    <button type="button" onClick={onSkip} className="bgc-btn bgc-btn-ghost h-11 px-5 text-sm">
+                        Skip (creator preview)
+                    </button>
+                </div>
+            ) : null}
+        </section>
+    );
+}

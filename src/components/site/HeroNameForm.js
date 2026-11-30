@@ -1,0 +1,133 @@
+'use client';
+
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { track } from '@/lib/track';
+import { scrollToCreate, writePrefill } from '@/lib/prefill';
+
+/*
+ * Shared hero-name state. The name lives in memory and travels through a
+ * window CustomEvent; it NEVER goes into a URL (no PII in URLs / GA).
+ * HeroStage, ThemesRail and the try-on sheet read it with useHeroName().
+ */
+export const HERO_NAME_EVENT = 'bgen:hero-name';
+export const DEFAULT_HERO_NAME = 'Ananya';
+const MAX_NAME = 40;
+const LABEL_MAX = 18;
+const DEBOUNCE_MS = 250;
+
+let heroName = '';
+
+export function getHeroName() {
+    return heroName;
+}
+
+function setHeroName(value) {
+    const next = typeof value === 'string' ? value.trim().slice(0, MAX_NAME) : '';
+    if (next === heroName) return;
+    heroName = next;
+    try {
+        window.dispatchEvent(new CustomEvent(HERO_NAME_EVENT, { detail: { name: next } }));
+    } catch { }
+}
+
+function subscribe(onChange) {
+    window.addEventListener(HERO_NAME_EVENT, onChange);
+    return () => window.removeEventListener(HERO_NAME_EVENT, onChange);
+}
+
+/** The typed hero name ('' until someone types). SSR-safe. */
+export function useHeroName() {
+    return useSyncExternalStore(subscribe, getHeroName, () => '');
+}
+
+/** Display name for previews: the typed name or the sample 'Ananya'. */
+export function useDisplayName() {
+    return useHeroName() || DEFAULT_HERO_NAME;
+}
+
+function shortName(name) {
+    const chars = Array.from(name);
+    return chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX).join('').trimEnd()}…` : name;
+}
+
+/**
+ * HeroNameForm: "Who's the birthday for?" + input#hero-name joined with a
+ * 56px button into one pill. Typing re-names the hero demo card (250ms
+ * debounce). Submit writes the prefill, tracks and scrolls to #create; an
+ * empty submit just scrolls (hero_cta_click).
+ */
+export default function HeroNameForm() {
+    // Module state survives client-side navigation, so a re-mounted form
+    // shows the name its button label already uses ('' on the server and at
+    // hydration, so the markup always matches).
+    const [value, setValue] = useState(getHeroName);
+    const settled = useHeroName();
+    const timer = useRef(0);
+    const inputRef = useRef(null);
+
+    useEffect(() => () => window.clearTimeout(timer.current), []);
+
+    const onChange = (e) => {
+        const next = e.target.value;
+        setValue(next);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setHeroName(next), DEBOUNCE_MS);
+    };
+
+    const onSubmit = (e) => {
+        e.preventDefault();
+        window.clearTimeout(timer.current);
+        const name = value.trim().slice(0, MAX_NAME);
+        setHeroName(name);
+        if (name) {
+            writePrefill({ recipientName: name, source: 'hero' });
+            track('hero_name_submit');
+            // Submitting with the keyboard's Go key keeps focus here, and the
+            // phone keyboard would then cover the generator we scroll to.
+            if (document.activeElement === inputRef.current) inputRef.current?.blur();
+            scrollToCreate();
+        } else {
+            track('hero_cta_click');
+            scrollToCreate({ focusId: 'recipientName' });
+        }
+    };
+
+    const label = settled ? `Make ${shortName(settled)}’s card` : 'Start their surprise';
+
+    return (
+        <form onSubmit={onSubmit} noValidate className="w-full max-w-[30rem]" aria-label="Start a birthday card">
+            <label htmlFor="hero-name" className="mb-2 block text-sm font-medium text-muted">
+                Who’s the birthday for?
+            </label>
+            <div className="flex h-14 w-full items-stretch rounded-full border border-line-strong bg-surface shadow-soft transition-[border-color] duration-160 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/15">
+                <input
+                    ref={inputRef}
+                    id="hero-name"
+                    type="text"
+                    inputMode="text"
+                    autoComplete="off"
+                    autoCapitalize="words"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="go"
+                    maxLength={MAX_NAME}
+                    size={1}
+                    placeholder="Their name"
+                    value={value}
+                    onChange={onChange}
+                    className="w-0 min-w-0 flex-1 rounded-l-full bg-transparent pl-5 pr-2 text-base text-ink placeholder:text-subtle focus:outline-none focus-visible:outline-none"
+                />
+                <button
+                    type="submit"
+                    className="press -my-px -mr-px inline-flex h-14 max-w-[62%] shrink-0 items-center justify-center gap-2 rounded-full bg-brand-600 px-5 text-[15px] font-semibold text-white transition-colors duration-160 hover:bg-brand-700 fine:hover:shadow-glow-flame sm:px-6 sm:text-base"
+                >
+                    <span className="truncate">{label}</span>
+                    <ArrowRight className="hidden h-[18px] w-[18px] shrink-0 sm:block" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+            </div>
+        </form>
+    );
+}
+
+export { HeroNameForm };

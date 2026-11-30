@@ -3,8 +3,9 @@ import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { warmOgImage } from '@/lib/og-warm';
 import { isValidEmail, sanitizeText } from '@/lib/utils';
+import { VALID_THEMES, buildClientPage, getPlan } from '@/lib/entitlements';
+import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
 
-const VALID_THEMES = ['fun', 'elegant', 'royal', 'neon', 'midnight', 'princess', 'retro', 'sunset', 'unicorn', 'minimal', 'holo', 'aurora'];
 const VALID_TRACKS = ['classic', 'rock', 'off', 'musicbox', 'strings', 'party', 'piano', 'retro', 'acoustic', 'reggae', 'techno', 'beats', 'waltz', 'lullaby', 'fanfare', 'chamber', 'marching'];
 
 const MAX_PHOTOS = 24;
@@ -28,9 +29,15 @@ export async function PATCH(request, { params }) {
 
         const body = await request.json();
         const {
-            theme, music, message, cleanFree, photos, editToken,
+            theme, music, message, cleanFree, photos,
             birthdayDate, reminderEmail, reminderPhone, remindNextYear,
+            voiceUrl, revealAt, secretGift,
         } = body;
+        // The edit token may arrive in the body (legacy callers) or the
+        // x-edit-token header (same header the owner GET uses).
+        const editToken = typeof body?.editToken === 'string' && body.editToken
+            ? body.editToken
+            : request.headers.get('x-edit-token') || '';
 
         // For cleanFree we need to read existing values — single select query
         if (cleanFree) {
@@ -131,6 +138,19 @@ export async function PATCH(request, { params }) {
             }
         }
 
+        // Premiere inputs: undefined leaves the saved value alone; null or ''
+        // clears it; anything else goes through the same validation as create
+        // (an invalid voice URL or an out-of-range reveal time stores null).
+        if (voiceUrl !== undefined) {
+            updateData.voiceUrl = cleanVoiceUrl(voiceUrl);
+        }
+        if (revealAt !== undefined) {
+            updateData.revealAt = cleanRevealAt(revealAt);
+        }
+        if (secretGift !== undefined) {
+            updateData.secretGift = cleanSecretGift(secretGift);
+        }
+
         if (remindNextYear === false) {
             updateData.reminderOptOutAt = new Date();
         }
@@ -167,6 +187,7 @@ export async function PATCH(request, { params }) {
         const updated = await prisma.birthdayPage.update({
             where: { id },
             data: updateData,
+            include: { _count: { select: { photos: true } } },
         });
 
         // Bust ISR cache so VIP theme/music changes are visible immediately
@@ -183,9 +204,19 @@ export async function PATCH(request, { params }) {
                 theme: updated.theme,
                 music: updated.music,
                 isVip: updated.isVip,
-                photosCount: updated.photos?.length || 0,
+                photosCount: updated._count?.photos || 0,
                 hasReminder: !!updated.reminderEmail,
                 birthdayDate: updated.birthdayDate,
+                // Additive: the owner's saved Premiere inputs, as stored.
+                plan: getPlan(updated),
+                voiceUrl: updated.voiceUrl || null,
+                revealAt: updated.revealAt ? updated.revealAt.toISOString() : null,
+                secretGift: updated.secretGift || null,
+                saved: {
+                    voice: !!updated.voiceUrl,
+                    reveal: !!updated.revealAt,
+                    secretGift: !!updated.secretGift,
+                },
             },
         });
     } catch (error) {
@@ -218,54 +249,40 @@ export async function GET(request, { params }) {
             return NextResponse.json({ success: false, error: 'Card not found' }, { status: 404 });
         }
 
-        const isVip = !!page.isVip;
-        const isVipPro = isVip || !!page.isVipPro;
-        const FREE_THEMES = ['fun', 'elegant'];
-        const PRO_THEMES = ['holo', 'aurora'];
-        const PRO_TRACKS = ['techno', 'chamber', 'marching'];
+        // The owner (valid x-edit-token) also gets the private bits: the open
+        // receipt and their saved Premiere inputs, even on a free card, so the
+        // upgrade sheet can preview them. Recipients never see these.
+        const ownerToken = request.headers.get('x-edit-token');
+        const isOwner = !!(ownerToken && page.editToken && tokensMatch(page.editToken, ownerToken));
 
-        const activeThemeRaw = isVip || isVipPro
-            ? (page.theme || 'royal')
-            : (FREE_THEMES.includes(page.theme) ? page.theme : 'fun');
-        const activeTheme = (!isVipPro && PRO_THEMES.includes(activeThemeRaw)) ? 'royal' : activeThemeRaw;
+        // One gating implementation for the card page and this API. A Premiere
+        // card stays sealed (no message, photos, voice or gift) until the
+        // server's clock passes its midnight reveal; only the owner sees inside.
+        const { clientPage, visiblePhotos, lockedPhotosCount } = buildClientPage(page, { reveal: isOwner });
 
-        const activeMusicRaw = isVip || isVipPro
-            ? (page.music || 'classic')
-            : (page.music === 'off' ? 'off' : 'classic');
-        const activeMusic = (!isVipPro && PRO_TRACKS.includes(activeMusicRaw)) ? 'strings' : activeMusicRaw;
-
-        const allPhotos = page.photos || [];
-        const visiblePhotos = (isVip || isVipPro) ? allPhotos : allPhotos.slice(0, 3);
-        const lockedPhotosCount = (isVip || isVipPro) ? 0 : Math.max(0, allPhotos.length - 3);
-
-        const clientPage = {
-            id: page.id,
-            recipientName: page.recipientName,
-            message: page.message,
-            age: page.age,
-            senderName: page.senderName,
-            theme: activeTheme,
-            music: activeMusic,
-            originalTheme: page.theme,
-            originalMusic: page.music,
-            isVip: isVip || isVipPro,
-            isVipPro,
-            isGroup: !!page.isGroup,
-            birthdayDate: page.birthdayDate ? new Date(page.birthdayDate).toISOString().slice(0, 10) : null,
-            loves: page.loves,
-            viewCount: page.viewCount,
-            lockedPhotosCount,
-            photosCount: allPhotos.length,
-        };
+        let owner = null;
+        if (isOwner) {
+            owner = {
+                firstViewedAt: page.firstViewedAt ? page.firstViewedAt.toISOString() : null,
+                candleBlownAt: page.candleBlownAt ? page.candleBlownAt.toISOString() : null,
+                viewCount: page.viewCount,
+                loves: page.loves,
+                voiceUrl: page.voiceUrl || null,
+                revealAt: page.revealAt ? page.revealAt.toISOString() : null,
+                secretGift: page.secretGift || null,
+            };
+        }
 
         return NextResponse.json({
             success: true,
             page: clientPage,
             photos: visiblePhotos,
             lockedCount: lockedPhotosCount,
+            ...(owner ? { owner } : {}),
         }, {
             headers: {
                 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+                Vary: 'x-edit-token',
             },
         });
     } catch (error) {

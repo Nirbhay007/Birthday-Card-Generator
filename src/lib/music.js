@@ -5,7 +5,7 @@
  * - 'classic': Bundled local MP3 (/happy-birthday.mp3)
  * - 'off': Silent
  * 
- * VIP tier (₹49 upgrade):
+ * VIP tier (paid upgrade; prices live in src/lib/pricing.js):
  * - 'rock': Rock & Roll Birthday (High-voltage electric guitars, punchy drums & driving rock energy)
  * - 'party': Electronic Party Pop (Punchy dance beat, bass pulse & bright hooks)
  * - 'retro': Cyber Synthwave 80s (Nostalgic analog detuned synth lead & 80s drum groove)
@@ -555,12 +555,22 @@ export function stopAllAudioPreviews() {
  * Universal preview player for CreateForm & VipCustomizerModal.
  * Instantly stops any previously playing preview, isolates playback,
  * and notifies listeners.
+ *
+ * playAudioPreview(trackId, onEnded, { maxMs, fadeMs } = {})
+ * - maxMs (optional): stop the preview after this many milliseconds. The
+ *   create flow uses 10s snippets so a tap never commits to a whole song.
+ * - fadeMs (optional): fade the volume out over the last fadeMs before maxMs
+ *   (MP3 path; iOS Safari ignores element volume, so there it simply stops).
+ * onEnded fires when playback finishes on its own (natural end or maxMs),
+ * never when the caller stops it through controller.stop().
  */
-export function playAudioPreview(trackId, onEnded) {
+export function playAudioPreview(trackId, onEnded, opts = {}) {
     // 1. Immediately terminate any existing preview
     stopAllAudioPreviews();
 
     const target = resolveTrackId(trackId);
+    const maxMs = Number(opts?.maxMs) > 0 ? Number(opts.maxMs) : 0;
+    const fadeMs = maxMs ? Math.min(Math.max(0, Number(opts?.fadeMs) || 0), maxMs) : 0;
 
     if (target === 'off') {
         if (onEnded) onEnded();
@@ -576,24 +586,72 @@ export function playAudioPreview(trackId, onEnded) {
     if (audioSrc) {
         try {
             const audio = new Audio(audioSrc);
-            audio.currentTime = 0;
-            audio.play().catch(() => { });
-            audio.onended = () => {
-                if (currentPreview?.id === target) currentPreview = null;
+            let ended = false;
+            let fadeTimer = null;
+            let stopTimer = null;
+            let fadeRaf = 0;
+
+            const clearTimers = () => {
+                if (fadeTimer) clearTimeout(fadeTimer);
+                if (stopTimer) clearTimeout(stopTimer);
+                if (fadeRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(fadeRaf);
+                fadeTimer = null;
+                stopTimer = null;
+                fadeRaf = 0;
+            };
+            const halt = () => {
+                clearTimers();
+                try {
+                    audio.onended = null;
+                    audio.onerror = null;
+                    audio.pause();
+                    audio.currentTime = 0;
+                    audio.src = '';
+                } catch { }
+            };
+            const finish = () => {
+                if (ended) return;
+                ended = true;
+                halt();
+                if (currentPreview?.id === target && currentPreview?.audio === audio) currentPreview = null;
                 if (typeof window !== 'undefined') {
                     window.dispatchEvent(new CustomEvent('bgen:preview_stopped'));
                 }
                 if (onEnded) onEnded();
             };
 
+            audio.currentTime = 0;
+            // A file that fails to load or a blocked play() ends the preview
+            // at once, so no "Previewing…" UI is left running over silence.
+            // (A stop() before play() resolves rejects with AbortError after
+            // `ended` is already set, so finish() is then a no-op.)
+            audio.onerror = finish;
+            audio.play().catch(() => finish());
+            audio.onended = finish;
+
+            if (maxMs) {
+                if (fadeMs > 0) {
+                    fadeTimer = setTimeout(() => {
+                        const startedAt = performance.now();
+                        const from = audio.volume;
+                        const step = () => {
+                            if (ended) return;
+                            const t = Math.min(1, (performance.now() - startedAt) / fadeMs);
+                            try { audio.volume = Math.max(0, from * (1 - t)); } catch { }
+                            if (t < 1) fadeRaf = requestAnimationFrame(step);
+                        };
+                        fadeRaf = requestAnimationFrame(step);
+                    }, Math.max(0, maxMs - fadeMs));
+                }
+                stopTimer = setTimeout(finish, maxMs);
+            }
+
             const controller = {
                 id: target,
+                audio,
                 stop: () => {
-                    try {
-                        audio.pause();
-                        audio.currentTime = 0;
-                        audio.src = '';
-                    } catch { }
+                    ended = true;
+                    halt();
                 },
             };
             currentPreview = controller;
@@ -618,10 +676,12 @@ export function playAudioPreview(trackId, onEnded) {
 
         let cancelSchedule = null;
         let isStopped = false;
+        let stopTimer = null;
 
         const cleanup = () => {
             if (isStopped) return;
             isStopped = true;
+            if (stopTimer) clearTimeout(stopTimer);
             if (cancelSchedule) cancelSchedule();
             try {
                 ctx.close().catch(() => { });
@@ -636,6 +696,7 @@ export function playAudioPreview(trackId, onEnded) {
         cancelSchedule = schedulePolyphonicMelody(ctx, target, () => {
             cleanup();
         });
+        if (maxMs) stopTimer = setTimeout(cleanup, maxMs);
 
         const controller = {
             id: target,

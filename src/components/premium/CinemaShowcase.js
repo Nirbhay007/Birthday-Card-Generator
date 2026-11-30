@@ -1,215 +1,277 @@
 'use client';
 
-import React, { useState, useRef, useMemo } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import gsap from 'gsap';
-import { Sparkles, ArrowRight, Heart, Volume2, ShieldCheck } from 'lucide-react';
-import CelestialCanvas from './CelestialCanvas';
+import { ArrowRight, Clock, Film, Gift, Mic } from 'lucide-react';
+import Button from '@/components/ui/Button';
+import Price from '@/components/ui/Price';
+import Segmented from '@/components/ui/Segmented';
+import CardPreview from '@/components/card-preview/CardPreview';
+import { cn } from '@/lib/utils';
+import { track } from '@/lib/track';
+import { prefersReducedMotion } from '@/lib/motion';
+import { scrollToCreate, writePrefill } from '@/lib/prefill';
+import { PLANS } from '@/lib/pricing';
+import styles from '@/app/page.module.css';
 
-const RELATIONSHIP_PRESETS = [
-    { id: 'Partner', label: '❤️ Partner', name: 'Aanya', quote: 'To the person who makes ordinary days feel like poetry.' },
-    { id: 'Mom', label: '🌸 Mom', name: 'Mom', quote: 'To the woman whose love gave me roots and whose courage gave me wings.' },
-    { id: 'Best Friend', label: '⚡ Best Friend', name: 'Rohan', quote: 'For the one who knows all my messy stories and still answers on the first ring.' },
-    { id: 'Sister', label: '✨ Sister', name: 'Pooja', quote: 'My first best friend, forever confidante, and keeper of all childhood secrets.' },
-    { id: 'Husband', label: '💍 Husband', name: 'Vikram', quote: 'To my favorite teammate, my best friend, and the love of my life.' },
-    { id: 'Dad', label: '🌟 Dad', name: 'Papa', quote: 'For the quiet sacrifices, the steady hands, and warmth that made home feel safe.' },
+// Sample cards per relationship. `relationship` uses the create flow's exact
+// values (it is only prefilled when unambiguous); ids follow REL_IDS style.
+const WHO = [
+    { value: 'partner', label: 'Partner', name: 'Aanya', sender: 'Ravi', theme: 'royal', relationship: 'Partner' },
+    { value: 'mom', label: 'Mom', name: 'Maa', sender: 'Ishaan', theme: 'sunset', relationship: 'Mom' },
+    { value: 'dad', label: 'Dad', name: 'Papa', sender: 'Meera', theme: 'midnight', relationship: 'Dad' },
+    {
+        value: 'bestfriend',
+        label: (
+            <>
+                <span className="sm:hidden">Bestie</span>
+                <span className="hidden sm:inline">Best friend</span>
+            </>
+        ),
+        name: 'Rohan',
+        sender: 'Kabir',
+        theme: 'neon',
+        relationship: 'Best Friend',
+    },
+    { value: 'sibling', label: 'Sibling', name: 'Pooja', sender: 'Arjun', theme: 'princess', relationship: null },
 ];
 
+const POINTS = [
+    { icon: Clock, text: PLANS.premiere.outcomes[0] },
+    { icon: Mic, text: PLANS.premiere.outcomes[1] },
+    { icon: Film, text: PLANS.premiere.outcomes[2] },
+    { icon: Gift, text: PLANS.premiere.outcomes[3] },
+];
+
+const COUNT_FROM = 12;
+const OPEN_HOLD_MS = 4200;
+
+const pad = (n) => String(n).padStart(2, '0');
+
+function Chip({ children, className }) {
+    return (
+        <span
+            className={cn(
+                'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-[rgba(18,14,12,.78)] px-2.5 text-xs font-semibold text-velvet-ink ring-1 ring-velvet-line',
+                className,
+            )}
+        >
+            {children}
+        </span>
+    );
+}
+
+/**
+ * The Premiere showcase (homepage velvet band, before #pricing).
+ * Client component that server-renders. A royal phone card in gift mode with
+ * a ticking demo countdown, a voice-note chip and a film chip; the
+ * "Who is it for" control swaps the sample. Pointer tilt only on fine
+ * pointers (rAF, 6deg max, transform only). No canvas, no GSAP.
+ */
 export default function CinemaShowcase() {
-    const [selectedRel, setSelectedRel] = useState(RELATIONSHIP_PRESETS[0]);
-    const photoFrameRef = useRef(null);
+    const [who, setWho] = useState('partner');
+    const [secs, setSecs] = useState(COUNT_FROM);
+    const sample = WHO.find((w) => w.value === who) || WHO[0];
+    const opened = secs <= 0;
 
-    const handlePointerMove = (e) => {
-        const frame = photoFrameRef.current;
-        if (!frame) return;
-        const rect = frame.getBoundingClientRect();
-        const x = (e.clientX ?? e.touches?.[0]?.clientX ?? rect.left + rect.width / 2) - rect.left - rect.width / 2;
-        const y = (e.clientY ?? e.touches?.[0]?.clientY ?? rect.top + rect.height / 2) - rect.top - rect.height / 2;
-        const rx = -(y / (rect.height / 2)) * 10;
-        const ry = (x / (rect.width / 2)) * 10;
-        gsap.to(frame, {
-            rotateX: rx,
-            rotateY: ry,
-            transformPerspective: 950,
-            duration: 0.3,
-            ease: 'power2.out',
+    const sceneRef = useRef(null);
+    const tiltRef = useRef(null);
+
+    // Demo countdown: ticks only while visible and the tab is visible.
+    useEffect(() => {
+        const node = sceneRef.current;
+        if (!node) return undefined;
+        let visible = false;
+        let timer = 0;
+        const tick = () => {
+            window.clearTimeout(timer);
+            if (!visible || document.visibilityState !== 'visible') return;
+            timer = window.setTimeout(() => {
+                // At zero, hold: the effect below restarts the countdown
+                // after OPEN_HOLD_MS so the "opened" frame is actually seen.
+                setSecs((s) => (s <= 0 ? s : s - 1));
+                tick();
+            }, 1000);
+        };
+        const io = typeof IntersectionObserver === 'function'
+            ? new IntersectionObserver((entries) => {
+                visible = entries.some((e) => e.isIntersecting);
+                node.toggleAttribute('data-offscreen', !visible);
+                tick();
+            }, { threshold: 0.2 })
+            : null;
+        io?.observe(node);
+        const onVis = () => tick();
+        document.addEventListener('visibilitychange', onVis);
+        return () => {
+            io?.disconnect();
+            window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', onVis);
+        };
+    }, []);
+
+    // Hold the "opened" frame a little longer than one tick.
+    useEffect(() => {
+        if (!opened) return undefined;
+        const t = window.setTimeout(() => setSecs(COUNT_FROM), OPEN_HOLD_MS);
+        return () => window.clearTimeout(t);
+    }, [opened]);
+
+    // Pointer tilt (fine pointers only, never on touch or reduced motion).
+    useEffect(() => {
+        const scene = sceneRef.current;
+        const card = tiltRef.current;
+        if (!scene || !card) return undefined;
+        if (typeof window.matchMedia !== 'function') return undefined;
+        if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches || prefersReducedMotion()) return undefined;
+        let raf = 0;
+        let target = null;
+        const apply = () => {
+            raf = 0;
+            if (!target) return;
+            card.style.transform = `rotateX(${target.rx.toFixed(2)}deg) rotateY(${target.ry.toFixed(2)}deg)`;
+        };
+        const onMove = (e) => {
+            const r = scene.getBoundingClientRect();
+            const x = (e.clientX - r.left) / r.width - 0.5;
+            const y = (e.clientY - r.top) / r.height - 0.5;
+            target = { rx: Math.max(-6, Math.min(6, -y * 12)), ry: Math.max(-6, Math.min(6, x * 12)) };
+            card.dataset.tilting = 'true';
+            if (!raf) raf = window.requestAnimationFrame(apply);
+        };
+        const onLeave = () => {
+            target = null;
+            if (raf) window.cancelAnimationFrame(raf);
+            raf = 0;
+            card.dataset.tilting = 'false';
+            card.style.transform = '';
+        };
+        scene.addEventListener('pointermove', onMove);
+        scene.addEventListener('pointerleave', onLeave);
+        return () => {
+            scene.removeEventListener('pointermove', onMove);
+            scene.removeEventListener('pointerleave', onLeave);
+            if (raf) window.cancelAnimationFrame(raf);
+        };
+    }, []);
+
+    const startPremiere = (e) => {
+        e.preventDefault();
+        writePrefill({
+            plan: 'premiere',
+            source: 'showcase',
+            ...(sample.relationship ? { relationship: sample.relationship } : {}),
         });
+        track('showcase_cta_click', { path: '/#premiere' });
+        scrollToCreate();
     };
 
-    const handlePointerLeave = () => {
-        const frame = photoFrameRef.current;
-        if (!frame) return;
-        gsap.to(frame, {
-            rotateX: 0,
-            rotateY: 0,
-            duration: 0.6,
-            ease: 'elastic.out(1, 0.45)',
-        });
-    };
+    const overlay = (
+        <>
+            <Chip>
+                <span className="text-gold-300">Preview</span>
+                <span aria-hidden="true" className="h-3 w-px bg-velvet-line" />
+                <span className="tabular-nums">{opened ? 'Opened at 12:00 AM' : `Opens in 00:00:${pad(secs)}`}</span>
+            </Chip>
+            <Chip>
+                <span className={cn(styles.eq, 'text-gold-300')} aria-hidden="true">
+                    <span /><span /><span /><span />
+                </span>
+                <span className="tabular-nums">0:24 · From {sample.sender}</span>
+            </Chip>
+            <Chip>
+                <Film size={12} strokeWidth={1.75} className="text-gold-300" aria-hidden="true" />
+                Birthday film
+            </Chip>
+        </>
+    );
 
     return (
-        <section className="relative overflow-hidden rounded-[2.5rem] border border-[#f2c14e]/40 bg-[#090414] text-[#fbf7ee] shadow-2xl p-6 sm:p-10 lg:p-12 my-12">
-            {/* Background Stardust & Constellations */}
-            <CelestialCanvas density={40} speed={0.2} />
-
-            <div className="relative z-10 max-w-5xl mx-auto">
-                {/* Top Badge */}
-                <div className="flex items-center justify-center">
-                    <div className="inline-flex items-center gap-2 rounded-full border border-[#f2c14e]/40 bg-[#f2c14e]/10 px-4 py-1.5 text-xs font-extrabold text-[#f7dc9a] backdrop-blur-md shadow-inner mb-6">
-                        <Sparkles className="w-3.5 h-3.5 text-[#f2c14e]" />
-                        <span>The Private Cinema Keepsake · ₹99 ($1 worldwide)</span>
-                    </div>
-                </div>
-
-                {/* Main Heading */}
-                <div className="text-center max-w-2xl mx-auto mb-8">
-                    <h2 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight">
-                        Don’t just wish them.<br />
-                        <span className="bg-gradient-to-r from-[#f7dc9a] via-[#f2c14e] to-[#fb7185] bg-clip-text text-transparent">
-                            Give them happy tears.
-                        </span>
+        <section id="premiere" aria-labelledby="premiere-title" className="relative scroll-mt-20 max-md:scroll-mt-0">
+            <div className="mx-auto grid max-w-6xl gap-10 px-4 pb-14 pt-16 sm:px-6 lg:grid-cols-12 lg:grid-rows-[auto_auto] lg:gap-x-12 lg:gap-y-8 lg:pb-20 lg:pt-24">
+                <div className="lg:col-span-6 lg:row-start-1 lg:self-end">
+                    <p className="eyebrow-velvet">Premiere</p>
+                    <h2 id="premiere-title" className="mt-3 font-display text-display-l text-balance text-velvet-ink">
+                        Make it land at midnight.
                     </h2>
-                    <p className="mt-3 text-sm sm:text-base text-[#c4b6db] leading-relaxed">
-                        A wax-sealed envelope, floating starlit memory portrait, three honest reasons you cherish them, and an interactive candle finale they will re-read at 2 AM.
+                    <p className="mt-4 max-w-lg text-body-l text-velvet-muted text-pretty">
+                        Premiere opens at 12:00 AM on their birthday, plays your voice, and ends with a film made from your photos.
+                    </p>
+
+                    <div className={cn('mt-7 max-w-[520px]', styles.whoFor)}>
+                        <p className="mb-2 text-sm font-medium text-velvet-muted" aria-hidden="true">Who is it for?</p>
+                        <Segmented
+                            ariaLabel="Who is it for"
+                            tone="velvet"
+                            options={WHO.map(({ value, label }) => ({ value, label }))}
+                            value={who}
+                            onChange={setWho}
+                        />
+                    </div>
+
+                    <ul className="mt-7 hidden gap-x-6 gap-y-3 sm:grid sm:grid-cols-2">
+                        {POINTS.map(({ icon: Icon, text }) => (
+                            <li key={text} className="flex items-start gap-2.5 text-[15px] leading-snug text-velvet-ink/90">
+                                <Icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-gold-300" aria-hidden="true" />
+                                <span className="text-pretty">{text}</span>
+                            </li>
+                        ))}
+                    </ul>
+
+                </div>
+
+                <div className="lg:col-span-6 lg:col-start-7 lg:row-span-2 lg:row-start-1 lg:self-center">
+                    <div ref={sceneRef} className={cn('relative mx-auto w-fit', styles.tiltScene)}>
+                        <span
+                            className="pointer-events-none absolute left-1/2 top-1/2 -z-10 aspect-square w-[150%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(closest-side,rgba(242,193,78,.14),transparent_70%)]"
+                            aria-hidden="true"
+                        />
+                        <div ref={tiltRef} className={styles.tilt} data-tilting="false">
+                            <div key={`${sample.value}-${opened ? 'open' : 'gift'}`} className={styles.revealSwap}>
+                                <CardPreview
+                                    theme={sample.theme}
+                                    variant="paid"
+                                    mode={opened ? 'full' : 'gift'}
+                                    size="phone"
+                                    name={sample.name}
+                                    sender={sample.sender}
+                                    message={opened ? 'You were the first thing I thought of at midnight.' : ''}
+                                    overlay={overlay}
+                                />
+                            </div>
+                        </div>
+                    </div>
+                    <p className="mt-4 text-center text-sm text-velvet-muted">
+                        A preview with a sample name. Yours counts down to their real birthday.
                     </p>
                 </div>
 
-                {/* Relationship Selector Tabs */}
-                <div className="mb-8">
-                    <p className="text-center text-[11px] font-extrabold uppercase tracking-widest text-[#9f94b8] mb-3">
-                        Choose who you want to surprise:
-                    </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                        {RELATIONSHIP_PRESETS.map((preset) => {
-                            const active = selectedRel.id === preset.id;
-                            return (
-                                <button
-                                    key={preset.id}
-                                    type="button"
-                                    onClick={() => setSelectedRel(preset)}
-                                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                                        active
-                                            ? 'bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] shadow-md scale-105'
-                                            : 'bg-white/5 border border-white/10 text-[#d2c7e2] hover:bg-white/10 hover:border-white/20'
-                                    }`}
-                                >
-                                    {preset.label}
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* Two-column layout: 3D Photo on Left, The 4 Acts on Right */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                    {/* Left: 3D Floating Portrait */}
-                    <div className="lg:col-span-5 flex flex-col items-center">
-                        <div
-                            className="relative w-full max-w-[320px] mx-auto cursor-pointer"
-                            style={{ perspective: '950px' }}
-                            onPointerMove={handlePointerMove}
-                            onPointerLeave={handlePointerLeave}
-                        >
-                            {/* Ambient Glow */}
-                            <div
-                                className="absolute -inset-3 rounded-3xl bg-gradient-to-tr from-[#f2c14e]/40 via-[#c084fc]/30 to-[#fb7185]/40 blur-2xl opacity-80 -z-10 animate-pulse"
-                                style={{ animationDuration: '4s' }}
-                            />
-
-                            <div
-                                ref={photoFrameRef}
-                                className="relative overflow-hidden rounded-3xl border-2 border-[#f2c14e]/60 bg-[#160b29]/95 p-3 shadow-2xl backdrop-blur-md transition-transform"
-                                style={{ transformStyle: 'preserve-3d' }}
-                            >
-                                <div className="relative aspect-square rounded-2xl overflow-hidden bg-black/50">
-                                    <img
-                                        src="/sample-memory.jpg"
-                                        alt={`Cinema Memory for ${selectedRel.name}`}
-                                        className="w-full h-full object-cover"
-                                    />
-                                    {/* Wax Seal Stamp badge */}
-                                    <div className="absolute bottom-3 right-3 flex items-center gap-1.5 bg-gradient-to-r from-[#8b1e2a] to-[#68111d] text-amber-200 border border-amber-300/50 px-2.5 py-1 rounded-full text-xs font-extrabold shadow-xl">
-                                        <span aria-hidden="true">💌</span>
-                                        <span>Wax Sealed</span>
-                                    </div>
-                                </div>
-
-                                <div className="pt-3 pb-1 text-center">
-                                    <p className="text-xs sm:text-sm italic text-[#f7dc9a] font-serif leading-snug">
-                                        &ldquo;{selectedRel.quote}&rdquo;
-                                    </p>
-                                    <p className="text-[10px] text-[#9f94b8] mt-1.5 font-semibold uppercase tracking-wider">
-                                        For {selectedRel.name} ({selectedRel.id})
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                        <p className="text-center text-[11px] text-[#9f94b8] mt-3">
-                            👆 Hover or touch to feel the 3D starlight memory depth
-                        </p>
-                    </div>
-
-                    {/* Right: The 4 Acts */}
-                    <div className="lg:col-span-7 space-y-4">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="p-4 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm">
-                                <span className="text-xs font-extrabold uppercase tracking-wider text-[#f2c14e] flex items-center gap-1.5">
-                                    <span>💌</span> Act I: The Mystery Envelope
-                                </span>
-                                <p className="text-xs text-[#dcd2ec] mt-1.5 leading-relaxed">
-                                    A custom wax seal bearing their initial that cracks open with an authentic seal-breaking sound.
-                                </p>
-                            </div>
-
-                            <div className="p-4 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm">
-                                <span className="text-xs font-extrabold uppercase tracking-wider text-[#f2c14e] flex items-center gap-1.5">
-                                    <span>🌌</span> Act II: Starlight Memory Art
-                                </span>
-                                <p className="text-xs text-[#dcd2ec] mt-1.5 leading-relaxed">
-                                    Their favorite photo floats inside interactive starlight, illuminated with a tailored dedication.
-                                </p>
-                            </div>
-
-                            <div className="p-4 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm">
-                                <span className="text-xs font-extrabold uppercase tracking-wider text-[#f2c14e] flex items-center gap-1.5">
-                                    <span>💜</span> Act III: Three Honest Reasons
-                                </span>
-                                <p className="text-xs text-[#dcd2ec] mt-1.5 leading-relaxed">
-                                    Deep, human, un-robotic words about why they matter so deeply to your life.
-                                </p>
-                            </div>
-
-                            <div className="p-4 rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm">
-                                <span className="text-xs font-extrabold uppercase tracking-wider text-[#f2c14e] flex items-center gap-1.5">
-                                    <span>🎂</span> Act IV: The Candle Blowout
-                                </span>
-                                <p className="text-xs text-[#dcd2ec] mt-1.5 leading-relaxed">
-                                    They blow into their phone mic to extinguish the flame, launching celebratory gold fireworks.
-                                </p>
-                            </div>
-                        </div>
-
-                        {/* CTA + Reassurance */}
-                        <div className="pt-2 space-y-3">
-                            <Link
-                                href={`/premium?for=${encodeURIComponent(selectedRel.id.toLowerCase())}&to=${encodeURIComponent(selectedRel.name)}`}
-                                prefetch={false}
-                                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#f2c14e] via-[#f7dc9a] to-[#fb7185] px-7 py-4 text-sm sm:text-base font-extrabold text-[#241031] shadow-xl hover:shadow-2xl hover:scale-[1.01] active:scale-[0.99] transition-all cursor-pointer"
-                            >
-                                <span>Preview {selectedRel.name}&apos;s Cinema (Free to Try)</span>
-                                <ArrowRight className="w-5 h-5 text-[#241031]" />
-                            </Link>
-
-                            <div className="flex items-center justify-between text-[11px] text-[#9f94b8] px-1">
-                                <span className="flex items-center gap-1">
-                                    <ShieldCheck className="w-3.5 h-3.5 text-[#f2c14e]" /> The free card creator stays free
-                                </span>
-                                <span>No account needed · Instant delivery</span>
-                            </div>
-                        </div>
-                    </div>
+                <div className="flex flex-col items-stretch gap-4 sm:items-start lg:col-span-6 lg:row-start-2 lg:self-start">
+                    <ShowcaseCtas onStart={startPremiere} />
                 </div>
             </div>
         </section>
+    );
+}
+
+function ShowcaseCtas({ onStart }) {
+    return (
+        <>
+            <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center sm:gap-5">
+                <Button as="a" href="#create" variant="vip" size="lg" onClick={onStart} trailing={<ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />}>
+                    Start a Premiere card
+                </Button>
+                <p className="text-center text-sm text-velvet-muted sm:text-left">
+                    <span className="font-semibold text-velvet-ink"><Price tier="card_premiere" /></span> one-time, after you make the card
+                </p>
+            </div>
+            <Link
+                href="/premium?occasion=anniversary&for=partner"
+                prefetch={false}
+                className="inline-flex min-h-[44px] items-center gap-1.5 self-center text-[15px] text-velvet-ink underline decoration-velvet-muted/60 decoration-1 underline-offset-4 transition-colors hover:decoration-velvet-ink sm:self-start"
+            >
+                For a partner or anniversary? Try the Love Letter Universe
+            </Link>
+        </>
     );
 }

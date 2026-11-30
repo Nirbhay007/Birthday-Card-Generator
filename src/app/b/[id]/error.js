@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react';
 import Link from 'next/link';
-import { RefreshCw, Home } from 'lucide-react';
+import { RefreshCw, Home, Gift } from 'lucide-react';
 
 // DOM mutations caused by Google Translate, Grammarly, Password Managers, or in-app webviews
 const BENIGN_DOM_MUTATION = /not a child of this node|removeChild|insertBefore|appendChild/i;
@@ -63,29 +63,29 @@ export default function CardErrorBoundary({ error, reset }) {
     }, [error, reset]);
 
     return (
-        <main className="min-h-screen bg-stone-950 text-stone-100 flex items-center justify-center px-4 py-16">
-            <div className="max-w-md w-full bg-stone-900/90 border border-stone-800 rounded-3xl p-8 text-center shadow-2xl backdrop-blur-xl">
-                <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto mb-5 text-3xl">
-                    🎂
+        <main className="flex min-h-[100dvh] items-center justify-center bg-paper px-5 py-16 text-ink">
+            <div className="w-full max-w-sm text-center">
+                <div className="mx-auto mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-paper-2">
+                    <Gift size={26} strokeWidth={1.75} className="text-brand-600" aria-hidden="true" />
                 </div>
-                <h1 className="text-xl font-black text-white mb-2">Opening Birthday Surprise...</h1>
-                <p className="text-sm text-stone-400 mb-6 leading-relaxed">
-                    We had a temporary issue loading this card. Please tap below to retry!
+                <h1 className="m-0 font-display text-display-m">This surprise needs a second try</h1>
+                <p className="m-0 mt-2 text-[15px] leading-relaxed text-muted">
+                    Something went wrong while opening the card. Your card is safe. Tap below to load it again.
                 </p>
-                <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                <div className="mt-6 flex flex-col gap-3">
                     <button
                         type="button"
                         onClick={() => (typeof reset === 'function' ? reset() : window.location.reload())}
-                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm shadow-lg transition-all cursor-pointer"
+                        className="press inline-flex h-14 items-center justify-center gap-2 rounded-full bg-brand-600 px-6 text-base font-semibold text-white hover:bg-brand-700"
                     >
-                        <RefreshCw className="w-4 h-4" />
+                        <RefreshCw size={18} strokeWidth={1.75} aria-hidden="true" />
                         <span>Tap to reload</span>
                     </button>
                     <Link
                         href="/"
-                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 font-bold text-sm transition-all"
+                        className="press inline-flex h-12 items-center justify-center gap-2 rounded-full border border-line-strong bg-surface px-6 text-[15px] font-semibold text-ink hover:bg-paper-2"
                     >
-                        <Home className="w-4 h-4" />
+                        <Home size={18} strokeWidth={1.75} aria-hidden="true" />
                         <span>Create a Card</span>
                     </Link>
                 </div>
@@ -93,4 +93,3 @@ export default function CardErrorBoundary({ error, reset }) {
         </main>
     );
 }
-

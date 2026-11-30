@@ -1,7 +1,8 @@
 /**
  * Client-side image utility for normalizing and compressing user-uploaded photos.
  * Handles Apple HEIC/HEIF files, downscales high-megapixel camera photos,
- * and converts them into lightweight, universal JPEGs for fast uploads.
+ * and converts them into lightweight JPEGs (or WebP/PNG when the image has
+ * real transparency) for fast uploads. Small GIFs pass through untouched.
  */
 
 export function isHeicFile(file) {
@@ -121,11 +122,66 @@ export async function convertHeicToJpeg(file) {
     );
 }
 
+const GIF_PASSTHROUGH_MAX = 5 * 1024 * 1024; // matches the upload route's photo limit
+// Formats that can carry transparency. Re-encoding these as JPEG would paint
+// every transparent pixel black, so they keep an alpha-capable format.
+const ALPHA_CAPABLE = ['image/png', 'image/webp', 'image/avif', 'image/gif'];
+
+function isGif(file) {
+    const type = (file?.type || '').toLowerCase();
+    return type === 'image/gif' || /\.gif$/i.test(file?.name || '');
+}
+
+function canCarryAlpha(file) {
+    const type = (file?.type || '').toLowerCase();
+    if (ALPHA_CAPABLE.includes(type)) return true;
+    return /\.(png|webp|avif|gif)$/i.test(file?.name || '');
+}
+
+/**
+ * True when any sampled pixel is not fully opaque. Samples a grid (at most
+ * ~65k pixels) so a 1600px photo costs a few milliseconds, not a full scan.
+ */
+function hasRealAlpha(ctx, width, height) {
+    try {
+        const { data } = ctx.getImageData(0, 0, width, height);
+        const pixels = width * height;
+        const stride = Math.max(1, Math.floor(pixels / 65536));
+        for (let i = 0; i < pixels; i += stride) {
+            if (data[i * 4 + 3] < 255) return true;
+        }
+        // Always check the four corners: transparent padding lives there.
+        const corners = [0, width - 1, (height - 1) * width, height * width - 1];
+        return corners.some((i) => data[i * 4 + 3] < 255);
+    } catch {
+        // Tainted or unreadable canvas: assume transparency to stay safe.
+        return true;
+    }
+}
+
+function canvasToBlob(canvas, type, quality) {
+    return new Promise((resolve) => {
+        try {
+            canvas.toBlob((blob) => resolve(blob || null), type, quality);
+        } catch {
+            resolve(null);
+        }
+    });
+}
+
+function renameTo(name, ext) {
+    return (name || 'photo').replace(/\.[^.]+$/, '').slice(0, 80) + '.' + ext;
+}
+
 /**
  * Downscales and compresses an image File using HTML Canvas.
  * - Handles HEIC conversion first if required.
+ * - GIFs up to 5MB pass through untouched (keeps animation).
  * - Caps max dimension at `maxDim` (default 1600px).
- * - Encodes as JPEG at `quality` (default 0.82).
+ * - Opaque images are encoded as JPEG at `quality` (default 0.82).
+ * - Images with real transparency (PNG/WebP/AVIF/GIF with alpha) are encoded
+ *   as WebP (quality .86) when the canvas supports it, otherwise PNG. Never
+ *   JPEG, which would turn the transparent areas black.
  * - Keeps already small (<300KB) JPEG/PNG/WebP files intact to avoid unnecessary recompression.
  */
 export async function compressAndNormalizeImage(file, maxDim = 1600, quality = 0.82) {
@@ -144,16 +200,21 @@ export async function compressAndNormalizeImage(file, maxDim = 1600, quality = 0
         return workFile;
     }
 
-    // 2. If it's not an image MIME type and doesn't look like an image, return as-is
+    // 2. Animated GIFs: the canvas would keep only the first frame.
+    if (isGif(workFile) && workFile.size <= GIF_PASSTHROUGH_MAX) {
+        return workFile;
+    }
+
+    // 3. If it's not an image MIME type and doesn't look like an image, return as-is
     const isImageLike =
         (workFile.type && workFile.type.startsWith('image/')) ||
-        /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|svg|ico)$/i.test(workFile.name || '');
+        /\.(jpe?g|png|webp|gif|bmp|tiff?|avif|ico)$/i.test(workFile.name || '');
 
     if (!isImageLike) {
         return workFile;
     }
 
-    // 3. Skip already compressed small files
+    // 4. Skip already compressed small files
     if (
         workFile.size < 300 * 1024 &&
         (workFile.type === 'image/jpeg' || workFile.type === 'image/webp' || workFile.type === 'image/png')
@@ -161,98 +222,72 @@ export async function compressAndNormalizeImage(file, maxDim = 1600, quality = 0
         return workFile;
     }
 
-    // 4. Decode and compress using Image + Canvas
-    return new Promise((resolve) => {
-        if (typeof window === 'undefined') {
-            resolve(workFile);
-            return;
-        }
+    if (typeof window === 'undefined') return workFile;
 
+    // 5. Decode and compress using Image + Canvas
+    const img = await new Promise((resolve) => {
         let objectUrl = '';
         try {
             objectUrl = URL.createObjectURL(workFile);
         } catch {
-            resolve(workFile);
+            resolve(null);
             return;
         }
-
-        const img = new Image();
-        let isDone = false;
-
-        const cleanup = () => {
-            if (objectUrl) {
-                try {
-                    URL.revokeObjectURL(objectUrl);
-                } catch {}
-                objectUrl = '';
-            }
-        };
-
-        const finish = (result) => {
-            if (isDone) return;
-            isDone = true;
-            cleanup();
-            resolve(result);
-        };
-
-        img.onload = () => {
-            try {
-                let { naturalWidth: width, naturalHeight: height } = img;
-                if (!width || !height) {
-                    width = img.width;
-                    height = img.height;
-                }
-
-                if (!width || !height) {
-                    finish(workFile);
-                    return;
-                }
-
-                const scale = Math.min(1, maxDim / Math.max(width, height));
-                const targetWidth = Math.round(width * scale);
-                const targetHeight = Math.round(height * scale);
-
-                // If already within bounds and JPEG under 1.5MB, no resize needed
-                if (scale >= 1 && workFile.type === 'image/jpeg' && workFile.size < 1.5 * 1024 * 1024) {
-                    finish(workFile);
-                    return;
-                }
-
-                const canvas = document.createElement('canvas');
-                canvas.width = targetWidth;
-                canvas.height = targetHeight;
-                const ctx = canvas.getContext('2d');
-                if (!ctx) {
-                    finish(workFile);
-                    return;
-                }
-
-                ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-                canvas.toBlob(
-                    (blob) => {
-                        if (!blob) {
-                            finish(workFile);
-                            return;
-                        }
-                        const finalName = (workFile.name || 'photo.jpg')
-                            .replace(/\.[^.]+$/, '')
-                            .slice(0, 80) + '.jpg';
-                        finish(new File([blob], finalName, { type: 'image/jpeg' }));
-                    },
-                    'image/jpeg',
-                    quality
-                );
-            } catch (err) {
-                console.warn('Canvas compression error:', err);
-                finish(workFile);
-            }
-        };
-
-        img.onerror = () => {
+        const el = new Image();
+        el.decoding = 'async';
+        el.onload = () => resolve({ el, objectUrl });
+        el.onerror = () => {
+            try { URL.revokeObjectURL(objectUrl); } catch { }
             console.warn('Could not decode image for canvas compression, returning workFile');
-            finish(workFile);
+            resolve(null);
         };
-
-        img.src = objectUrl;
+        el.src = objectUrl;
     });
+    if (!img) return workFile;
+
+    try {
+        const { el } = img;
+        let width = el.naturalWidth || el.width;
+        let height = el.naturalHeight || el.height;
+        if (!width || !height) return workFile;
+
+        const scale = Math.min(1, maxDim / Math.max(width, height));
+        const targetWidth = Math.max(1, Math.round(width * scale));
+        const targetHeight = Math.max(1, Math.round(height * scale));
+
+        // Already within bounds and a modest JPEG: no resize needed.
+        if (scale >= 1 && workFile.type === 'image/jpeg' && workFile.size < 1.5 * 1024 * 1024) {
+            return workFile;
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext('2d', { willReadFrequently: canCarryAlpha(workFile) });
+        if (!ctx) return workFile;
+        ctx.drawImage(el, 0, 0, targetWidth, targetHeight);
+
+        const transparent = canCarryAlpha(workFile) && hasRealAlpha(ctx, targetWidth, targetHeight);
+        if (transparent) {
+            const webp = await canvasToBlob(canvas, 'image/webp', 0.86);
+            // Browsers without WebP encoding silently hand back a PNG.
+            if (webp && webp.type === 'image/webp') {
+                return new File([webp], renameTo(workFile.name, 'webp'), { type: 'image/webp' });
+            }
+            const png = await canvasToBlob(canvas, 'image/png');
+            if (png && png.size > 0 && png.size < workFile.size) {
+                return new File([png], renameTo(workFile.name, 'png'), { type: 'image/png' });
+            }
+            return workFile;
+        }
+
+        const jpeg = await canvasToBlob(canvas, 'image/jpeg', quality);
+        if (!jpeg) return workFile;
+        return new File([jpeg], renameTo(workFile.name, 'jpg'), { type: 'image/jpeg' });
+    } catch (err) {
+        console.warn('Canvas compression error:', err);
+        return workFile;
+    } finally {
+        try { URL.revokeObjectURL(img.objectUrl); } catch { }
+    }
 }

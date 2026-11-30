@@ -107,8 +107,11 @@
 /* Never squash a part mid-line: parts keep their size, the frame clips. */
 .layer > * { flex-shrink: 0; }
 .phone .layer { padding-top: calc(var(--u) * 14); }
-/* Leave room for overlay chips (countdown, voice) at the bottom. */
+/* Leave room for overlay chips (countdown, voice) at the bottom. The sender
+   line sits in that band on busy paid previews (crown + 4 photos), so the
+   chips take its place instead of printing over it. */
 .withOverlay .layer:not(.giftLayer) { padding-bottom: calc(var(--u) * 15); }
+.withOverlay .sender { display: none; }
 
 .giftLayer {
     z-index: 2;

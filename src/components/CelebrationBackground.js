@@ -1,149 +1,110 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useSyncExternalStore } from 'react';
 
-const THEME_PARTICLES = {
-    royal: {
-        emojis: ['✨', '⭐', '🌟', '👑', '💛', '🎈'],
-        starCount: 16,
-        starColor: 'rgba(245, 197, 24, 0.9)',
-        starGlow: '0 0 10px 2px rgba(245, 197, 24, 0.8)',
-    },
-    neon: {
-        emojis: ['⚡', '💫', '🎉', '🔷', '✨'],
-        starCount: 14,
-        starColor: 'rgba(0, 242, 254, 0.95)',
-        starGlow: '0 0 12px 3px rgba(0, 242, 254, 0.85)',
-    },
-    midnight: {
-        emojis: ['✨', '⭐', '🌌', '🌟', '🎈'],
-        starCount: 18,
-        starColor: 'rgba(255, 255, 255, 0.95)',
-        starGlow: '0 0 8px 2px rgba(168, 85, 247, 0.8)',
-    },
-    princess: {
-        emojis: ['💖', '✨', '🌸', '🎀', '💎', '🎈'],
-        starCount: 12,
-        starColor: 'rgba(255, 182, 193, 0.95)',
-        starGlow: '0 0 10px 2px rgba(236, 72, 153, 0.75)',
-    },
-    retro: {
-        emojis: ['👾', '⭐', '✨', '🎈', '🕹️'],
-        starCount: 10,
-        starColor: 'rgba(57, 255, 20, 0.95)',
-        starGlow: '0 0 10px 2px rgba(57, 255, 20, 0.8)',
-    },
-    sunset: {
-        emojis: ['🧡', '✨', '🌅', '🎈', '🌟'],
-        starCount: 12,
-        starColor: 'rgba(255, 179, 71, 0.95)',
-        starGlow: '0 0 10px 2px rgba(255, 126, 95, 0.75)',
-    },
-    fun: {
-        emojis: ['🎈', '🎈', '🎉', '✨', '🥳'],
-        starCount: 0,
-    },
-    elegant: {
-        emojis: ['🎈', '✨', '⭐'],
-        starCount: 8,
-        starColor: 'rgba(212, 175, 55, 0.75)',
-        starGlow: '0 0 6px 1px rgba(212, 175, 55, 0.5)',
-    },
-    holo: {
-        emojis: ['💎', '✨', '🔮', '🌠', '🎀'],
-        starCount: 16,
-        starColor: 'rgba(125, 211, 252, 0.95)',
-        starGlow: '0 0 10px 2px rgba(167, 139, 250, 0.8)',
-    },
-    aurora: {
-        emojis: ['🌌', '✨', '🍀', '💫', '🌠'],
-        starCount: 14,
-        starColor: 'rgba(5, 150, 105, 0.85)',
-        starGlow: '0 0 8px 2px rgba(16, 185, 129, 0.5)',
-    },
+// Emoji balloons are card content (allowed on the card, never in chrome).
+const THEME_BALLOONS = {
+    royal: ['🎈', '✨', '👑', '💛', '🎈'],
+    neon: ['🎈', '💫', '🎉', '✨'],
+    midnight: ['🎈', '✨', '⭐', '🌟'],
+    princess: ['🎈', '💖', '🌸', '🎀'],
+    retro: ['🎈', '👾', '⭐', '🕹️'],
+    sunset: ['🎈', '🧡', '✨', '🌟'],
+    fun: ['🎈', '🎈', '🎉', '🥳', '🎈'],
+    elegant: ['🎈', '✨', '🎈', '⭐'],
+    holo: ['🎈', '💎', '✨', '🔮'],
+    aurora: ['🎈', '✨', '🍀', '💫'],
 };
 
-export default function CelebrationBackground({ theme = 'elegant', density = 'normal' }) {
-    const config = THEME_PARTICLES[theme] || THEME_PARTICLES.elegant;
+/**
+ * matchMedia as an external store. The server snapshot is `initial`, so the
+ * SSR output (and the first client render) never contains motion.
+ */
+const subscribers = new Map();
+function subscribeTo(query) {
+    if (!subscribers.has(query)) {
+        subscribers.set(query, (onChange) => {
+            let mq;
+            try { mq = window.matchMedia(query); } catch { return () => { }; }
+            mq.addEventListener('change', onChange);
+            return () => mq.removeEventListener('change', onChange);
+        });
+    }
+    return subscribers.get(query);
+}
 
-    const balloons = useMemo(() => {
-        // Reduced counts: light 8→5, normal 15→9, dense 22→14
-        const count = density === 'light' ? 5 : density === 'dense' ? 14 : 9;
-        const list = config.emojis || ['🎈', '✨', '🎉'];
-        return Array.from({ length: count }).map((_, i) => ({
-            id: i,
-            left: (i * 71 + 13) % 100,
-            delay: (i * 1.6) % 8.5,
-            duration: 10 + ((i * 2.1) % 6),
-            size: 18 + ((i * 11) % 20),
-            emoji: list[i % list.length],
-        }));
-    }, [density, config]);
+function useMedia(query, initial = false) {
+    return useSyncExternalStore(
+        subscribeTo(query),
+        () => {
+            try { return window.matchMedia(query).matches; } catch { return initial; }
+        },
+        () => initial,
+    );
+}
 
-    const stars = useMemo(() => {
-        const count = config.starCount || 0;
-        if (count === 0) return [];
-        return Array.from({ length: count }).map((_, i) => ({
-            id: i,
-            left: (i * 39 + 7) % 100,
-            top: (i * 47 + 5) % 68,
-            delay: (i * 0.35) % 2.5,
-            size: 4 + ((i * 5) % 8),
-        }));
-    }, [config]);
+/**
+ * CelebrationBackground({ theme, density, fixed, phase })
+ *
+ * Card mode (`fixed`): a viewport-fixed layer, so the balloons actually cross
+ * the visible screen. 6 balloons on phones, 9 on desktop, each floating up
+ * twice (a celebration, not a forever loop), plus soft accent sparkles while
+ * the gift is still closed (`phase="gate"`). Motion starts false, so
+ * reduced-motion users never see a flash of it.
+ *
+ * Card pages are the only user (marketing pages carry no emoji balloons), so
+ * the layer is always viewport-fixed; `fixed` and `density` are accepted for
+ * compatibility and ignored.
+ */
+export default function CelebrationBackground({ theme = 'elegant', phase = 'open' }) {
+    const list = THEME_BALLOONS[theme] || THEME_BALLOONS.elegant;
+    const reduced = useMedia('(prefers-reduced-motion: reduce)', true);
+    const compact = useMedia('(max-width: 640px)', true);
+    const motionOk = !reduced;
 
-    // Reduce particle field on small screens / disable on reduced motion — lag fix.
-    const [motionOk, setMotionOk] = React.useState(true);
-    const [compact, setCompact] = React.useState(false);
-    React.useEffect(() => {
-        try {
-            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-            const small = window.matchMedia('(max-width: 480px)');
-            const update = () => { setMotionOk(!reduced.matches); setCompact(small.matches); };
-            update();
-            reduced.addEventListener('change', update);
-            small.addEventListener('change', update);
-            return () => {
-                reduced.removeEventListener('change', update);
-                small.removeEventListener('change', update);
-            };
-        } catch { }
-    }, []);
+    const count = phase === 'gate' ? 3 : compact ? 6 : 9;
 
-    const balloonList = motionOk ? (compact ? balloons.slice(0, 5) : balloons) : [];
-    const starList = motionOk ? (compact ? stars.slice(0, 8) : stars) : [];
+    const balloons = useMemo(() => Array.from({ length: count }).map((_, i) => ({
+        id: i,
+        left: (i * 37 + 9) % 92 + 2,
+        delay: phase === 'gate' ? 0.6 + i * 2.2 : (i * 1.35) % 7.5,
+        duration: 11 + ((i * 2.3) % 5),
+        size: 26 + ((i * 7) % 16),
+        sway: `${(i % 2 ? -1 : 1) * (10 + ((i * 5) % 14))}px`,
+        emoji: list[i % list.length],
+    })), [count, list, phase]);
+
+    const sparkles = useMemo(() => Array.from({ length: 10 }).map((_, i) => ({
+        id: i,
+        left: (i * 41 + 11) % 96,
+        top: (i * 29 + 7) % 82,
+        size: 4 + ((i * 3) % 6),
+        group: i % 2,
+    })), []);
+
+    if (!motionOk) return null;
 
     return (
-        <div
-            className="pointer-events-none absolute inset-0 overflow-hidden"
-            aria-hidden="true"
-            style={{ contain: 'strict' }}
-        >
-            {starList.map((s) => (
+        <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true" style={{ contain: 'strict' }}>
+            {phase === 'gate'
+                ? [0, 1].map((g) => (
+                    <div key={g} className={`bgc-sparkles${g ? ' is-b' : ''}`}>
+                        {sparkles.filter((s) => s.group === g).map((s) => (
+                            <span key={s.id} className="bgc-sparkle" style={{ left: `${s.left}%`, top: `${s.top}%`, width: s.size, height: s.size }} />
+                        ))}
+                    </div>
+                ))
+                : null}
+            {balloons.map((b) => (
                 <span
-                    key={`star-${s.id}`}
-                    className="twinkle-star absolute rounded-full"
-                    style={{
-                        left: `${s.left}%`,
-                        top: `${s.top}%`,
-                        width: s.size,
-                        height: s.size,
-                        backgroundColor: config.starColor || '#ffffff',
-                        boxShadow: config.starGlow || '0 0 8px 2px rgba(255,255,255,0.7)',
-                        animationDelay: `${s.delay}s`,
-                    }}
-                />
-            ))}
-            {balloonList.map((b) => (
-                <span
-                    key={`balloon-${b.id}`}
-                    className="absolute select-none"
+                    key={`${phase}-${b.id}`}
+                    className="bgc-balloon select-none"
                     style={{
                         left: `${b.left}%`,
-                        bottom: '-8vh',
                         fontSize: b.size,
-                        animation: `balloon-drift ${b.duration}s linear ${b.delay}s infinite`,
-                        opacity: 0,
+                        '--dur': `${b.duration}s`,
+                        '--delay': `${b.delay}s`,
+                        '--sway': b.sway,
                     }}
                 >
                     {b.emoji}

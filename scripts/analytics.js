@@ -9,12 +9,21 @@
  *  - Premium purchase intent vs paid conversion funnel + revenue
  *  - Support/tip funnel interactions
  *  - Today's hourly pulse and traffic sources
- * 
+ *  - Monetization: paid orders by tier × currency, and the plan-ladder
+ *    funnels (pricing room, post-create plan picker, photo cap, /premium
+ *    paywall, Premiere engagement, recipient reply vs remix)
+ *
+ * Every windowed section covers the past N days (--days, default 8) in IST,
+ * except the theme table, which is always the past 7 days.
+ *
  * Usage:
  *   node scripts/analytics.js
  *   pnpm analytics
  *   node scripts/analytics.js --days 14
- *   node scripts/analytics.js --json
+ *   node scripts/analytics.js --json        (JSON only on stdout)
+ *
+ * Database: POSTGRES_URL from the environment or ../.env. Without one (or
+ * when it is unreachable) the CLI prints a clear message and exits 1.
  */
 
 const fs = require('fs');
@@ -41,14 +50,60 @@ if (fs.existsSync(envPath)) {
     });
 }
 
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
-
 // Parse CLI flags
 const args = process.argv.slice(2);
 const daysArgIdx = args.indexOf('--days');
-const DAYS = daysArgIdx !== -1 && args[daysArgIdx + 1] ? parseInt(args[daysArgIdx + 1], 10) : 8;
+const parsedDays = daysArgIdx !== -1 && args[daysArgIdx + 1] ? parseInt(args[daysArgIdx + 1], 10) : 8;
+// Clamp to a sane window; a bad value falls back to the default.
+const DAYS = Number.isFinite(parsedDays) && parsedDays >= 0 ? Math.min(parsedDays, 3650) : 8;
 const OUTPUT_JSON = args.includes('--json');
+
+const DB_ENV_KEYS = ['POSTGRES_URL'];
+
+function noDatabase(reason) {
+    const lines = [
+        '',
+        'BirthdayGen analytics needs a database and could not use one.',
+        `  Reason: ${reason}`,
+        '  Set POSTGRES_URL (the same value the app uses) in the environment or in .env, e.g.',
+        '    POSTGRES_URL="postgresql://user:pass@host:5432/db" node scripts/analytics.js',
+        '  Nothing was read and nothing was written.',
+        '',
+    ];
+    console.error(lines.join('\n'));
+    process.exitCode = 1;
+}
+
+/** True for errors that mean "no usable database" rather than a bug in a query. */
+function isConnectionError(err) {
+    const name = String(err?.name || '');
+    const code = String(err?.errorCode || err?.code || '');
+    const msg = String(err?.message || '');
+    return (
+        name === 'PrismaClientInitializationError' ||
+        ['P1000', 'P1001', 'P1002', 'P1003', 'P1010', 'P1011', 'P1012', 'P1013', 'P1017'].includes(code) ||
+        /Environment variable not found|Can't reach database|Connection refused|ECONNREFUSED|ENOTFOUND|getaddrinfo/i.test(msg)
+    );
+}
+
+/** Ordered funnel: count per step, % of the first step and % of the previous step. */
+function funnel(counts, steps) {
+    const first = counts[steps[0]] || 0;
+    return steps.map((event, i) => {
+        const count = counts[event] || 0;
+        const prev = i === 0 ? null : counts[steps[i - 1]] || 0;
+        return {
+            step: event,
+            count,
+            pctOfFirst: i === 0 ? (first ? 100 : null) : first ? +((count / first) * 100).toFixed(1) : null,
+            pctOfPrevious: i === 0 ? null : prev ? +((count / prev) * 100).toFixed(1) : null,
+        };
+    });
+}
+
+function pct(value) {
+    return value === null || value === undefined ? '—' : `${value}%`;
+}
 
 const LOCAL_IPS = ['::1', '127.0.0.1', 'localhost'];
 
@@ -66,6 +121,20 @@ function formatCurrency(amountPaise, currency = 'INR') {
 }
 
 async function run() {
+    if (!DB_ENV_KEYS.some((key) => (process.env[key] || '').trim())) {
+        noDatabase('POSTGRES_URL is not set.');
+        return;
+    }
+
+    let PrismaClient;
+    try {
+        ({ PrismaClient } = require('@prisma/client'));
+    } catch (err) {
+        noDatabase(`the Prisma client is not generated (${String(err?.message || err).split('\n')[0]}). Run: npx prisma generate`);
+        return;
+    }
+    const prisma = new PrismaClient();
+
     try {
         const now = new Date();
         const currentIST = formatIST(now);
@@ -136,8 +205,10 @@ async function run() {
                 COUNT(*)::int AS intent_orders,
                 COUNT(CASE WHEN "status" = 'paid' THEN 1 END)::int AS paid_orders,
                 COUNT(CASE WHEN "status" = 'failed' THEN 1 END)::int AS failed_orders,
-                COUNT(CASE WHEN "tier" = 'universe' THEN 1 END)::int AS universe_intent,
+                COUNT(CASE WHEN COALESCE("tier", 'universe') = 'universe' THEN 1 END)::int AS universe_intent,
                 COUNT(CASE WHEN "tier" = 'card_vip' THEN 1 END)::int AS vip_intent,
+                COUNT(CASE WHEN "tier" = 'card_premiere' THEN 1 END)::int AS premiere_intent,
+                COUNT(CASE WHEN "tier" = 'group_card' THEN 1 END)::int AS group_intent,
                 COALESCE(SUM(CASE WHEN "status" = 'paid' AND "currency" = 'INR' THEN "amount" ELSE 0 END), 0)::bigint AS inr_revenue_paise,
                 COALESCE(SUM(CASE WHEN "status" = 'paid' AND "currency" = 'USD' THEN "amount" ELSE 0 END), 0)::bigint AS usd_revenue_cents
             FROM "PremiumOrder"
@@ -149,8 +220,21 @@ async function run() {
         const premiumMap = new Map();
         dailyPremiumOrders.forEach((r) => premiumMap.set(r.date_ist, r));
 
-        // Combined Daily Table
-        const combinedDaily = dailyCardStats.map((c) => {
+        // Combined Daily Table: every day with new cards, shares OR premium
+        // activity (a day with an upgrade or a share but no new card still
+        // belongs in the table).
+        const cardMap = new Map();
+        dailyCardStats.forEach((r) => cardMap.set(r.date_ist, r));
+        const allDates = [...new Set([...cardMap.keys(), ...shareMap.keys(), ...premiumMap.keys()])].sort().reverse();
+        const combinedDaily = allDates.map((date) => {
+            const c = cardMap.get(date) || {
+                date_ist: date,
+                cards_created: 0,
+                unique_creators: 0,
+                views: 0,
+                loves: 0,
+                vip_cards: 0,
+            };
             const p = photoMap.get(c.date_ist) || { cards_with_photos: 0, total_photos: 0 };
             const shares = shareMap.get(c.date_ist) || { shares: 0, creator_modal_shares: 0, cards_shared: 0 };
             const prem = premiumMap.get(c.date_ist) || {
@@ -176,6 +260,7 @@ async function run() {
                 'Shares (events)': shares.shares,
                 'Shares / New Card': shareRate,
                 'Prem Intent': prem.intent_orders,
+                'Intent V/P/G/U': `${prem.vip_intent || 0}/${prem.premiere_intent || 0}/${prem.group_intent || 0}/${prem.universe_intent || 0}`,
                 'Prem Paid': `${prem.paid_orders} (${convPct})`,
                 Revenue: inrRevenue,
             };
@@ -217,9 +302,7 @@ async function run() {
             ORDER BY hour_ist ASC
         `;
 
-        // 5. Today's Detailed Photo & Storage Health
-        const todayStart = new Date(now.getTime() - ((now.getHours() * 60 + now.getMinutes()) * 60 + now.getSeconds()) * 1000);
-        // Better UTC start for IST:
+        // 5. Today's Detailed Photo & Storage Health (IST midnight as UTC)
         const istMidnightUtc = new Date();
         istMidnightUtc.setUTCHours(18, 30, 0, 0); // 18:30 UTC previous day = 00:00 IST today
         if (now.getUTCHours() < 18 || (now.getUTCHours() === 18 && now.getUTCMinutes() < 30)) {
@@ -260,19 +343,19 @@ async function run() {
             },
         });
 
-        // 7. Support Funnel Events (Past 7 days)
+        // 7. Support Funnel Events (past N days, same window as --days)
         const supportEvents = await prisma.$queryRaw`
             SELECT 
                 "event",
                 COUNT(*)::int AS count,
                 COUNT(CASE WHEN ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date THEN 1 END)::int AS today_count
             FROM "SupportEvent"
-            WHERE ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - INTERVAL '7 days'
+            WHERE ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
             GROUP BY "event"
             ORDER BY count DESC
         `;
 
-        // 7b. Creator funnel + recipient loop (same 7-day window).
+        // 7b. Creator funnel + recipient loop (same window).
         // Funnel events are written by CreateForm, BirthdayExperience and the
         // card-page CTA. Step-to-step rates make drop-off obvious.
         const eventCounts = Object.fromEntries(supportEvents.map((r) => [r.event, r.count]));
@@ -289,6 +372,91 @@ async function run() {
         const recipientLoop = {
             candleBlown: eventCounts.candle_blown || 0,
             createClicks: eventCounts.recipient_create_click || 0,
+        };
+
+        // 7c. Monetization (same window). Paid orders are bucketed by the day
+        // they were paid; legacy rows without a tier were universe orders.
+        const paidByTier = await prisma.$queryRaw`
+            SELECT
+                COALESCE("tier", 'universe') AS tier,
+                "currency" AS currency,
+                COUNT(*)::int AS paid_orders,
+                COALESCE(SUM("amount"), 0)::bigint AS minor
+            FROM "PremiumOrder"
+            WHERE "status" = 'paid'
+              AND ((COALESCE("paidAt", "createdAt") AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata') >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1, 2
+            ORDER BY minor DESC, paid_orders DESC
+        `;
+        const tierIntent = await prisma.$queryRaw`
+            SELECT
+                COALESCE("tier", 'universe') AS tier,
+                COUNT(*)::int AS orders,
+                COUNT(CASE WHEN "status" = 'paid' THEN 1 END)::int AS paid,
+                COUNT(CASE WHEN "status" = 'failed' THEN 1 END)::int AS failed
+            FROM "PremiumOrder"
+            WHERE ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1
+            ORDER BY orders DESC
+        `;
+        // Plan-specific card events carry '/b/[id]#vip|#premiere|#group'.
+        const planEvents = await prisma.$queryRaw`
+            SELECT
+                "event",
+                NULLIF(split_part(COALESCE("path", ''), '#', 2), '') AS plan,
+                COUNT(*)::int AS count,
+                COALESCE(SUM("amount"), 0)::int AS amount
+            FROM "SupportEvent"
+            WHERE "event" IN ('plan_view', 'plan_select', 'upgrade_click', 'upgrade_success')
+              AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1, 2
+            ORDER BY 1, 2
+        `;
+
+        const paidOrders = paidByTier.map((r) => ({
+            tier: r.tier,
+            currency: r.currency,
+            paidOrders: r.paid_orders,
+            minor: Number(r.minor),
+            label: formatCurrency(Number(r.minor), r.currency),
+        }));
+        const revenueByCurrency = {};
+        for (const r of paidOrders) revenueByCurrency[r.currency] = (revenueByCurrency[r.currency] || 0) + r.minor;
+        const upgradeByPlan = {};
+        for (const r of planEvents) {
+            const plan = r.plan || 'unknown';
+            upgradeByPlan[plan] = upgradeByPlan[plan] || { plan_view: 0, plan_select: 0, upgrade_click: 0, upgrade_success: 0 };
+            upgradeByPlan[plan][r.event] = r.count;
+        }
+        const engagementBase = eventCounts.reveal_gate_view || 0;
+        const premiereEngagement = ['reveal_gate_view', 'voice_note_play', 'film_open', 'secret_gift_reveal'].map((event) => {
+            const count = eventCounts[event] || 0;
+            return {
+                event,
+                count,
+                pctOfRevealGate: event === 'reveal_gate_view' || !engagementBase ? null : +((count / engagementBase) * 100).toFixed(1),
+            };
+        });
+        const replies = eventCounts.recipient_reply_click || 0;
+        const remixes = eventCounts.recipient_remix_click || 0;
+        const monetization = {
+            windowDays: DAYS,
+            paidOrders,
+            revenueByCurrency,
+            tierIntent,
+            funnels: {
+                pricing: funnel(eventCounts, ['pricing_view', 'pricing_tier_click', 'card_created']),
+                upgrade: funnel(eventCounts, ['plan_view', 'plan_select', 'upgrade_click', 'upgrade_success']),
+                photoCap: funnel(eventCounts, ['photo_cap_hit', 'photo_cap_upsell_click']),
+                paywall: funnel(eventCounts, ['paywall_view', 'paywall_cta_click', 'checkout_start', 'premium_unlock']),
+            },
+            upgradeByPlan,
+            premiereEngagement,
+            recipientCtas: {
+                reply: replies,
+                remix: remixes,
+                replyShare: replies + remixes ? +((replies / (replies + remixes)) * 100).toFixed(1) : null,
+            },
         };
 
         // 8. Top Themes Today & Past 7 Days
@@ -322,6 +490,7 @@ async function run() {
                         creatorFunnel,
                         recipientLoop,
                         topThemes,
+                        monetization,
                     },
                     null,
                     2
@@ -404,10 +573,10 @@ async function run() {
         });
         console.table(formattedOrders);
 
-        console.log('💖 6. SUPPORT & DONATION FUNNEL (PAST 7 DAYS)');
+        console.log(`💖 6. SUPPORT & DONATION FUNNEL (PAST ${DAYS} DAYS)`);
         console.table(supportEvents);
 
-        console.log('🚀 7. CREATOR FUNNEL & RECIPIENT LOOP (PAST 7 DAYS)');
+        console.log(`🚀 7. CREATOR FUNNEL & RECIPIENT LOOP (PAST ${DAYS} DAYS)`);
         console.table(
             creatorFunnel.map((r) => ({
                 Step: r.step,
@@ -419,14 +588,63 @@ async function run() {
             `   ↳ Recipient loop: ${recipientLoop.candleBlown} candle blows · ${recipientLoop.createClicks} "create your own" clicks.\n`
         );
 
-        console.log('🎨 8. THEME POPULARITY');
+        console.log(`💰 8. MONETIZATION (PAST ${DAYS} DAYS)`);
+        if (paidOrders.length > 0) {
+            console.table(
+                paidOrders.map((r) => ({ Tier: r.tier, Currency: r.currency, 'Paid orders': r.paidOrders, Revenue: r.label }))
+            );
+        } else {
+            console.log('No paid orders in this window.\n');
+        }
+        if (tierIntent.length > 0) {
+            console.table(
+                tierIntent.map((r) => ({
+                    Tier: r.tier,
+                    Orders: r.orders,
+                    Paid: r.paid,
+                    Failed: r.failed,
+                    'Paid %': pct(r.orders ? +((r.paid / r.orders) * 100).toFixed(1) : null),
+                }))
+            );
+        }
+        const funnelTitles = {
+            pricing: 'Pricing room → card',
+            upgrade: 'Plan picker → paid upgrade',
+            photoCap: 'Photo cap upsell',
+            paywall: '/premium paywall',
+        };
+        for (const [key, rows] of Object.entries(monetization.funnels)) {
+            console.log(`   ${funnelTitles[key]}`);
+            console.table(
+                rows.map((r) => ({ Step: r.step, Count: r.count, 'vs First': pct(r.pctOfFirst), 'vs Previous': pct(r.pctOfPrevious) }))
+            );
+        }
+        if (Object.keys(upgradeByPlan).length > 0) {
+            console.log('   Upgrade steps by plan');
+            console.table(upgradeByPlan);
+        }
+        console.log('   Premiere engagement (recipients)');
+        console.table(
+            premiereEngagement.map((r) => ({ Event: r.event, Count: r.count, 'vs Reveal gate': pct(r.pctOfRevealGate) }))
+        );
+        console.log(
+            `   ↳ Recipient CTAs: ${replies} reply · ${remixes} remix (${pct(monetization.recipientCtas.replyShare)} replies).\n`
+        );
+
+        console.log('🎨 9. THEME POPULARITY (PAST 7 DAYS)');
         console.table(topThemes);
 
         console.log('========================================================================================\n');
     } catch (err) {
-        console.error('Error generating analytics report:', err);
+        if (isConnectionError(err)) {
+            const lines = String(err?.message || err).split('\n').map((l) => l.trim()).filter(Boolean);
+            noDatabase(lines.find((l) => /can't reach|environment variable|authentication|does not exist|refused/i.test(l)) || lines.pop());
+        } else {
+            console.error('Error generating analytics report:', err);
+            process.exitCode = 1;
+        }
     } finally {
-        await prisma.$disconnect();
+        await prisma.$disconnect().catch(() => {});
     }
 }
 

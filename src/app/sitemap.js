@@ -6,9 +6,14 @@ const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.on
 // Static dates — avoids telling Google every page is "always modified",
 // which wastes crawl budget and can suppress rankings.
 // Update these manually when you make meaningful content changes.
-const LAST_MODIFIED_CORE = new Date('2026-11-17');
-const LAST_MODIFIED_CONTENT = new Date('2026-11-17');
-const LAST_MODIFIED_PREMIUM = new Date('2026-11-17');
+// 2026-12-01: the premium revamp rewrote /, every hub, /anniversary and /premium.
+const LAST_MODIFIED_CORE = new Date('2026-12-01');
+const LAST_MODIFIED_CONTENT = new Date('2026-12-01');
+const LAST_MODIFIED_PREMIUM = new Date('2026-12-01');
+const LAST_MODIFIED_LEGAL = new Date('2026-12-01');
+
+// Policy and help pages (Razorpay live mode and buyers need these).
+const LEGAL_PATHS = ['/privacy', '/terms', '/refund-policy', '/contact'];
 
 export default async function sitemap() {
   // Core static pages
@@ -71,5 +76,12 @@ export default async function sitemap() {
     },
   ];
 
-  return [...routes, ...wishesCategoryRoutes, ...ageRoutes, ...premiumRoutes];
+  const legalRoutes = LEGAL_PATHS.map((path) => ({
+    url: `${baseUrl}${path}`,
+    lastModified: LAST_MODIFIED_LEGAL,
+    changeFrequency: 'yearly',
+    priority: 0.3,
+  }));
+
+  return [...routes, ...wishesCategoryRoutes, ...ageRoutes, ...premiumRoutes, ...legalRoutes];
 }

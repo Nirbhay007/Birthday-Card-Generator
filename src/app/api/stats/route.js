@@ -110,24 +110,42 @@ export async function GET(request) {
             const counts = Object.fromEntries(byEvent.map((r) => [r.event, r._count.event]));
             // Revenue truth lives in PremiumOrder (paid rows only). Isolated so
             // a missing table can never break the rest of stats.
-            let revenue = { paidOrders: 0, inrPaise: 0, usdCents: 0 };
+            // byTier: [{ tier, currency, paidOrders, minor }] — paid orders per
+            // product, so the Premiere / Group / VIP mix can be measured.
+            let revenue = { paidOrders: 0, inrPaise: 0, usdCents: 0, byTier: [] };
             try {
                 const paid = await prisma.premiumOrder.groupBy({
-                    by: ['currency'],
-                    _count: { currency: true },
+                    by: ['tier', 'currency'],
+                    _count: { _all: true },
                     _sum: { amount: true },
                     where: { status: 'paid' },
                 });
                 for (const row of paid) {
+                    const count = row._count._all || 0;
+                    const minor = row._sum.amount || 0;
                     if (row.currency === 'INR') {
-                        revenue.paidOrders += row._count.currency;
-                        revenue.inrPaise += row._sum.amount || 0;
+                        revenue.paidOrders += count;
+                        revenue.inrPaise += minor;
                     } else if (row.currency === 'USD') {
-                        revenue.paidOrders += row._count.currency;
-                        revenue.usdCents += row._sum.amount || 0;
+                        revenue.paidOrders += count;
+                        revenue.usdCents += minor;
+                    }
+                    // Rows written before the tier column default count as the universe.
+                    const tier = row.tier || 'universe';
+                    const hit = revenue.byTier.find((r) => r.tier === tier && r.currency === row.currency);
+                    if (hit) {
+                        hit.paidOrders += count;
+                        hit.minor += minor;
+                    } else {
+                        revenue.byTier.push({ tier, currency: row.currency, paidOrders: count, minor });
                     }
                 }
-            } catch {}
+                const TIER_ORDER = ['card_vip', 'card_premiere', 'group_card', 'universe'];
+                const rank = (tier) => (TIER_ORDER.includes(tier) ? TIER_ORDER.indexOf(tier) : TIER_ORDER.length);
+                revenue.byTier.sort((a, b) => rank(a.tier) - rank(b.tier) || String(a.currency).localeCompare(String(b.currency)));
+            } catch (revenueError) {
+                console.error('Revenue stats unavailable:', revenueError?.message || revenueError);
+            }
             support = {
                 modalOpens: counts.modal_open || 0,
                 payClicks: counts.pay_click || 0,

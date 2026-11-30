@@ -2,214 +2,215 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import gsap from 'gsap';
-import { useGSAP } from '@gsap/react';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { Images, Lock, Sparkles, X, ChevronLeft, ChevronRight } from 'lucide-react';
-
-gsap.registerPlugin(useGSAP, ScrollTrigger);
+import { ChevronLeft, ChevronRight, ImagePlus, Lock, X } from 'lucide-react';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { useScrollLock } from '@/hooks/useScrollLock';
+import Reveal from './Reveal';
 
 /**
- * MemoryAlbum — the photo chapter.
+ * MemoryAlbum: the photo chapter.
  *
- * Why it exists: every other chapter of the universe is written by the giver.
- * The album is the one place where the *recipient's own life* looks back at
- * them. Locked, it is a deck of sealed polaroids (blurred, taped, untouchable).
- * Unlocked, it is a real album: cream instant-film cards that lift off the page,
- * scroll-snap on phones, and open into a full-screen lightbox on tap.
+ * Every other chapter is written by the giver; the album is where the
+ * recipient's own life looks back at them. Locked (the giver's preview), it
+ * is a deck of blurred, taped polaroids. Unlocked, cream instant-film cards
+ * on a snap rail (phones) or a centred deck (desktop) that open into a
+ * full-screen viewer with swipe, arrows, Escape and a focus trap.
  *
- * Media honesty: remote photos may be CORS-restricted elsewhere, but plain
- * <img> rendering is always fine; if a single photo 404s we swap in a gradient
- * placeholder rather than breaking the deck.
+ * No animation library: cards reveal with the shared CSS reveal, hover lift
+ * is fine-pointer only. A photo that 404s becomes a quiet velvet tile.
  */
 
 const THEME_ACCENTS = {
-    gold: '#f2c14e',
-    aurora: '#34d399',
-    rose: '#fda4af',
-    cyan: '#5eead4',
-    sunset: '#fbbf24',
+    gold: '#f7dc9a',
+    aurora: '#6ee7b7',
+    rose: '#fecdd3',
+    cyan: '#99f6e4',
+    sunset: '#fde68a',
 };
 
-function Polaroid({ src, alt, caption, accent, index, locked, onOpen, interactive }) {
+function Polaroid({ src, alt, caption, index, locked, onOpen }) {
     const [broken, setBroken] = useState(!src);
-    const tilt = ((index % 3) - 1) * 2.2; // -2.2 / 0 / +2.2 deg
+    const tilt = ((index % 3) - 1) * 2;
 
     const content = (
         <>
-            {/* Tape strip */}
-            <span className="pointer-events-none absolute -top-2.5 left-1/2 z-10 h-5 w-16 -translate-x-1/2 -rotate-3 rounded-[3px] border border-white/25 bg-white/20 backdrop-blur-sm" aria-hidden="true" />
-            <div className="relative overflow-hidden rounded-[0.6rem] bg-[#0d0618]" style={{ aspectRatio: '4 / 5' }}>
+            <span className="pointer-events-none absolute -top-2.5 left-1/2 z-10 h-5 w-16 -translate-x-1/2 -rotate-3 rounded-[3px] bg-[#efe6d4]/70" aria-hidden="true" />
+            <div className="relative overflow-hidden rounded-[0.5rem] bg-[#261d18]" style={{ aspectRatio: '4 / 5' }}>
                 {!broken && src ? (
+                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                         src={src}
                         alt={alt}
                         loading="lazy"
                         decoding="async"
                         onError={() => setBroken(true)}
-                        className={`h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.06] ${locked ? 'blur-[3px] scale-105' : ''}`}
+                        className={`h-full w-full object-cover ${locked ? 'scale-105 blur-[6px]' : ''}`}
                     />
                 ) : (
-                    <div
-                        className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#2a1748] via-[#160b29] to-[#070412]"
-                        aria-hidden="true"
-                    >
-                        <Sparkles className="h-8 w-8 opacity-40" style={{ color: accent }} />
-                    </div>
+                    <div className="h-full w-full bg-[#261d18]" aria-hidden="true" />
                 )}
-                {/* Soft inner shade keeps the cream frame from washing the image out */}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/10" aria-hidden="true" />
-                {locked && (
+                {locked ? (
                     <div className="pointer-events-none absolute inset-0 grid place-items-center">
-                        <span className="grid h-8 w-8 place-items-center rounded-full border border-white/25 bg-black/55 backdrop-blur-sm">
-                            <Lock className="h-3.5 w-3.5 text-[#f7dc9a]" aria-hidden="true" />
+                        <span className="grid h-9 w-9 place-items-center rounded-full border border-[#f7dc9a]/50 bg-[#120e0c]/80">
+                            <Lock size={14} strokeWidth={1.75} className="text-gold-400" aria-hidden="true" />
                         </span>
                     </div>
-                )}
+                ) : null}
             </div>
-            <figcaption className="mt-2.5 pb-1 text-center font-serif text-[11px] italic leading-snug text-[#3c2f1a]">
-                {caption || '\u00A0'}
+            <figcaption className="prm-serif mt-2.5 min-h-[1.25rem] pb-1 text-center text-[13px] italic leading-snug text-[#4a3520]">
+                {caption || ' '}
             </figcaption>
         </>
     );
 
-    const frameClass = `prm-album-card group relative shrink-0 rounded-[0.9rem] bg-[#f4eddc] p-2.5 pb-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.55)] ring-1 ring-black/20 transition-transform duration-500 will-change-transform ${
-        locked ? 'cursor-not-allowed' : interactive ? 'cursor-zoom-in hover:-translate-y-2 hover:rotate-0 hover:scale-[1.03]' : ''
-    }`;
+    const frame = 'prm-album-card group relative shrink-0 rounded-[0.85rem] bg-[#f4eddc] p-2.5 pb-1.5 shadow-[0_22px_45px_-20px_rgba(0,0,0,0.85)]';
 
     if (locked) {
         return (
-            <figure className={frameClass} style={{ transform: `rotate(${tilt}deg)` }} aria-hidden="true">
+            <figure className={frame} style={{ transform: `rotate(${tilt}deg)` }} aria-hidden="true">
                 {content}
             </figure>
         );
     }
     return (
-        <figure className={frameClass} style={{ transform: `rotate(${tilt}deg)` }}>
-            <button
-                type="button"
-                onClick={onOpen}
-                className="block w-full text-left"
-                aria-label={`Open photo: ${caption || alt}`}
-                style={{ touchAction: 'manipulation' }}
-            >
+        <figure className={`${frame} transition-transform duration-[320ms] ease-expo fine:hover:-translate-y-1.5`} style={{ transform: `rotate(${tilt}deg)` }}>
+            <button type="button" onClick={onOpen} className="block w-full cursor-zoom-in text-left" aria-label={`Open photo ${index + 1}${caption ? `: ${caption}` : ''}`} style={{ touchAction: 'manipulation' }}>
                 {content}
             </button>
         </figure>
     );
 }
 
-export default function MemoryAlbum({
-    photos = [],
-    captions = [],
-    to = 'You',
-    unlocked = false,
-    onUnlock = null,
-    theme = 'gold',
-}) {
+function Lightbox({ photos, captions, index, to, onClose, onStep }) {
+    const ref = useRef(null);
+    const swipe = useRef({ x: 0, y: 0 });
+    useFocusTrap(ref, true);
+    useScrollLock(true);
+
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === 'Escape') onClose();
+            else if (e.key === 'ArrowRight') onStep(1);
+            else if (e.key === 'ArrowLeft') onStep(-1);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [onClose, onStep]);
+
+    const many = photos.length > 1;
+    const navBtn =
+        'press grid h-11 w-11 place-items-center rounded-full border border-white/20 bg-[#120e0c]/70 text-[#f6efe6] transition-colors hover:bg-white/15';
+
+    return (
+        <div
+            ref={ref}
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b0807]/95 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Photo ${index + 1} of ${photos.length}`}
+            onClick={onClose}
+            onTouchStart={(e) => {
+                const t = e.touches[0];
+                if (t) swipe.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+                const t = e.changedTouches?.[0];
+                if (!t || !many) return;
+                const dx = t.clientX - swipe.current.x;
+                const dy = t.clientY - swipe.current.y;
+                if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.4) onStep(dx < 0 ? 1 : -1);
+            }}
+        >
+            <button
+                type="button"
+                onClick={onClose}
+                className="press absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-10 grid h-11 w-11 place-items-center rounded-full border border-white/20 bg-white/10 text-[#f6efe6] hover:bg-white/20"
+                aria-label="Close photo viewer"
+            >
+                <X size={20} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <figure className="relative w-full max-w-3xl" onClick={(e) => e.stopPropagation()}>
+                <div className="mx-auto overflow-hidden rounded-2xl border border-white/10 bg-[#120e0c]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                        key={photos[index]}
+                        src={photos[index]}
+                        alt={`Memory ${index + 1} with ${to}`}
+                        onError={(e) => {
+                            e.currentTarget.style.visibility = 'hidden';
+                        }}
+                        className="mx-auto max-h-[72vh] w-auto object-contain"
+                    />
+                </div>
+                <figcaption className="prm-serif mt-3 text-center text-base italic text-[#f7dc9a]">
+                    {captions[index] || `A moment with ${to}`}
+                </figcaption>
+                {many ? (
+                    <div className="mt-3 flex items-center justify-center gap-4">
+                        <button type="button" onClick={() => onStep(-1)} className={navBtn} aria-label="Previous photo">
+                            <ChevronLeft size={20} strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                        <p className="min-w-[4rem] text-center text-sm tabular-nums text-[#f6efe6]/60" aria-live="polite">
+                            {index + 1} / {photos.length}
+                        </p>
+                        <button type="button" onClick={() => onStep(1)} className={navBtn} aria-label="Next photo">
+                            <ChevronRight size={20} strokeWidth={1.75} aria-hidden="true" />
+                        </button>
+                    </div>
+                ) : null}
+            </figure>
+        </div>
+    );
+}
+
+export default function MemoryAlbum({ photos = [], captions = [], to = 'You', unlocked = false, onUnlock = null, theme = 'gold' }) {
     const accent = THEME_ACCENTS[theme] || THEME_ACCENTS.gold;
     const [lightbox, setLightbox] = useState(-1);
-    const trackRef = useRef(null);
-    const sectionRef = useRef(null);
     const safePhotos = (photos || []).filter((p) => typeof p === 'string' && p).slice(0, 12);
 
     const close = useCallback(() => setLightbox(-1), []);
     const step = useCallback(
-        (dir) => {
-            setLightbox((i) => (i < 0 ? i : (i + dir + safePhotos.length) % safePhotos.length));
-        },
+        (dir) => setLightbox((i) => (i < 0 ? i : (i + dir + safePhotos.length) % safePhotos.length)),
         [safePhotos.length]
     );
 
-    // Lightbox: Esc/arrow keys + scroll lock while open.
-    useEffect(() => {
-        if (lightbox < 0) return;
-        const onKey = (e) => {
-            if (e.key === 'Escape') close();
-            else if (e.key === 'ArrowRight') step(1);
-            else if (e.key === 'ArrowLeft') step(-1);
-        };
-        window.addEventListener('keydown', onKey);
-        const prev = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
-        return () => {
-            window.removeEventListener('keydown', onKey);
-            document.body.style.overflow = prev;
-        };
-    }, [lightbox, close, step]);
-
-    // Scatter-in reveal, once, when the deck scrolls into view.
-    useGSAP(
-        () => {
-            const section = sectionRef.current;
-            const track = trackRef.current;
-            if (!section || !track) return;
-            if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-            const cards = track.querySelectorAll('.prm-album-card');
-            if (!cards.length) return;
-            const ctx = gsap.context(() => {
-                gsap.from(cards, {
-                    opacity: 0,
-                    y: 60,
-                    scale: 0.9,
-                    rotate: (i) => (i % 2 ? 9 : -9),
-                    duration: 0.9,
-                    stagger: 0.12,
-                    ease: 'power3.out',
-                    scrollTrigger: { trigger: section, start: 'top 78%', once: true },
-                });
-            }, section);
-            return () => ctx.revert();
-        },
-        { dependencies: [unlocked, safePhotos.length] }
-    );
-
-    // ── LOCKED: the sealed deck ─────────────────────────────────────────
+    // ── LOCKED: the sealed deck (giver's preview only) ──────────────────
     if (!unlocked) {
         const teaser = safePhotos.length ? safePhotos.slice(0, 3) : [null, null, null];
         return (
-            <section ref={sectionRef} className="prm-act relative px-5 sm:px-8 py-16 sm:py-24 overflow-hidden" aria-label="Sealed memory album">
-                <div className="max-w-4xl mx-auto text-center">
-                    <p className="prm-eyebrow mb-5">✦ The Memory Album ✦</p>
-                    <h3 className="prm-serif prm-h-act mb-3">
-                        {safePhotos.length ? `${safePhotos.length} moments,` : 'Their moments,'} <span className="prm-gold-text">sealed inside</span>
-                    </h3>
-                    <p className="prm-lead text-sm sm:text-base max-w-xl mx-auto mb-10">
-                        Every photo you add becomes an instant-film card in the album. Blindfolded here,
-                        alive after unlock. {to} flips through them one by one.
-                    </p>
+            <section className="prm-act relative overflow-hidden px-5 py-16 sm:px-8 sm:py-24" aria-label="Sealed memory album">
+                <div className="mx-auto max-w-4xl text-center">
+                    <Reveal>
+                        <p className="prm-eyebrow mb-5 justify-center">The memory album</p>
+                        <h2 className="prm-serif prm-h-act mb-3">
+                            {safePhotos.length ? `${safePhotos.length} ${safePhotos.length === 1 ? 'moment' : 'moments'},` : 'Their moments,'}{' '}
+                            <span className="italic prm-accent">sealed inside</span>
+                        </h2>
+                        <p className="prm-lead mx-auto mb-10 max-w-xl">
+                            Up to 12 photos become instant-film cards {to} can flip through, one by one. They stay blurred until you unlock.
+                        </p>
+                    </Reveal>
 
-                    <div ref={trackRef} className="relative flex items-center justify-center gap-3 sm:gap-6 mb-10" aria-hidden="true">
+                    <div className="relative mb-8 flex items-center justify-center gap-3 sm:gap-6" aria-hidden="true">
                         {teaser.map((src, i) => (
-                            <div key={i} className={i === 1 ? 'w-36 sm:w-44' : i === 0 ? 'hidden sm:block w-28 sm:w-36' : 'hidden sm:block w-28 sm:w-36'}>
+                            <div key={i} className={i === 1 ? 'w-36 sm:w-44' : 'hidden w-28 sm:block sm:w-36'}>
                                 <div style={{ transform: `rotate(${((i % 3) - 1) * 4}deg)` }}>
-                                    <Polaroid src={src} alt="" caption={i === 1 ? '✦ ✦ ✦' : ''} accent={accent} index={i} locked interactive={false} />
+                                    <Polaroid src={src} alt="" caption="" index={i} locked />
                                 </div>
                             </div>
                         ))}
                     </div>
 
-                    <div className="relative -mt-24 sm:-mt-28 max-w-md mx-auto">
-                        <div className="prm-locker-card rounded-3xl p-5 sm:p-7 text-center backdrop-blur-xl">
-                            <span className="mx-auto -mt-12 mb-4 grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#f2c14e] to-[#b45309] shadow-[0_14px_40px_rgba(242,193,78,0.45)]">
-                                <Images className="h-5 w-5 text-[#241031]" aria-hidden="true" />
-                            </span>
-                            <p className="prm-serif text-lg sm:text-xl font-bold mb-2">The album opens with the gift.</p>
-                            <p className="text-xs sm:text-sm text-[#c4b6db] leading-relaxed mb-5">
-                                Blurred photos stay blurred until you unlock. Then each card opens full-screen,
-                                with your captions under them.
-                            </p>
-                            {onUnlock && (
-                                <button
-                                    type="button"
-                                    onClick={onUnlock}
-                                    className="prm-shimmer-btn w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] font-extrabold text-sm shadow-[0_16px_45px_rgba(242,193,78,0.4)] transition-transform hover:scale-[1.02] active:scale-95 cursor-pointer"
-                                >
-                                    <Lock className="h-4 w-4" aria-hidden="true" /> Add photos &amp; unlock the album
-                                </button>
-                            )}
-                        </div>
-                    </div>
+                    {onUnlock ? (
+                        <button
+                            type="button"
+                            onClick={onUnlock}
+                            className="press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-velvet-ink/50 px-5 text-[15px] font-semibold text-velvet-ink transition-colors hover:bg-velvet-ink/10"
+                        >
+                            <ImagePlus size={18} strokeWidth={1.75} aria-hidden="true" />
+                            {safePhotos.length ? 'Add or change photos' : 'Add photos to the album'}
+                        </button>
+                    ) : null}
                 </div>
             </section>
         );
@@ -219,100 +220,40 @@ export default function MemoryAlbum({
     if (!safePhotos.length) return null;
 
     return (
-        <section ref={sectionRef} id="prm-album" className="prm-act relative px-5 sm:px-8 py-20 sm:py-28 overflow-hidden" aria-label="Memory album">
-            <div className="max-w-4xl mx-auto text-center mb-8 sm:mb-12">
-                <p className="prm-eyebrow mb-5" style={{ color: accent }}>✦ The Memory Album ✦</p>
-                <h3 className="prm-serif prm-h-act mb-3">
-                    Moments with <span className="prm-gold-text">{to}</span>, developed in love
-                </h3>
-                <p className="prm-lead text-sm sm:text-base max-w-xl mx-auto">
-                    Tap any card to hold it close. {safePhotos.length === 1 ? 'One memory' : `${safePhotos.length} memories`}, kept like this forever.
+        <section id="prm-album" className="prm-act relative overflow-hidden px-5 py-20 sm:px-8 sm:py-28" aria-label="Memory album">
+            <Reveal className="mx-auto mb-8 max-w-4xl text-center sm:mb-12">
+                <p className="prm-eyebrow mb-5 justify-center" style={{ color: accent }}>The memory album</p>
+                <h2 className="prm-serif prm-h-act mb-3">
+                    Moments with <span className="italic prm-accent">{to}</span>, developed in love
+                </h2>
+                <p className="prm-lead mx-auto max-w-xl">
+                    Tap any card to hold it close. {safePhotos.length === 1 ? 'One memory' : `${safePhotos.length} memories`}, kept like this.
                 </p>
-            </div>
+            </Reveal>
 
-            {/* Phone: snap-scroll rail · Desktop: centred deck */}
+            {/* Phone: snap rail with a 24px end pad · Desktop: centred deck */}
             <div
-                ref={trackRef}
-                className="no-scrollbar flex snap-x snap-mandatory gap-5 overflow-x-auto pb-6 px-1 sm:px-4 lg:snap-none lg:flex-wrap lg:justify-center lg:overflow-visible lg:pb-0"
-                style={{ scrollPaddingLeft: '10vw' }}
+                className="no-scrollbar flex snap-x snap-mandatory gap-5 overflow-x-auto px-[15vw] pb-6 pt-3 lg:flex-wrap lg:justify-center lg:overflow-visible lg:px-4 lg:pb-0"
+                style={{ scrollPaddingInline: '15vw' }}
             >
                 {safePhotos.map((src, i) => (
-                    <div key={`${src}-${i}`} className="w-[70vw] max-w-[260px] snap-center shrink-0 lg:w-[240px]">
-                        <Polaroid
-                            src={src}
-                            alt={`Memory ${i + 1} of ${to}`}
-                            caption={captions[i] || ''}
-                            accent={accent}
-                            index={i}
-                            locked={false}
-                            interactive
-                            onOpen={() => setLightbox(i)}
-                        />
+                    <div key={`${src}-${i}`} className="w-[66vw] max-w-[250px] shrink-0 snap-center lg:w-[220px]">
+                        <Polaroid src={src} alt={`Memory ${i + 1} with ${to}`} caption={captions[i] || ''} index={i} locked={false} onOpen={() => setLightbox(i)} />
                     </div>
                 ))}
             </div>
+            {safePhotos.length > 1 ? (
+                <p className="mt-2 text-center text-sm text-[color:var(--prm-muted)] lg:hidden" aria-hidden="true">
+                    Swipe for more · {safePhotos.length} photos
+                </p>
+            ) : null}
 
-            {/* Lightbox — portaled to <body> so no section stacking context or
-                overflow clip can trap it under the floating chrome. */}
-            {lightbox >= 0 && safePhotos[lightbox] && createPortal(
-                <div
-                    className="fixed inset-0 z-[80] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 animate-in fade-in duration-200"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Photo viewer"
-                    onClick={close}
-                >
-                    <button
-                        type="button"
-                        onClick={close}
-                        className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 z-10 grid h-10 w-10 place-items-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/25 transition-colors cursor-pointer"
-                        aria-label="Close photo viewer"
-                    >
-                        <X className="h-5 w-5" aria-hidden="true" />
-                    </button>
-
-                    <figure className="relative max-h-full max-w-3xl w-full" onClick={(e) => e.stopPropagation()}>
-                        <div className="mx-auto overflow-hidden rounded-2xl border border-white/15 bg-[#0d0618] shadow-[0_40px_120px_rgba(0,0,0,0.8)]">
-                            <img
-                                src={safePhotos[lightbox]}
-                                alt={`Memory ${lightbox + 1} of ${to}`}
-                                onError={(e) => {
-                                    e.currentTarget.style.display = 'none';
-                                }}
-                                className="mx-auto max-h-[74vh] w-auto object-contain"
-                            />
-                        </div>
-                        <figcaption className="mt-3 text-center font-serif italic text-sm text-[#f7dc9a]">
-                            {captions[lightbox] || `✦ A moment with ${to} ✦`}
-                        </figcaption>
-
-                        {safePhotos.length > 1 && (
-                            <>
-                                <button
-                                    type="button"
-                                    onClick={() => step(-1)}
-                                    className="absolute left-2 sm:-left-16 top-1/2 -translate-y-1/2 grid h-11 w-11 place-items-center rounded-full border border-white/20 bg-black/50 text-white hover:bg-white/20 transition-colors cursor-pointer"
-                                    aria-label="Previous photo"
-                                >
-                                    <ChevronLeft className="h-5 w-5" aria-hidden="true" />
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => step(1)}
-                                    className="absolute right-2 sm:-right-16 top-1/2 -translate-y-1/2 grid h-11 w-11 place-items-center rounded-full border border-white/20 bg-black/50 text-white hover:bg-white/20 transition-colors cursor-pointer"
-                                    aria-label="Next photo"
-                                >
-                                    <ChevronRight className="h-5 w-5" aria-hidden="true" />
-                                </button>
-                            </>
-                        )}
-                        <p className="mt-2 text-center text-[11px] tracking-[0.25em] uppercase text-white/40 font-bold">
-                            {lightbox + 1} / {safePhotos.length}
-                        </p>
-                    </figure>
-                </div>,
-                document.body
-            )}
+            {lightbox >= 0 && safePhotos[lightbox]
+                ? createPortal(
+                    <Lightbox photos={safePhotos} captions={captions} index={lightbox} to={to} onClose={close} onStep={step} />,
+                    document.body
+                )
+                : null}
         </section>
     );
 }

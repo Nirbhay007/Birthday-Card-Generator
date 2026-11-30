@@ -103,6 +103,42 @@ async function seedPaidPremiumOrder(db, overrides = {}) {
   return { orderId, token };
 }
 
+/**
+ * Grant a card tier through the keyless test-mode verify branch
+ * (provider:'test'), exactly what the client does when the order route
+ * answers 503 testMode. Returns the parsed body.
+ */
+async function testGrant(request, ip, pageId, tier = 'card_vip') {
+  const res = await request.post('/api/premium/verify', {
+    headers: { 'x-forwarded-for': ip },
+    data: { provider: 'test', pageId, tier },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (res.status() !== 200 || !body.success) {
+    throw new Error(`testGrant(${tier}) failed (${res.status()}): ${JSON.stringify(body)}`);
+  }
+  return body;
+}
+
+/** Minimal WebM/EBML header: enough for the upload route's audio checks. */
+const TINY_WEBM = Buffer.from('1a45dfa3010000000000001f4286810142f7810142f2810442f381084282847765626d', 'hex');
+
+/** Upload a tiny voice note through the real route (dev/QA local store). */
+async function uploadVoice(request, ip) {
+  const res = await request.post('/api/upload', {
+    headers: { 'x-forwarded-for': ip },
+    multipart: {
+      kind: 'voice',
+      file: { name: 'qa-voice.webm', mimeType: 'audio/webm', buffer: TINY_WEBM },
+    },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (res.status() !== 200 || !body.success || !body.url) {
+    throw new Error(`uploadVoice failed (${res.status()}): ${JSON.stringify(body)}`);
+  }
+  return body;
+}
+
 async function deletePremiumOrders(db, orderIds) {
   const list = [...new Set(orderIds)].filter(Boolean);
   if (list.length === 0) return;
@@ -120,4 +156,7 @@ module.exports = {
   waitForShareEvent,
   seedPaidPremiumOrder,
   deletePremiumOrders,
+  testGrant,
+  uploadVoice,
+  TINY_WEBM,
 };

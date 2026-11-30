@@ -1,44 +1,84 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Mic, Wind, RotateCcw, PartyPopper } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { cn } from '@/lib/utils';
+import React, { useEffect, useRef, useState } from 'react';
+import { Mic, Wind, RotateCcw, Sparkles } from 'lucide-react';
+import { celebrate, haptic, prefersReducedMotion } from '@/lib/motion';
 
-function getCandleCount(age) {
-    if (typeof age === 'number' && Number.isFinite(age)) {
-        if (age >= 1 && age <= 7) return age;
-        if (age > 7) return 7;
-    }
-    return 5;
+const AUDIO_DUCK_EVENT = 'bgen:audio_duck';
+
+/**
+ * Ages 1–9 get that many candles; 10 and over get number candles (styled
+ * digits); anything else gets 5.
+ */
+export function candleSpec(age) {
+    const n = typeof age === 'number' ? age : Number.parseInt(age, 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 9) return { digits: false, items: Array.from({ length: n }, (_, i) => i) };
+    if (Number.isFinite(n) && n >= 10 && n < 1000) return { digits: true, items: String(Math.floor(n)).split('') };
+    return { digits: false, items: [0, 1, 2, 3, 4] };
 }
 
-function fireCelebration() {
-    const defaults = { origin: { y: 0.6 }, disableForReducedMotion: true };
-    confetti({ ...defaults, particleCount: 160, spread: 75, startVelocity: 42 });
-    setTimeout(() => {
-        confetti({ ...defaults, particleCount: 70, angle: 60, spread: 60, origin: { x: 0, y: 0.7 } });
-        confetti({ ...defaults, particleCount: 70, angle: 120, spread: 60, origin: { x: 1, y: 0.7 } });
-    }, 250);
-    setTimeout(() => {
-        confetti({ ...defaults, particleCount: 110, spread: 100, startVelocity: 32, scalar: 0.9, origin: { y: 0.5 } });
-    }, 550);
-    setTimeout(() => {
-        confetti({ ...defaults, particleCount: 60, spread: 120, shapes: ['star'], colors: ['#FFD700', '#FF6B9D', '#8B5CF6', '#ffffff'], origin: { y: 0.4 } });
-    }, 900);
+function duck(on) {
+    try { window.dispatchEvent(new CustomEvent(AUDIO_DUCK_EVENT, { detail: { on } })); } catch { }
 }
 
-const CANDLE_COLORS = [
-    'repeating-linear-gradient(135deg, #ff5d8f 0 6px, #ffffff 6px 12px)',
-    'repeating-linear-gradient(135deg, #8b5cf6 0 6px, #ffffff 6px 12px)',
-    'repeating-linear-gradient(135deg, #06b6d4 0 6px, #ffffff 6px 12px)',
-    'repeating-linear-gradient(135deg, #f59e0b 0 6px, #ffffff 6px 12px)',
-    'repeating-linear-gradient(135deg, #10b981 0 6px, #ffffff 6px 12px)',
-    'repeating-linear-gradient(135deg, #ef4444 0 6px, #ffffff 6px 12px)',
-    'repeating-linear-gradient(135deg, #ec4899 0 6px, #a78bfa 6px 12px)',
-];
+/**
+ * The theme-aware cake. Colours come from --cake-base / --cake-frost /
+ * --cake-drip / --candle-a / --candle-b on the closest [data-theme] (with
+ * fallbacks, so /premium keeps working). Flames sit in two overlay rows so a
+ * cake of any size costs two infinite animations.
+ */
+function Cake({ spec, out, cakeRef }) {
+    const { digits, items } = spec;
+    const flameRow = (group) => (
+        <span className={`bgc-flame-row ${group ? 'bgc-flicker-b' : 'bgc-flicker-a'}`} aria-hidden="true">
+            {items.map((_, i) => (
+                <span key={i} className="bgc-flame-slot">
+                    <span className={`bgc-flame${i % 2 === group ? '' : ' is-ghost'}`} />
+                </span>
+            ))}
+        </span>
+    );
+    return (
+        <div ref={cakeRef} className={`bgc-cake${digits ? ' has-digits' : ''}${out ? ' is-out' : ''}`} data-part="cake">
+            <div className={`bgc-candles${digits ? ' is-digits' : ''}`}>
+                {items.map((d, i) =>
+                    digits ? (
+                        <span key={i} className="bgc-digit">
+                            {d}
+                            <span className="bgc-smoke" style={{ '--d': `${i * 90}ms` }} />
+                        </span>
+                    ) : (
+                        <span key={i} className="bgc-candle">
+                            <span className="bgc-smoke" style={{ '--d': `${i * 60}ms` }} />
+                        </span>
+                    ),
+                )}
+                {flameRow(0)}
+                {flameRow(1)}
+            </div>
+            <div className="bgc-cake-top">
+                <span className="bgc-frost" />
+                <span className="bgc-drip" />
+            </div>
+            <div className="bgc-cake-bottom">
+                <span className="bgc-frost" />
+                <span className="bgc-drip" />
+            </div>
+            <div className="bgc-plate" />
+        </div>
+    );
+}
 
-export default function CandleBlower({ onBlow, age, recipientName }) {
+/**
+ * CandleBlower({ onBlow, age, recipientName, sticky = false })
+ *
+ * Mic (blow detection) or tap. On blow: flames scale to 0 (220ms), smoke rises
+ * 72px over 1.2s, haptic('candles'), celebrate('candles') from the cake.
+ * The music ducks while the mic listens. `sticky` keeps the controls pinned
+ * over the bottom of the cake card so the flames going out stay on screen.
+ * Labels are part of the e2e contract.
+ */
+export default function CandleBlower({ onBlow, age, recipientName, sticky = false }) {
     const [listening, setListening] = useState(false);
     const [permissionDenied, setPermissionDenied] = useState(false);
     const [candlesBlown, setCandlesBlown] = useState(false);
@@ -49,38 +89,84 @@ export default function CandleBlower({ onBlow, age, recipientName }) {
     const streamRef = useRef(null);
     const animationFrameRef = useRef(null);
     const blownRef = useRef(false);
-    // Volume bar updates directly via DOM — avoids re-rendering the whole cake every frame.
+    const duckedRef = useRef(false);
+    const startingRef = useRef(false);
+    const mountedRef = useRef(true);
+    const outTimerRef = useRef(0);
+    const cakeRef = useRef(null);
+    const controlsRef = useRef(null);
+    // The meter updates the DOM directly (scaleX): no re-render per frame.
     const volumeBarRef = useRef(null);
 
-    const candleCount = getCandleCount(age);
+    const spec = candleSpec(age);
+    const showAge = (typeof age === 'number' || (typeof age === 'string' && age !== '')) && Number(age) >= 1;
 
-    const startListening = async () => {
-        try {
-            const stream = await navigator?.mediaDevices?.getUserMedia({ audio: true, video: false });
-            streamRef.current = stream;
-            audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
-            analyserRef.current = audioContextRef.current.createAnalyser();
-            microphoneRef.current = audioContextRef.current.createMediaStreamSource(stream);
-            microphoneRef.current.connect(analyserRef.current);
-            analyserRef.current.fftSize = 128;
-            setListening(true);
-            setPermissionDenied(false);
-            detectBlow();
-        } catch (err) {
-            console.error('Microphone access denied:', err);
-            setPermissionDenied(true);
-        }
+    const setDuck = (on) => {
+        if (duckedRef.current === on) return;
+        duckedRef.current = on;
+        duck(on);
     };
 
     const stopListening = () => {
         if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
-        try { microphoneRef.current?.disconnect(); } catch {}
-        try { audioContextRef.current?.close(); } catch {}
-        try { streamRef.current?.getTracks()?.forEach((t) => t.stop()); } catch {}
+        try { microphoneRef.current?.disconnect(); } catch { }
+        try { audioContextRef.current?.close(); } catch { }
+        try { streamRef.current?.getTracks()?.forEach((t) => t.stop()); } catch { }
         microphoneRef.current = null;
         audioContextRef.current = null;
         analyserRef.current = null;
+        streamRef.current = null;
         setListening(false);
+        setDuck(false);
+    };
+
+    /**
+     * Bring the flames on screen before they go out. On phones the sticky
+     * controls cover the bottom of the viewport, so "on screen" means above
+     * them (the first view after the reveal often has the candles hidden
+     * right behind the blow button). Returns true when it had to scroll.
+     */
+    const revealFlames = (instant) => {
+        const cake = cakeRef.current;
+        if (!cake || typeof window === 'undefined') return false;
+        const candles = cake.querySelector('.bgc-candles') || cake;
+        const r = candles.getBoundingClientRect();
+        const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+        if (!vh) return false;
+        let floor = vh;
+        if (sticky && controlsRef.current) {
+            const c = controlsRef.current.getBoundingClientRect();
+            if (c.top > 0 && c.top < vh) floor = c.top;
+        }
+        // Flame tips and their glow sit ~40px above the candles; keep the
+        // flames plus the top of the candles (where the smoke starts) clear.
+        const top = r.top - 40;
+        if (top >= 8 && r.top + 16 <= floor - 8) return false;
+        const delta = Math.round(top - Math.max(16, vh * 0.16));
+        try {
+            window.scrollBy({ top: delta, behavior: instant ? 'auto' : 'smooth' });
+        } catch {
+            window.scrollBy(0, delta);
+        }
+        return true;
+    };
+
+    const handleBlowOut = () => {
+        if (blownRef.current) return;
+        blownRef.current = true;
+        stopListening();
+        const reduce = prefersReducedMotion();
+        const moved = revealFlames(reduce);
+        const finish = () => {
+            if (!mountedRef.current) return;
+            setCandlesBlown(true);
+            haptic('candles');
+            celebrate('candles', { el: cakeRef.current });
+            if (onBlow) onBlow();
+        };
+        // Let a smooth scroll land first, so the flames go out in view.
+        if (moved && !reduce) outTimerRef.current = window.setTimeout(finish, 420);
+        else finish();
     };
 
     const detectBlow = () => {
@@ -92,7 +178,7 @@ export default function CandleBlower({ onBlow, age, recipientName }) {
         for (let i = 0; i < bufferLength; i++) sum += dataArray[i];
         const average = sum / bufferLength;
         if (volumeBarRef.current) {
-            volumeBarRef.current.style.width = `${Math.min(average * 2.2, 100)}%`;
+            volumeBarRef.current.style.transform = `scaleX(${Math.min((average * 2.2) / 100, 1)})`;
         }
         if (average > 35 && !blownRef.current) {
             handleBlowOut();
@@ -101,162 +187,141 @@ export default function CandleBlower({ onBlow, age, recipientName }) {
         }
     };
 
-    const handleBlowOut = () => {
-        if (blownRef.current) return;
-        blownRef.current = true;
-        setCandlesBlown(true);
-        stopListening();
-        fireCelebration();
-        if (onBlow) onBlow();
+    const startListening = async () => {
+        if (startingRef.current || blownRef.current) return;
+        startingRef.current = true;
+        // Duck the music first so the speaker does not "blow" the candles,
+        // and bring the flames into view while they blow.
+        setDuck(true);
+        revealFlames(prefersReducedMotion());
+        try {
+            const stream = await navigator?.mediaDevices?.getUserMedia({ audio: true, video: false });
+            if (!stream) throw new Error('No microphone');
+            // The tap fallback (or leaving the page) won while the permission
+            // prompt was up: release the mic instead of listening forever.
+            if (blownRef.current || !mountedRef.current) {
+                try { stream.getTracks().forEach((t) => t.stop()); } catch { }
+                startingRef.current = false;
+                setDuck(false);
+                return;
+            }
+            streamRef.current = stream;
+            audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
+            analyserRef.current = audioContextRef.current.createAnalyser();
+            microphoneRef.current = audioContextRef.current.createMediaStreamSource(stream);
+            microphoneRef.current.connect(analyserRef.current);
+            analyserRef.current.fftSize = 128;
+            setListening(true);
+            setPermissionDenied(false);
+            detectBlow();
+        } catch {
+            if (mountedRef.current && !blownRef.current) setPermissionDenied(true);
+            setDuck(false);
+        }
+        startingRef.current = false;
     };
 
     const handleReplay = () => {
         blownRef.current = false;
         setCandlesBlown(false);
-        if (volumeBarRef.current) volumeBarRef.current.style.width = '0%';
+        if (volumeBarRef.current) volumeBarRef.current.style.transform = 'scaleX(0)';
     };
 
     useEffect(() => {
-        return () => stopListening();
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            window.clearTimeout(outTimerRef.current);
+            stopListening();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     return (
         <section
-            className="flex flex-col items-center justify-center space-y-6 py-6"
+            className="flex flex-col items-center"
             aria-label="Interactive virtual candle blowing section"
-            style={{ contain: 'paint' }}
         >
-            {typeof age === 'number' && age >= 1 && (
-                <div className="pop-in inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/70 border border-white/60 shadow-sm text-sm font-bold text-gray-800">
-                    <PartyPopper className="w-4 h-4 text-pink-600" aria-hidden="true" />
-                    <span>Turning {age}! Make a wish{recipientName ? `, ${recipientName}` : ''} ✨</span>
-                </div>
+            {showAge ? (
+                <p className="bgc-chip m-0 inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold">
+                    <Sparkles size={16} strokeWidth={1.75} className="bgc-ink" aria-hidden="true" />
+                    <span>Turning {age}! Make a wish{recipientName ? `, ${recipientName}` : ''}</span>
+                </p>
+            ) : (
+                <p className="bgc-chip m-0 inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold">
+                    <Sparkles size={16} strokeWidth={1.75} className="bgc-ink" aria-hidden="true" />
+                    <span>Make a wish{recipientName ? `, ${recipientName}` : ''}</span>
+                </p>
             )}
 
-            {/* Cake — fluid below 256px so padded cards on 320px phones never overflow; identical sizes above */}
-            <div className="relative flex flex-col items-center select-none w-full max-w-64 sm:w-80 sm:max-w-none mx-auto" role="img" aria-label={candlesBlown ? 'Birthday cake with blown out candles' : 'Birthday cake with lit candles'}>
-                {/* Candles row */}
-                <div className="relative flex items-end justify-center gap-2 sm:gap-3 h-28 mb-[-6px] z-10">
-                    {Array.from({ length: candleCount }).map((_, i) => (
-                        <div key={i} className="relative flex flex-col items-center" style={{ height: '100%' }}>
-                            {/* smoke */}
-                            {candlesBlown && (
-                                <span
-                                    className="candle-smoke absolute -top-1 w-2 h-2 rounded-full bg-gray-400/80 blur-[1px]"
-                                    style={{ animationDelay: `${i * 0.12}s` }}
-                                    aria-hidden="true"
-                                />
-                            )}
-                            {/* glow */}
-                            {!candlesBlown && (
-                                <span className="flame-glow absolute top-0 w-8 h-8 rounded-full bg-amber-300/50 blur-md" aria-hidden="true" />
-                            )}
-                            {/* flame */}
-                            <span
-                                className={cn(
-                                    'relative block w-3.5 h-6 rounded-full transition-all duration-700',
-                                    candlesBlown ? 'opacity-0 scale-50' : 'opacity-100 flame-flicker'
-                                )}
-                                style={{
-                                    background: candlesBlown ? 'transparent' : 'radial-gradient(circle at 50% 75%, #fff7cc 0%, #fbbf24 38%, #f97316 68%, #dc2626 100%)',
-                                    boxShadow: candlesBlown ? 'none' : '0 0 14px 4px rgba(251,191,36,0.65)',
-                                }}
-                                aria-hidden="true"
-                            />
-                            {/* wick */}
-                            <span className="block w-[2px] h-2 bg-gray-800" aria-hidden="true" />
-                            {/* striped candle body */}
-                            <span
-                                className="block w-3.5 sm:w-4 h-16 sm:h-20 rounded-t-md rounded-b-sm border border-black/10 shadow-sm"
-                                style={{ background: CANDLE_COLORS[i % CANDLE_COLORS.length] }}
-                                aria-hidden="true"
-                            />
-                        </div>
-                    ))}
-                </div>
-
-                {/* Top frosting */}
-                <div className="relative z-[5] w-full h-8 bg-gradient-to-b from-white to-pink-100 rounded-t-2xl border border-pink-200 shadow-sm overflow-visible">
-                    <div className="absolute -bottom-3 left-0 w-full flex justify-around" aria-hidden="true">
-                        {Array.from({ length: 12 }).map((_, i) => (
-                            <span key={i} className="block w-5 h-5 bg-pink-100 border-b border-x border-pink-200 rounded-b-full" />
-                        ))}
-                    </div>
-                    <div className="absolute top-1.5 left-0 w-full flex justify-center gap-2" aria-hidden="true">
-                        <span>🍓</span><span>🫐</span><span>🍓</span><span>🫐</span><span>🍓</span>
-                    </div>
-                </div>
-                {/* Cake body top tier */}
-                <div className="w-full h-20 bg-gradient-to-b from-pink-300 via-pink-400 to-rose-500 border-x border-pink-600/20 flex items-center justify-center shadow-lg">
-                    <span className="text-white/95 font-extrabold tracking-widest text-sm sm:text-base drop-shadow">★ HAPPY BIRTHDAY ★</span>
-                </div>
-                {/* Divider icing */}
-                <div className="w-[112%] sm:w-[120%] h-4 bg-gradient-to-b from-white to-amber-100 border border-amber-200 rounded-full shadow-sm z-10" aria-hidden="true" />
-                {/* Cake body bottom tier */}
-                <div className="w-[112%] sm:w-[120%] h-24 bg-gradient-to-b from-violet-400 via-purple-500 to-indigo-600 rounded-b-3xl border border-purple-700/20 shadow-xl flex items-center justify-center gap-3 text-2xl" aria-hidden="true">
-                    <span>🎈</span><span>🎁</span><span>🎈</span>
-                </div>
-                {/* Plate — stays inside padded containers on every screen */}
-                <div className="mt-[-4px] w-[112%] sm:w-[140%] h-5 bg-gradient-to-b from-gray-100 to-gray-300 rounded-full shadow-md border border-gray-200" aria-hidden="true" />
+            <div
+                className="relative mt-2 w-full select-none"
+                role="img"
+                aria-label={candlesBlown ? 'Birthday cake with blown out candles' : 'Birthday cake with lit candles'}
+            >
+                <Cake spec={spec} out={candlesBlown} cakeRef={cakeRef} />
             </div>
 
-            {/* Controls */}
-            <div className="text-center space-y-3 max-w-sm">
-                {!candlesBlown ? (
-                    <>
-                        {listening ? (
-                            <div className="space-y-2 pop-in">
-                                <div className="flex items-center justify-center space-x-2 text-purple-700 animate-pulse">
-                                    <Wind className="w-6 h-6" aria-hidden="true" />
-                                    <span className="font-bold text-lg">Blow into your microphone!</span>
-                                </div>
-                                <div className="w-52 h-3 bg-gray-200 rounded-full overflow-hidden mx-auto border border-gray-300" aria-label="Microphone volume indicator">
+            {/* Controls: same min-height before and after, so nothing shifts. */}
+            <div ref={controlsRef} className={`${sticky ? 'bgc-blow-controls ' : ''}mt-5 w-full max-w-sm`}>
+                <div className={`flex min-h-[124px] flex-col items-center justify-center gap-2 rounded-3xl px-3 py-3 text-center${sticky ? ' bgc-solid shadow-lift' : ''}`}>
+                    {!candlesBlown ? (
+                        <>
+                            {listening ? (
+                                <div className="flex w-full flex-col items-center gap-2">
+                                    <p className="m-0 flex items-center gap-2 text-lg font-semibold">
+                                        <Wind size={22} strokeWidth={1.75} className="bgc-ink" aria-hidden="true" />
+                                        <span>Blow into your microphone!</span>
+                                    </p>
                                     <div
-                                        ref={volumeBarRef}
-                                        className="h-full bg-gradient-to-r from-purple-500 to-pink-500 transition-all duration-75"
-                                        style={{ width: '0%' }}
-                                    />
+                                        className="h-2.5 w-52 overflow-hidden rounded-full"
+                                        style={{ background: 'var(--hairline, rgba(0,0,0,.1))' }}
+                                        role="presentation"
+                                        aria-label="Microphone volume indicator"
+                                    >
+                                        <div ref={volumeBarRef} className="bgc-meter h-full w-full rounded-full" style={{ background: 'var(--accent-color)' }} />
+                                    </div>
+                                    <button type="button" onClick={stopListening} className="bgc-focus bgc-muted min-h-[44px] rounded-lg px-3 text-sm underline underline-offset-4">
+                                        Stop listening
+                                    </button>
                                 </div>
-                                <button onClick={stopListening} className="text-xs text-gray-500 underline hover:text-gray-700">Stop listening</button>
-                            </div>
-                        ) : (
-                            <div className="space-y-2">
+                            ) : (
                                 <button
+                                    type="button"
                                     onClick={startListening}
-                                    className="px-6 py-3.5 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-full font-bold shadow-lg hover:shadow-xl hover:-translate-y-0.5 transition-all flex items-center space-x-2 mx-auto focus:outline-none focus:ring-4 focus:ring-purple-300 cursor-pointer"
+                                    className="bgc-btn bgc-btn-accent h-14 w-full max-w-[300px] px-6 text-base"
                                     aria-label="Enable microphone to blow out virtual birthday candles"
                                 >
-                                    <Mic className="w-5 h-5" aria-hidden="true" />
-                                    <span>🎤 Tap & Blow the Candles</span>
+                                    <Mic size={20} strokeWidth={1.75} aria-hidden="true" />
+                                    <span>Blow out the candles</span>
                                 </button>
-                                {permissionDenied && (
-                                    <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                                        Mic blocked. Allow microphone access, or use the button below. Your audio never leaves your device.
-                                    </p>
-                                )}
-                            </div>
-                        )}
-
-                        <button
-                            onClick={handleBlowOut}
-                            className="text-sm font-medium text-gray-700 underline hover:text-purple-700 mt-1 block mx-auto focus:outline-none focus:ring-2 focus:ring-purple-500 rounded-md px-2 py-1 cursor-pointer"
-                        >
-                            Or tap here to blow them out ✨
-                        </button>
-                    </>
-                ) : (
-                    <div className="space-y-3 pop-in" role="status" aria-live="assertive">
-                        <div className="text-2xl sm:text-3xl font-extrabold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent animate-bounce">
-                            Yay! Wish made! 🎉
+                            )}
+                            {permissionDenied ? (
+                                <p className="bgc-muted m-0 text-sm" role="status">
+                                    Mic blocked. Tap below instead. Your audio never leaves your phone.
+                                </p>
+                            ) : null}
+                            <button
+                                type="button"
+                                onClick={handleBlowOut}
+                                className="bgc-focus min-h-[44px] rounded-lg px-3 text-[15px] font-medium underline decoration-1 underline-offset-4"
+                            >
+                                Or tap here to blow them out
+                            </button>
+                        </>
+                    ) : (
+                        <div className="flex flex-col items-center gap-2" role="status" aria-live="assertive">
+                            <p className="bgc-heading m-0 text-[1.75rem] font-bold leading-tight">Yay! Wish made!</p>
+                            <button
+                                type="button"
+                                onClick={handleReplay}
+                                className="bgc-btn bgc-btn-ghost h-11 px-4 text-sm"
+                            >
+                                <RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" /> Relight the candles
+                            </button>
                         </div>
-                        <button
-                            onClick={handleReplay}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-1.5 rounded-full transition-colors cursor-pointer"
-                        >
-                            <RotateCcw className="w-3.5 h-3.5" /> Relight candles & play again
-                        </button>
-                    </div>
-                )}
+                    )}
+                </div>
             </div>
         </section>
     );

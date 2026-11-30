@@ -90,24 +90,43 @@ function toDateOnly(value) {
 }
 
 /**
+ * Premiere midnight lock still ahead (server clock)? While it is, the card's
+ * contents stay on the server: see `sealed` in buildClientPage.
+ */
+export function isRevealPending(page, ent = getEntitlements(page), now = Date.now()) {
+    if (!ent.midnightReveal || !page?.revealAt) return false;
+    const t = new Date(page.revealAt).getTime();
+    return Number.isFinite(t) && t > now;
+}
+
+/**
  * The exact allowlist sent to browsers. Never contains editToken,
  * reminderEmail, reminderPhone, ipAddress, source, firstViewedAt or
  * candleBlownAt.
  *
+ * buildClientPage(page, { reveal = false, now = Date.now() })
  * → { clientPage, visiblePhotos, lockedPhotosCount, ent }
  *   visiblePhotos: every photo for paid cards, the first 3 for free cards.
+ *
+ * Sealed (Premiere midnight reveal still ahead, and not `reveal`, which only
+ * the owner's edit token earns): the message, photos, voice note and secret
+ * gift are withheld and `sealed: true` is set, so nothing in the page source
+ * spoils the surprise before 12:00 AM. The client fetches GET
+ * /api/birthday/[id] when its countdown ends; the server answers unsealed
+ * once its own clock has passed revealAt.
  */
-export function buildClientPage(page) {
+export function buildClientPage(page, { reveal = false, now = Date.now() } = {}) {
     const ent = getEntitlements(page);
     const plan = ent.plan;
-    const allPhotos = Array.isArray(page?.photos) ? page.photos : [];
+    const sealed = !reveal && isRevealPending(page, ent, now);
+    const allPhotos = sealed ? [] : Array.isArray(page?.photos) ? page.photos : [];
     const visiblePhotos = ent.allPhotos ? allPhotos : allPhotos.slice(0, FREE_PHOTO_LIMIT);
     const lockedPhotosCount = ent.allPhotos ? 0 : Math.max(0, allPhotos.length - FREE_PHOTO_LIMIT);
 
     const clientPage = {
         id: page?.id,
         recipientName: page?.recipientName,
-        message: page?.message,
+        message: sealed ? '' : page?.message,
         age: page?.age,
         senderName: page?.senderName,
         relationship: page?.relationship,
@@ -125,8 +144,9 @@ export function buildClientPage(page) {
         lockedPhotosCount,
         photosCount: allPhotos.length,
         revealAt: ent.midnightReveal ? toIso(page?.revealAt) : null,
-        voiceUrl: ent.voiceNote ? (page?.voiceUrl || null) : null,
-        secretGift: ent.secretGift ? (page?.secretGift || null) : null,
+        voiceUrl: ent.voiceNote && !sealed ? (page?.voiceUrl || null) : null,
+        secretGift: ent.secretGift && !sealed ? (page?.secretGift || null) : null,
+        sealed,
         saved: {
             voice: !!page?.voiceUrl,
             reveal: !!page?.revealAt,

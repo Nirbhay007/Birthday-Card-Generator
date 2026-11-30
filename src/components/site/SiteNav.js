@@ -1,108 +1,187 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Menu, X } from 'lucide-react';
 import WhatsNew from '@/components/WhatsNew';
+import { cn } from '@/lib/utils';
+import { track } from '@/lib/track';
+import { scrollToCreate } from '@/lib/prefill';
+import { useScrollLock } from '@/hooks/useScrollLock';
 
+// Route-safe: every link works from any page.
 const NAV_LINKS = [
-    { href: '#how-it-works', label: 'How it works' },
-    { href: '#themes', label: 'Themes' },
-    { href: '/wishes', label: 'Wish ideas', route: true },
-    { href: '#pricing', label: 'Pricing' },
-    { href: '#faqs', label: 'FAQs' },
-    { href: '/premium', label: 'Premium', route: true, prefetch: false },
+    { href: '/#how-it-works', label: 'How it works', id: 'how' },
+    { href: '/#themes', label: 'Looks', id: 'looks' },
+    { href: '/#pricing', label: 'Pricing', id: 'pricing' },
+    { href: '/wishes', label: 'Wishes', id: 'wishes', current: 'wishes' },
+    { href: '/#faqs', label: 'FAQ', id: 'faq' },
 ];
 
 /**
- * Sticky marketing nav. Single row on desktop, collapsible panel on mobile.
- * One conversion intent: "Create a free card" → the generator anchor.
+ * SiteNav({ current }): the sticky marketing nav (h-16).
+ *
+ * - The "Create free card" pill is FIRST in the DOM (and in tab order) at
+ *   every width; on / it scrolls to the generator instead of navigating.
+ * - Touch: solid paper/95, no blur. Fine pointers: an 8px blur.
+ * - A hairline appears once the page scrolls (IntersectionObserver sentinel).
+ * - Phones: a CSS top sheet (y -12px → 0 + opacity, 240ms) that closes on
+ *   Escape and outside click, locks scroll, focuses its first link and
+ *   returns focus to the toggle.
+ * current: 'home'|'wishes'|'ages'|'anniversary'|'premium'|'legal' (aria-current).
  */
-export default function SiteNav() {
+export default function SiteNav({ current } = {}) {
     const [open, setOpen] = useState(false);
+    const [scrolled, setScrolled] = useState(false);
+    const sentinelRef = useRef(null);
+    const headerRef = useRef(null);
+    const toggleRef = useRef(null);
+    const firstLinkRef = useRef(null);
+
+    useScrollLock(open);
+
+    useEffect(() => {
+        const node = sentinelRef.current;
+        if (!node || typeof IntersectionObserver !== 'function') return undefined;
+        const io = new IntersectionObserver(([e]) => setScrolled(!!e && !e.isIntersecting));
+        io.observe(node);
+        return () => io.disconnect();
+    }, []);
+
+    const close = useCallback((returnFocus = true) => {
+        setOpen(false);
+        if (returnFocus) window.requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true }));
+    }, []);
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const raf = window.requestAnimationFrame(() => firstLinkRef.current?.focus({ preventScroll: true }));
+        const onKey = (e) => {
+            if (e.key === 'Escape' && !e.defaultPrevented) {
+                e.preventDefault();
+                close(true);
+            }
+        };
+        const onDown = (e) => {
+            if (headerRef.current && !headerRef.current.contains(e.target)) close(false);
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('pointerdown', onDown, true);
+        return () => {
+            window.cancelAnimationFrame(raf);
+            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('pointerdown', onDown, true);
+        };
+    }, [open, close]);
+
+    // Close the sheet when the viewport grows past the mobile layout.
+    useEffect(() => {
+        if (!open || typeof window.matchMedia !== 'function') return undefined;
+        const mq = window.matchMedia('(min-width: 1024px)');
+        const onChange = () => { if (mq.matches) setOpen(false); };
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, [open]);
+
+    const onCreate = (e) => {
+        track('nav_cta_click');
+        if (open) setOpen(false);
+        if (document.getElementById('create')) {
+            e.preventDefault();
+            scrollToCreate({ focusId: 'recipientName' });
+        }
+    };
+
+    const onLink = () => setOpen(false);
 
     return (
-        <header className="sticky top-0 z-50 border-b border-ink/[0.06] bg-paper/85 backdrop-blur-md">
-            <nav aria-label="Main" className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-                <Link href="/" className="flex items-center gap-2" onClick={() => setOpen(false)}>
-                    <Image src="/icon.svg" alt="BirthdayGen logo" width={30} height={30} className="h-[30px] w-[30px]" priority unoptimized />
-                    <span className="font-display text-lg font-extrabold tracking-tight">BirthdayGen</span>
-                </Link>
+        <>
+            <div ref={sentinelRef} aria-hidden="true" className="pointer-events-none h-px -mb-px w-full" />
+            <header
+                ref={headerRef}
+                className={cn(
+                    'sticky top-0 z-50 h-16 border-b bg-paper transition-colors duration-160 ease-std fine:bg-paper/80 fine:backdrop-blur-[8px]',
+                    scrolled || open ? 'border-line' : 'border-transparent',
+                )}
+            >
+                <nav aria-label="Main" className="mx-auto flex h-16 max-w-6xl items-center gap-1 px-4 sm:gap-2 sm:px-6">
+                    <Link
+                        href="/#create"
+                        onClick={onCreate}
+                        className="press relative order-3 ml-1 inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-full bg-ink px-4 text-sm font-semibold text-paper transition-colors duration-160 after:absolute after:inset-x-0 after:-inset-y-1 hover:bg-ink-2 sm:ml-2"
+                    >
+                        Create free card
+                    </Link>
 
-                <div className="hidden items-center gap-6 lg:flex">
-                    {NAV_LINKS.map((l) =>
-                        l.route ? (
-                            <Link
-                                key={l.href}
-                                href={l.href}
-                                prefetch={l.prefetch}
-                                className="text-sm font-medium text-ink/70 transition-colors hover:text-ink"
-                            >
-                                {l.label}
-                            </Link>
-                        ) : (
-                            <a key={l.href} href={l.href} className="text-sm font-medium text-ink/70 transition-colors hover:text-ink">
-                                {l.label}
-                            </a>
-                        )
-                    )}
-                    <WhatsNew />
-                    <a href="#create" className="rounded-full bg-ink px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-brand-700">
-                        Create a free card
-                    </a>
-                </div>
+                    <Link href="/" onClick={onLink} className="order-1 mr-auto flex min-h-[44px] shrink-0 items-center gap-2" aria-label="BirthdayGen home">
+                        <Image src="/icon.svg" alt="" width={28} height={28} className="h-7 w-7" loading="eager" unoptimized />
+                        <span className="font-display text-[17px] font-extrabold tracking-[-0.02em] text-ink max-[359px]:sr-only">BirthdayGen</span>
+                    </Link>
 
-                <button
-                    type="button"
-                    onClick={() => setOpen((v) => !v)}
-                    aria-expanded={open}
-                    aria-controls="mobile-nav"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-ink/10 text-ink lg:hidden"
-                >
-                    <span className="sr-only">Toggle menu</span>
-                    {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-                </button>
-            </nav>
-
-            {open && (
-                <div id="mobile-nav" className="border-t border-ink/[0.06] bg-paper px-4 pb-5 pt-2 lg:hidden">
-                    <div className="flex flex-col">
-                        {NAV_LINKS.map((l) =>
-                            l.route ? (
+                    <ul className="order-2 hidden items-center gap-1 lg:flex">
+                        {NAV_LINKS.map((l) => (
+                            <li key={l.id}>
                                 <Link
-                                    key={l.href}
                                     href={l.href}
-                                    prefetch={l.prefetch}
-                                    onClick={() => setOpen(false)}
-                                    className="rounded-xl px-3 py-3 text-sm font-medium text-ink/80 transition-colors hover:bg-ink/5"
+                                    aria-current={l.current && current === l.current ? 'page' : undefined}
+                                    className={cn(
+                                        'inline-flex min-h-[44px] items-center rounded-full px-3 text-[15px] font-medium transition-colors duration-160 hover:bg-ink/[0.04] hover:text-ink',
+                                        l.current && current === l.current ? 'text-ink' : 'text-muted',
+                                    )}
                                 >
                                     {l.label}
                                 </Link>
-                            ) : (
-                                <a
-                                    key={l.href}
+                            </li>
+                        ))}
+                    </ul>
+                    <WhatsNew className="order-2 hidden lg:inline-flex" />
+
+                    <button
+                        ref={toggleRef}
+                        type="button"
+                        onClick={() => setOpen((v) => !v)}
+                        aria-expanded={open}
+                        aria-controls="site-menu"
+                        aria-label="Menu"
+                        className="press order-4 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors duration-160 hover:bg-ink/5 lg:hidden"
+                    >
+                        {open ? <X size={22} strokeWidth={1.75} aria-hidden="true" /> : <Menu size={22} strokeWidth={1.75} aria-hidden="true" />}
+                    </button>
+                </nav>
+
+                <div
+                    id="site-menu"
+                    inert={!open}
+                    className={cn(
+                        'absolute inset-x-0 top-full border-b border-line bg-paper shadow-sheet lg:hidden',
+                        'transition-[transform,opacity] duration-240 ease-expo motion-reduce:transition-none',
+                        open ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-3 opacity-0',
+                    )}
+                >
+                    <ul className="mx-auto flex max-w-6xl flex-col px-2 pb-3 pt-2 sm:px-4">
+                        {NAV_LINKS.map((l, i) => (
+                            <li key={l.id}>
+                                <Link
+                                    ref={i === 0 ? firstLinkRef : undefined}
                                     href={l.href}
-                                    onClick={() => setOpen(false)}
-                                    className="rounded-xl px-3 py-3 text-sm font-medium text-ink/80 transition-colors hover:bg-ink/5"
+                                    onClick={onLink}
+                                    aria-current={l.current && current === l.current ? 'page' : undefined}
+                                    className="flex min-h-[48px] items-center rounded-xl px-3 text-base font-medium text-ink transition-colors duration-160 hover:bg-ink/[0.04]"
                                 >
                                     {l.label}
-                                </a>
-                            )
-                        )}
-                        <div className="mt-2 px-3">
-                            <WhatsNew />
-                        </div>
-                        <a
-                            href="#create"
-                            onClick={() => setOpen(false)}
-                            className="mt-4 rounded-full bg-ink px-5 py-3 text-center text-sm font-semibold text-white"
-                        >
-                            Create a free card
-                        </a>
-                    </div>
+                                </Link>
+                            </li>
+                        ))}
+                        <li className="mt-1 border-t border-line px-1 pt-2">
+                            <WhatsNew showLabel className="justify-start" />
+                        </li>
+                    </ul>
                 </div>
-            )}
-        </header>
+            </header>
+            {open ? <div className="fixed inset-0 top-16 z-40 bg-[rgba(28,25,23,.18)] lg:hidden" aria-hidden="true" /> : null}
+        </>
     );
 }
+
+export { SiteNav };

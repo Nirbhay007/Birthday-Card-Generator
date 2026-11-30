@@ -1,207 +1,390 @@
 import { NextResponse, after } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import { sendReceiptForOrder } from '@/lib/email';
+import { sendEmailAlert } from '@/lib/alerts';
+import { grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
+import { applyOrderGrant, applyTestGrant } from '@/lib/grants';
+import { safeEqual } from '@/lib/premiumTokens';
+import { resolveRazorpayKeys, resolveRazorpaySecret, testPaymentsAllowed } from '@/lib/razorpayKeys';
+import { cleanPageId, fetchRazorpayOrder, normalizeBoundTo } from '@/lib/razorpayOrders';
+import { warmOgImageForPage } from '@/lib/og-warm';
+
+/** A plan change reframes the card's link preview: re-render it after the response. */
+function warmAfterGrant(request, grant) {
+    if (!request || !grant?.changed || !grant.pageId) return;
+    try {
+        after(() => warmOgImageForPage(request, grant.pageId));
+    } catch { }
+}
 
 /**
- * POST /api/premium/verify — confirm a premium payment, unlock the universe.
+ * POST /api/premium/verify — confirm a payment and switch on what was bought.
  *
- * Live body: { provider: 'razorpay', orderId, paymentId, signature }
- *   1. HMAC-verifies the signature with RAZORPAY_KEY_SECRET.
- *   2. Marks the PremiumOrder row paid (idempotent — replays stay paid).
- *   3. Mints a magic-link `unlockKey` (stored on the order, returned once).
- * Key body: { provider: 'key', key: 'unlock_…' } — validates a magic link /
- *   remembered device. No signature needed: 192-bit random + DB lookup.
- * Test body: { provider: 'test' } → { success, testMode: true } (dev/unconfigured only).
+ * provider 'razorpay' { orderId, paymentId, signature, pageId?, snapshotUrl?, tier? }
+ *   1. HMAC-verifies the signature (402 on mismatch, 503 without a secret).
+ *   2. Reads OUR order row: its tier and pageId win. A different client
+ *      pageId is ignored (one payment can never upgrade a second card). If
+ *      the row is missing, tier/pageId/amount are recovered from Razorpay;
+ *      the client's tier is never trusted and amount 0 is never written.
+ *   3. Marks the row paid (idempotent) and mints the magic-link unlockKey.
+ *   4. applyOrderGrant(): plan only goes up, once per order (grantedAt).
+ *   5. premium_paid is recorded once, on the transition to paid.
+ *   → { success, testMode:false, isVip, plan, tier, pageId,
+ *       unlockKey | receiptKept:false, grantFailed? }
+ *   pageId stays in the response: worker.js purges the card's edge cache
+ *   from it. grantFailed:true means paid but not switched on yet; the UI
+ *   keeps polling /api/premium/order/status, which retries the grant.
+ *
+ * provider 'key' { key: 'unlock_…', to? } — validates a magic link. A link
+ *   bought for one recipient (boundTo) does not unlock another `to`.
+ *
+ * provider 'test' { pageId?, tier? } — simulated purchase. Only outside
+ *   production, or with ALLOW_TEST_PAYMENTS=1. 403 otherwise.
+ *   → { success, testMode:true, isVip, pageId, tier, plan }
  */
 
 function bad(msg, status = 400) {
     return NextResponse.json({ success: false, error: msg }, { status });
 }
 
+function mintUnlockToken() {
+    return `unlock_${crypto.randomBytes(24).toString('hex')}`;
+}
+
+function cleanSnapshot(value) {
+    return typeof value === 'string' && value.trim() ? value.trim().slice(0, 2000) : null;
+}
+
+/**
+ * Should a verify-time snapshot replace what the row holds? The order-time
+ * snapshot is the one that matches `boundTo`, so it is only replaced by a
+ * snapshot for the same recipient (a fresher edit of the same letter), and
+ * otherwise only filled when the row has none. A resumed checkout opened on a
+ * bare /premium page would otherwise overwrite the paid link with one for the
+ * default name, and the receipt email would carry a link that never opens.
+ */
+function snapshotFits(snapshotUrl, existing) {
+    if (!snapshotUrl) return false;
+    if (!existing?.snapshotUrl) return true;
+    const bound = normalizeBoundTo(existing.boundTo || '');
+    if (!bound) return false;
+    try {
+        const to = new URL(snapshotUrl, 'https://birthdaygen.local').searchParams.get('to');
+        return normalizeBoundTo(to || '') === bound;
+    } catch {
+        return false;
+    }
+}
+
+const ORDER_SELECT = {
+    snapshotUrl: true,
+    status: true,
+    unlockToken: true,
+    pageId: true,
+    tier: true,
+    grantedAt: true,
+    boundTo: true,
+    amount: true,
+    currency: true,
+};
+
+/**
+ * Mark the order paid. → { row, transitioned } (row null when nothing could be
+ * persisted). `transitioned` is true for exactly one caller per order (this
+ * request, a replay, or the webhook), which keeps premium_paid single.
+ */
+async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pageId, snapshotUrl }) {
+    const now = new Date();
+    // A page is bound at most once: only while the row has none (conditional
+    // write below), so two racing replays with different client pageIds can
+    // never both bind, and a later one can never overwrite the first.
+    const bindPageId = pageId && !cleanPageId(existing?.pageId) ? pageId : null;
+    const snap = snapshotFits(snapshotUrl, existing) ? { snapshotUrl } : {};
+    let transitioned = false;
+
+    if (!existing && recovered) {
+        try {
+            await prisma.premiumOrder.create({
+                data: {
+                    orderId,
+                    paymentId,
+                    amount: recovered.amount,
+                    currency: recovered.currency,
+                    status: 'paid',
+                    paidAt: now,
+                    unlockToken: mintUnlockToken(),
+                    pageId: pageId || null,
+                    tier: tier || 'universe',
+                    ...snap,
+                },
+            });
+            transitioned = true;
+        } catch (err) {
+            // P2002: the webhook created the row a moment ago. Fall through
+            // and treat it as an existing row.
+            if (err?.code !== 'P2002') throw err;
+        }
+    } else if (existing && existing.status !== 'paid') {
+        const res = await prisma.premiumOrder.updateMany({
+            where: { orderId, status: { not: 'paid' } },
+            data: {
+                paymentId,
+                status: 'paid',
+                paidAt: now,
+                unlockToken: existing.unlockToken || mintUnlockToken(),
+                ...snap,
+            },
+        });
+        transitioned = res.count === 1;
+    }
+
+    if (!existing && !recovered) return { row: null, transitioned: false };
+
+    if (bindPageId) {
+        await prisma.premiumOrder.updateMany({ where: { orderId, pageId: null }, data: { pageId: bindPageId } });
+    }
+
+    if (!transitioned) {
+        // Already paid (a replay, or the webhook won the race). Keep the first
+        // paidAt and token; only fill what is missing.
+        if (snap.snapshotUrl) {
+            // The row may have gained a snapshot since `existing` was read
+            // (the webhook); only fill it when it is still empty, unless this
+            // one is for the same bound recipient.
+            const where = existing?.snapshotUrl ? { orderId } : { orderId, snapshotUrl: null };
+            await prisma.premiumOrder.updateMany({ where, data: snap });
+        }
+        await prisma.premiumOrder.updateMany({
+            where: { orderId, status: 'paid', unlockToken: null },
+            data: { unlockToken: mintUnlockToken() },
+        });
+    }
+
+    const row = await prisma.premiumOrder.findUnique({
+        where: { orderId },
+        select: { unlockToken: true, amount: true, currency: true, pageId: true, status: true },
+    });
+    return { row, transitioned };
+}
+
+async function verifyRazorpay(body, request) {
+    const { orderId, paymentId, signature } = body || {};
+    const secret = resolveRazorpaySecret();
+    if (!secret) return bad('Card verification is not connected yet (missing RAZORPAY_KEY_SECRET).', 503);
+    if (!orderId || !paymentId || !signature) return bad('Incomplete payment details.');
+
+    const oid = String(orderId);
+    const pid = String(paymentId);
+    const expected = crypto.createHmac('sha256', secret).update(`${oid}|${pid}`).digest('hex');
+    if (!safeEqual(expected, String(signature))) return bad('Verification failed.', 402);
+
+    const clientPageId = cleanPageId(body?.pageId);
+    const snapshotUrl = cleanSnapshot(body?.snapshotUrl);
+
+    // 1. Our record of the order.
+    let existing = null;
+    let lookupFailed = false;
+    try {
+        existing = await prisma.premiumOrder.findUnique({ where: { orderId: oid }, select: ORDER_SELECT });
+    } catch (dbError) {
+        lookupFailed = true;
+        console.error('PremiumOrder lookup failed (verify):', dbError?.message || dbError);
+    }
+
+    // 2. Missing row: recover the truth from Razorpay (tier from notes.product,
+    //    pageId from notes.pageId, the real amount and currency).
+    let recovered = null;
+    if (!existing && !lookupFailed) {
+        const { keyId } = resolveRazorpayKeys();
+        const rz = await fetchRazorpayOrder(oid, { keyId, secret });
+        const minor = rz ? (rz.amount_paid > 0 ? rz.amount_paid : rz.amount) : 0;
+        if (rz && minor > 0 && rz.currency) {
+            recovered = {
+                tier: tierFromNotesProduct(rz.notes?.product),
+                pageId: cleanPageId(rz.notes?.pageId),
+                amount: minor,
+                currency: rz.currency,
+            };
+        }
+    }
+
+    const tier = existing
+        ? (isTierId(existing.tier) ? existing.tier : 'universe')
+        : recovered ? (recovered.tier || 'universe') : null;
+
+    // 3. Which card. The row (or Razorpay notes) is authoritative; a client
+    //    pageId is used only when neither has one and nothing was granted yet.
+    const boundPageId = cleanPageId(existing?.pageId) || recovered?.pageId || null;
+    let effectivePageId = boundPageId;
+    if (boundPageId && clientPageId && clientPageId !== boundPageId) {
+        console.warn(`Verify: ignoring client pageId ${clientPageId} for order ${oid.slice(0, 40)} (bound to ${boundPageId}).`);
+    }
+    if (!boundPageId && clientPageId && (existing || recovered) && !existing?.grantedAt) {
+        effectivePageId = clientPageId;
+    }
+
+    // 4. Mark paid + mint the magic link. unlockKey is returned ONLY if it
+    //    was persisted: a key that never reached the DB is a dead link.
+    let unlockKey = null;
+    let amount = existing?.amount ?? recovered?.amount ?? null;
+    let currency = existing?.currency ?? recovered?.currency ?? null;
+    let transitioned = false;
+    let reconcileFailed = false;
+    if (!existing && !recovered) {
+        reconcileFailed = true;
+        console.error(`Verify: paid order ${oid.slice(0, 40)} has no local row and Razorpay could not be reached; waiting for the webhook.`);
+        sendEmailAlert({
+            title: 'Paid order could not be reconciled',
+            message: `Order ${oid.slice(0, 40)} (payment ${pid.slice(0, 40)}) passed signature verification but has no PremiumOrder row, and the Razorpay order lookup failed. The webhook should reconcile it; if not, check the Razorpay dashboard.`,
+            level: 'critical',
+        }).catch(() => { });
+    } else {
+        try {
+            const marked = await markOrderPaid({
+                orderId: oid,
+                paymentId: pid,
+                existing,
+                recovered,
+                tier,
+                pageId: effectivePageId,
+                snapshotUrl,
+            });
+            transitioned = marked.transitioned;
+            if (marked.row?.unlockToken && marked.row.status === 'paid') unlockKey = marked.row.unlockToken;
+            if (marked.row) {
+                amount = marked.row.amount;
+                currency = marked.row.currency;
+                // The stored binding is final (a racing replay may have bound
+                // first): grant only the card the row points at.
+                const storedPageId = cleanPageId(marked.row.pageId);
+                if (storedPageId && storedPageId !== effectivePageId) {
+                    console.warn(`Verify: order ${oid.slice(0, 40)} is bound to ${storedPageId}; ignoring ${effectivePageId || 'no page'}.`);
+                    effectivePageId = storedPageId;
+                }
+            }
+        } catch (dbError) {
+            console.error('PremiumOrder mark-paid failed (verify):', dbError?.message || dbError);
+        }
+    }
+
+    // 5. Switch the card on (never for the universe; never downgrades).
+    let grant = null;
+    if (tier && grantsFor(tier) && effectivePageId) {
+        grant = await applyOrderGrant({ orderId: oid, tier, pageId: effectivePageId });
+        warmAfterGrant(request, grant);
+    }
+    const grantFailed = reconcileFailed || !!grant?.error;
+
+    // 6. Revenue event, once per order (isolated — never breaks verify).
+    if (transitioned) {
+        try {
+            const rupees = currency === 'INR' && amount ? Math.round(amount / 100) : null;
+            await prisma.supportEvent.create({
+                data: {
+                    event: 'premium_paid',
+                    amount: rupees,
+                    path: effectivePageId ? `/b/${effectivePageId}` : `/premium (order ${oid.slice(0, 24)})`,
+                },
+            });
+        } catch { }
+    }
+
+    // Payment receipt, sent after the response so checkout never waits
+    // on Resend. Idempotent per order (`receiptSentAt` claim).
+    try {
+        after(() => sendReceiptForOrder(oid).catch((err) => {
+            console.error('Receipt send failed (verify):', err?.message || err);
+        }));
+    } catch (err) {
+        console.error('Receipt scheduling failed (verify):', err?.message || err);
+    }
+
+    return NextResponse.json({
+        success: true,
+        testMode: false,
+        isVip: !!grant?.paid,
+        plan: grant?.plan ?? null,
+        tier,
+        pageId: effectivePageId,
+        // unlockKey present ⟺ receipt persisted. Absent ⟺ session-only
+        // unlock; the client must say so honestly (see receiptKept).
+        ...(unlockKey ? { unlockKey } : { receiptKept: false }),
+        ...(grantFailed ? { grantFailed: true } : {}),
+    });
+}
+
+async function verifyKey(body) {
+    // Magic-link / remembered-device check. Key format is enforced
+    // (unlock_ + 48 hex chars) before touching the DB.
+    const key = String(body?.key || '');
+    if (!/^unlock_[0-9a-f]{48}$/.test(key)) {
+        return NextResponse.json({ success: false, error: 'This link doesn’t look right.' }, { status: 200 });
+    }
+    try {
+        const row = await prisma.premiumOrder.findUnique({
+            where: { unlockToken: key },
+            select: { orderId: true, status: true, receiptSentAt: true, boundTo: true },
+        });
+        // Tokens are minted only on successful payment, so a matching
+        // row means paid. Status check keeps future states (refunded…)
+        // honest without a second migration.
+        if (row && row.status === 'paid') {
+            // A link bought for one recipient does not unlock a universe made
+            // for someone else. Legacy rows (boundTo null) are never rejected.
+            const to = typeof body?.to === 'string' ? body.to.trim() : '';
+            if (row.boundTo && to && normalizeBoundTo(to) !== row.boundTo) {
+                return NextResponse.json({ success: false, error: 'This link was made for someone else.' }, { status: 200 });
+            }
+            // Safety net: if the webhook/verify trigger never ran, a
+            // later magic-link open still sends the receipt. The
+            // `receiptSentAt` claim keeps this idempotent.
+            if (!row.receiptSentAt) {
+                try {
+                    after(() => sendReceiptForOrder(row.orderId).catch((err) => {
+                        console.error('Receipt send failed (key verify):', err?.message || err);
+                    }));
+                } catch (err) {
+                    console.error('Receipt scheduling failed (key verify):', err?.message || err);
+                }
+            }
+            return NextResponse.json({ success: true, testMode: false });
+        }
+    } catch (dbError) {
+        console.error('Premium key check failed (pending migration?):', dbError?.message || dbError);
+    }
+    return NextResponse.json({ success: false, error: 'This link is no longer valid.' }, { status: 200 });
+}
+
+async function verifyTest(body, request) {
+    if (!testPaymentsAllowed()) {
+        return bad('Test mode is disabled.', 403);
+    }
+    const testTier = isTierId(body?.tier) ? body.tier : 'card_vip';
+    const testPageId = cleanPageId(body?.pageId);
+    let grant = null;
+    if (testPageId) {
+        grant = await applyTestGrant({ pageId: testPageId, tier: testTier });
+        warmAfterGrant(request, grant);
+    }
+    return NextResponse.json({
+        success: true,
+        testMode: true,
+        isVip: !!grant?.paid,
+        pageId: testPageId,
+        tier: testTier,
+        plan: grant?.plan ?? null,
+    });
+}
+
 export async function POST(request) {
     try {
         const body = await request.json().catch(() => ({}));
-        const { provider, orderId, paymentId, signature, pageId, snapshotUrl, tier } = body || {};
-        const requestedTier = ['card_vip', 'universe', 'group_card'].includes(tier) ? tier : null;
+        const provider = body?.provider;
 
-        if (provider === 'razorpay') {
-            const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim().replace(/^["']|["']$/g, '');
-            if (!secret) return bad('Card verification is not connected yet (missing RAZORPAY_KEY_SECRET).', 503);
-            if (!orderId || !paymentId || !signature) return bad('Incomplete payment details.');
-
-            const expected = crypto.createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex');
-            const sig = String(signature);
-            if (expected.length !== sig.length) return bad('Verification failed.', 402);
-            let diff = 0;
-            for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i);
-            if (diff !== 0) return bad('Verification failed.', 402);
-
-            // Mark paid (idempotent) + capture amount for the receipt.
-            // CRITICAL: unlockKey is returned ONLY if it was actually persisted.
-            // A key that never reaches the DB is a dead magic link — worse
-            // than no key at all, because the payer trusts it.
-            let amount = null;
-            let currency = null;
-            let unlockKey = null;
-            let effectivePageId = pageId || null;
-            let effectiveTier = requestedTier || 'universe';
-            try {
-                const existing = await prisma.premiumOrder.findUnique({ where: { orderId }, select: { unlockToken: true, pageId: true, tier: true } }).catch(() => null);
-                if (!effectivePageId && existing?.pageId) effectivePageId = existing.pageId;
-                if (existing?.tier) effectiveTier = existing.tier;
-                const token = existing?.unlockToken || `unlock_${crypto.randomBytes(24).toString('hex')}`;
-                const safeSnapshot = typeof snapshotUrl === 'string' && snapshotUrl.trim() ? snapshotUrl.trim().slice(0, 2000) : undefined;
-                const row = await prisma.premiumOrder.upsert({
-                    where: { orderId },
-                    update: {
-                        paymentId,
-                        status: 'paid',
-                        paidAt: new Date(),
-                        unlockToken: token,
-                        ...(effectivePageId ? { pageId: effectivePageId } : {}),
-                        ...(safeSnapshot ? { snapshotUrl: safeSnapshot } : {}),
-                        ...(requestedTier && !existing?.tier ? { tier: requestedTier } : {}),
-                    },
-                    create: {
-                        orderId,
-                        paymentId,
-                        amount: 0,
-                        currency: 'INR',
-                        status: 'paid',
-                        paidAt: new Date(),
-                        unlockToken: token,
-                        pageId: effectivePageId,
-                        tier: effectiveTier,
-                        ...(safeSnapshot ? { snapshotUrl: safeSnapshot } : {}),
-                    },
-                    select: { amount: true, currency: true, tier: true },
-                });
-                unlockKey = token;
-                amount = row.amount;
-                currency = row.currency;
-                if (row.tier) effectiveTier = row.tier;
-
-                // Unlock VIP status on the card if this is a card VIP upgrade.
-                // A group card includes the VIP finish and also opens the public
-                // contributor page.
-                if (effectivePageId) {
-                    await prisma.birthdayPage.update({
-                        where: { id: effectivePageId },
-                        data: {
-                            isVip: true,
-                            isVipPro: true,
-                            ...(effectiveTier === 'group_card' ? { isGroup: true } : {}),
-                        },
-                    }).catch((e) => console.error('Failed to mark page as VIP:', e?.message || e));
-                    try {
-                        revalidatePath(`/b/${effectivePageId}`, 'page');
-                        revalidatePath(`/b/${effectivePageId}`);
-                        revalidatePath('/b/[id]', 'page');
-                        if (effectiveTier === 'group_card') {
-                            revalidatePath(`/b/${effectivePageId}/add`, 'page');
-                        }
-                    } catch { }
-                }
-            } catch (dbError) {
-                console.error('PremiumOrder mark-paid failed (pending migration?):', dbError?.message || dbError);
-            }
-
-            // Revenue event for /api/stats (isolated — never breaks verify).
-            try {
-                const rupees = currency === 'INR' ? Math.round((amount || 0) / 100) : null;
-                await prisma.supportEvent.create({
-                    data: { event: 'premium_paid', amount: rupees, path: effectivePageId ? `/b/${effectivePageId}` : `/premium (order ${String(orderId).slice(0, 24)})` },
-                });
-            } catch { }
-
-            // Payment receipt, sent after the response so checkout never waits
-            // on Resend. Idempotent per order (`receiptSentAt` claim).
-            try {
-                after(() => sendReceiptForOrder(orderId).catch((err) => {
-                    console.error('Receipt send failed (verify):', err?.message || err);
-                }));
-            } catch (err) {
-                console.error('Receipt scheduling failed (verify):', err?.message || err);
-            }
-
-            return NextResponse.json({
-                success: true,
-                testMode: false,
-                isVip: !!effectivePageId,
-                pageId: effectivePageId,
-                // unlockKey present ⟺ receipt persisted. Absent ⟺ session-only
-                // unlock; the client must say so honestly (see receiptKept).
-                ...(unlockKey ? { unlockKey } : { receiptKept: false }),
-            });
-        }
-
-        if (provider === 'key') {
-            // Magic-link / remembered-device check. Key format is enforced
-            // (unlock_ + 48 hex chars) before touching the DB.
-            const key = String(body?.key || '');
-            if (!/^unlock_[0-9a-f]{48}$/.test(key)) {
-                return NextResponse.json({ success: false, error: 'This link doesn’t look right.' }, { status: 200 });
-            }
-            try {
-                const row = await prisma.premiumOrder.findUnique({
-                    where: { unlockToken: key },
-                    select: { orderId: true, status: true, receiptSentAt: true },
-                });
-                // Tokens are minted only on successful payment, so a matching
-                // row means paid. Status check keeps future states (refunded…)
-                // honest without a second migration.
-                if (row && row.status === 'paid') {
-                    // Safety net: if the webhook/verify trigger never ran, a
-                    // later magic-link open still sends the receipt. The
-                    // `receiptSentAt` claim keeps this idempotent.
-                    if (!row.receiptSentAt) {
-                        try {
-                            after(() => sendReceiptForOrder(row.orderId).catch((err) => {
-                                console.error('Receipt send failed (key verify):', err?.message || err);
-                            }));
-                        } catch (err) {
-                            console.error('Receipt scheduling failed (key verify):', err?.message || err);
-                        }
-                    }
-                    return NextResponse.json({ success: true, testMode: false });
-                }
-            } catch (dbError) {
-                console.error('Premium key check failed (pending migration?):', dbError?.message || dbError);
-            }
-            return NextResponse.json({ success: false, error: 'This link is no longer valid.' }, { status: 200 });
-        }
-
-        if (provider === 'test') {
-            const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim().replace(/^["']|["']$/g, '');
-            if (secret && process.env.NODE_ENV === 'production') {
-                return bad('Test mode is disabled.', 403);
-            }
-            const testPageId = body?.pageId;
-            const testTier = ['card_vip', 'universe', 'group_card'].includes(body?.tier) ? body.tier : 'card_vip';
-            if (testPageId) {
-                try {
-                    await prisma.birthdayPage.update({
-                        where: { id: testPageId },
-                        data: {
-                            isVip: true,
-                            isVipPro: true,
-                            ...(testTier === 'group_card' ? { isGroup: true } : {}),
-                        },
-                    });
-                    try {
-                        revalidatePath(`/b/${testPageId}`, 'page');
-                        revalidatePath(`/b/${testPageId}`);
-                        revalidatePath('/b/[id]', 'page');
-                        if (testTier === 'group_card') {
-                            revalidatePath(`/b/${testPageId}/add`, 'page');
-                        }
-                    } catch { }
-                } catch { }
-            }
-            return NextResponse.json({ success: true, testMode: true, isVip: !!testPageId, pageId: testPageId, tier: testTier });
-        }
+        if (provider === 'razorpay') return await verifyRazorpay(body, request);
+        if (provider === 'key') return await verifyKey(body);
+        if (provider === 'test') return await verifyTest(body, request);
 
         return bad('Unknown provider.');
     } catch (error) {

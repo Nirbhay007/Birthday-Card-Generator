@@ -1,11 +1,17 @@
 'use client';
 
-import React, { useRef } from 'react';
-import gsap from 'gsap';
-import { Sparkles, Heart } from 'lucide-react';
-import { getHumanDedication } from './CinemaTeaserCard';
-import { getRelationship } from './relationships';
+import React, { useEffect, useRef, useState } from 'react';
+import { getHumanDedication, getRelationship } from './relationships';
+import { Monogram, WaxSeal } from './SealGateStatic';
 
+/**
+ * The hero portrait: their photo in a velvet frame with a gold hairline, the
+ * giver's dedication underneath. No photo (or a broken one) shows their
+ * initials as a monogram, never a stock face.
+ *
+ * The 3D tilt is fine-pointer only and transform-only (rAF, no library);
+ * touch devices get a still, crisp frame.
+ */
 export default function StarlightMemoryPortrait({
     to = 'Someone Special',
     rel = '',
@@ -15,100 +21,81 @@ export default function StarlightMemoryPortrait({
     className = '',
 }) {
     const frameRef = useRef(null);
+    const [broken, setBroken] = useState(false);
+    const [prevUrl, setPrevUrl] = useState(photoUrl);
+    if (prevUrl !== photoUrl) {
+        setPrevUrl(photoUrl);
+        setBroken(false);
+    }
     const dedication = customDedication || getHumanDedication(rel);
     const relLabel = rel ? getRelationship(rel)?.label || String(rel) : '';
+    const showPhoto = !!photoUrl && !broken;
 
-    const handlePointerMove = (e) => {
+    useEffect(() => {
         const frame = frameRef.current;
-        if (!frame) return;
-        const rect = frame.getBoundingClientRect();
-        const clientX = e.clientX ?? e.touches?.[0]?.clientX ?? rect.left + rect.width / 2;
-        const clientY = e.clientY ?? e.touches?.[0]?.clientY ?? rect.top + rect.height / 2;
-        const x = clientX - rect.left - rect.width / 2;
-        const y = clientY - rect.top - rect.height / 2;
-        const rx = -(y / (rect.height / 2)) * 10;
-        const ry = (x / (rect.width / 2)) * 10;
-        gsap.to(frame, {
-            rotateX: rx,
-            rotateY: ry,
-            transformPerspective: 950,
-            duration: 0.3,
-            ease: 'power2.out',
-        });
-    };
-
-    const handlePointerLeave = () => {
-        const frame = frameRef.current;
-        if (!frame) return;
-        gsap.to(frame, {
-            rotateX: 0,
-            rotateY: 0,
-            duration: 0.6,
-            ease: 'elastic.out(1, 0.45)',
-        });
-    };
+        const host = frame?.parentElement;
+        if (!frame || !host) return undefined;
+        if (!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return undefined;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+        let raf = 0;
+        frame.style.transition = 'transform 500ms cubic-bezier(0.16, 1, 0.3, 1)';
+        const move = (e) => {
+            if (raf) return;
+            raf = requestAnimationFrame(() => {
+                raf = 0;
+                const r = frame.getBoundingClientRect();
+                const rx = -((e.clientY - r.top - r.height / 2) / (r.height / 2)) * 7;
+                const ry = ((e.clientX - r.left - r.width / 2) / (r.width / 2)) * 7;
+                frame.style.transform = `perspective(950px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+            });
+        };
+        const leave = () => {
+            if (raf) cancelAnimationFrame(raf);
+            raf = 0;
+            frame.style.transform = '';
+        };
+        host.addEventListener('pointermove', move);
+        host.addEventListener('pointerleave', leave);
+        return () => {
+            leave();
+            host.removeEventListener('pointermove', move);
+            host.removeEventListener('pointerleave', leave);
+        };
+    }, []);
 
     return (
-        <div
-            className={`relative w-full max-w-[320px] sm:max-w-[340px] mx-auto cursor-pointer select-none touch-pan-y ${className}`}
-            style={{ perspective: '950px' }}
-            onPointerMove={handlePointerMove}
-            onPointerLeave={handlePointerLeave}
-            onTouchMove={handlePointerMove}
-            onTouchEnd={handlePointerLeave}
-        >
-            {/* Ambient Multi-hued Starlight Glow */}
-            <div
-                className="absolute -inset-4 rounded-[2.5rem] bg-gradient-to-tr from-[#f2c14e]/35 via-[#c084fc]/30 to-[#fb7185]/35 blur-2xl opacity-85 -z-10 animate-pulse"
-                style={{ animationDuration: '4s' }}
-            />
-
-            <div
+        <div className={`relative mx-auto w-full max-w-[232px] select-none sm:max-w-[300px] ${className}`}>
+            <figure
                 ref={frameRef}
-                className="relative overflow-hidden rounded-3xl border-2 border-[#f2c14e]/60 bg-[#160b29]/95 p-3 shadow-2xl backdrop-blur-md transition-transform"
-                style={{ transformStyle: 'preserve-3d' }}
+                className="relative overflow-hidden rounded-[1.75rem] border border-[color:var(--prm-line-strong)] bg-[color:var(--prm-bg1)] p-3 shadow-[0_40px_80px_-36px_rgba(0,0,0,0.9)]"
             >
-                {/* Specular Light Sweep */}
-                <div
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full hover:translate-x-full transition-transform duration-1000"
-                    aria-hidden="true"
-                />
-
-                {/* Photo viewport */}
-                <div className="relative aspect-[4/4.3] rounded-2xl overflow-hidden bg-black/60">
-                    <img
-                        src={photoUrl || '/sample-memory.jpg'}
-                        alt={`Memory portrait for ${to}`}
-                        onError={(e) => {
-                            e.currentTarget.src = '/sample-memory.jpg';
-                        }}
-                        className={`w-full h-full object-cover ${locked ? 'filter brightness-90' : ''}`}
-                    />
-
-                    {!photoUrl && (
-                        <div className="absolute top-2.5 left-2.5 bg-black/60 backdrop-blur-md border border-white/20 text-[#f7dc9a] text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <Sparkles className="w-2.5 h-2.5 text-[#f2c14e]" />
-                            <span>Starlight Portrait</span>
-                        </div>
+                <div className="relative aspect-[4/4.3] overflow-hidden rounded-[1.25rem] bg-[color:var(--prm-bg2)]">
+                    {showPhoto ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                            src={photoUrl}
+                            alt={`A memory with ${to}`}
+                            onError={() => setBroken(true)}
+                            decoding="async"
+                            className={`h-full w-full object-cover ${locked ? 'brightness-90' : ''}`}
+                        />
+                    ) : (
+                        <Monogram name={to} className="rounded-[1.25rem]" />
                     )}
-
-                    {/* Wax Seal Stamp badge */}
-                    <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 bg-gradient-to-r from-[#8b1e2a] to-[#68111d] text-amber-200 border border-amber-300/50 px-2.5 py-1 rounded-full text-[11px] font-extrabold shadow-xl">
-                        <span aria-hidden="true">💌</span>
-                        <span>Wax Sealed</span>
-                    </div>
+                    <span className="absolute bottom-2.5 right-2.5 h-11 w-11" aria-hidden="true">
+                        <WaxSeal className="h-full w-full drop-shadow-[0_6px_10px_rgba(0,0,0,0.5)]" />
+                    </span>
                 </div>
-
-                {/* Dedication Text */}
-                <div className="pt-3.5 pb-1 px-1 text-center">
-                    <p className="text-xs sm:text-sm italic text-[#f7dc9a] font-serif leading-snug">
+                <figcaption className="px-1 pb-1 pt-4 text-center">
+                    <p className="prm-serif text-[15px] italic leading-snug text-[color:var(--prm-ink)] sm:text-base">
                         &ldquo;{dedication}&rdquo;
                     </p>
-                    <p className="text-[10px] text-[#9f94b8] mt-1.5 font-semibold uppercase tracking-wider">
-                        For {to} {relLabel ? `(${relLabel})` : ''}
+                    <p className="mt-2 text-xs font-medium uppercase tracking-[0.14em] text-[color:var(--prm-muted)]">
+                        For {to}
+                        {relLabel ? ` · ${relLabel}` : ''}
                     </p>
-                </div>
-            </div>
+                </figcaption>
+            </figure>
         </div>
     );
 }

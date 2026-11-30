@@ -58,6 +58,9 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
     const [message, setMessage] = useState('');
     const [playing, setPlaying] = useState(false);
     const [announce, setAnnounce] = useState('');
+    // Length read from the file itself, for a saved (remote) note that came
+    // without durationMs. Keyed by url so a new take never shows a stale one.
+    const [meta, setMeta] = useState({ url: '', ms: 0 });
 
     const mountedRef = useRef(false);
     const streamRef = useRef(null);
@@ -329,6 +332,38 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
         latest.current.onChange?.(null);
     }
 
+    // A saved (remote) note comes without durationMs: read its length from
+    // the file. MediaRecorder files carry no length in their header
+    // (duration Infinity), so seek far past the end once to make the browser
+    // work it out, then rewind.
+    const probeSrc = value && (value.remote || !value.blob) && !Number(value.durationMs) ? value.url || '' : '';
+    useEffect(() => {
+        const a = audioRef.current;
+        if (!a || !probeSrc) return undefined;
+        const read = () => {
+            const d = a.duration;
+            if (Number.isFinite(d) && d > 0) {
+                const ms = Math.round(d * 1000);
+                setMeta((m) => (m.url === probeSrc && m.ms === ms ? m : { url: probeSrc, ms }));
+                if (a.dataset.probe) {
+                    delete a.dataset.probe;
+                    try { a.currentTime = 0; } catch { }
+                }
+            } else if (d === Infinity && a.paused && !a.dataset.probe) {
+                a.dataset.probe = '1';
+                try { a.currentTime = 1e101; } catch { }
+            }
+        };
+        a.addEventListener('loadedmetadata', read);
+        a.addEventListener('durationchange', read);
+        const raf = requestAnimationFrame(read); // metadata may already be in
+        return () => {
+            cancelAnimationFrame(raf);
+            a.removeEventListener('loadedmetadata', read);
+            a.removeEventListener('durationchange', read);
+        };
+    }, [probeSrc]);
+
     // Pause when the value is swapped from outside.
     const valueUrl = value?.url || '';
     useEffect(() => {
@@ -397,7 +432,8 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
         velvet ? 'text-velvet-ink hover:bg-velvet-ink/10' : 'text-ink hover:bg-ink/5',
     );
     const barColor = velvet ? 'bg-velvet-ink/80' : 'bg-brand-600';
-    const durationMs = Number(value?.durationMs) || 0;
+    const metaMs = meta.url && meta.url === value?.url ? meta.ms : 0;
+    const durationMs = Number(value?.durationMs) || metaMs;
 
     return (
         <div className={cn('p-4', shell, className)} data-voice-recorder={hasValue ? 'recorded' : phase}>
@@ -420,10 +456,12 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
                             : <Play size={22} strokeWidth={1.75} aria-hidden="true" className="translate-x-px" />}
                     </button>
                     <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                            <p className="text-[15px] font-semibold">Your voice note</p>
-                            <p className={cn('tabular-nums text-sm', sub)}>
-                                <span ref={elapsedRef}>00:00</span> / {mmss(durationMs)}
+                        {/* Wraps as whole pieces in narrow cards (never "Your voice / note"). */}
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                            <p className="whitespace-nowrap text-[15px] font-semibold">Your voice note</p>
+                            <p className={cn('whitespace-nowrap tabular-nums text-sm', sub)}>
+                                <span ref={elapsedRef}>00:00</span>
+                                {durationMs > 0 ? ` / ${mmss(durationMs)}` : null}
                             </p>
                         </div>
                         <div className={cn('mt-2 h-1 overflow-hidden rounded-full', velvet ? 'bg-velvet-ink/15' : 'bg-ink/10')} aria-hidden="true">
@@ -520,7 +558,9 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
 
             <audio
                 ref={audioRef}
-                preload="none"
+                // A saved note has no recorded length: read it from the file
+                // (metadata only). Fresh takes stay lazy until play.
+                {...(probeSrc ? { src: probeSrc, preload: 'metadata' } : { preload: 'none' })}
                 className="hidden"
                 onPlay={() => setPlaying(true)}
                 onPause={() => {
@@ -535,6 +575,7 @@ export default function VoiceRecorder({ maxSeconds = 60, value = null, onChange,
                 }}
                 onTimeUpdate={(event) => {
                     const audio = event.currentTarget;
+                    if (audio.dataset.probe) return;
                     const total = Number.isFinite(audio.duration) && audio.duration > 0
                         ? audio.duration
                         : (Number(latest.current.value?.durationMs) || 0) / 1000;

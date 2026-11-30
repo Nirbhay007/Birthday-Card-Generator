@@ -42,8 +42,9 @@ export default function TrustRow({ tone = 'velvet', compact = false, showRefund 
             </ul>
             {!compact ? <p className={cn('text-sm leading-snug', t.sub)}>{TRUST.oneTime}</p> : null}
             {refund ? (
-                <p className={cn('text-sm leading-snug', t.sub)}>
-                    <Link href="/refund-policy" className={cn('underline decoration-1 underline-offset-4', t.link)}>
+                <p className={cn('-my-2 text-sm leading-snug', t.sub)}>
+                    {/* 44px tap target without adding visual height to the row. */}
+                    <Link href="/refund-policy" className={cn('inline-flex min-h-[44px] items-center underline decoration-1 underline-offset-4', t.link)}>
                         {REFUND_POLICY.line}
                     </Link>
                 </p>

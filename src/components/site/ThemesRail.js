@@ -1,84 +1,167 @@
-import React from 'react';
-import { Gift } from 'lucide-react';
+'use client';
+
+import { useCallback, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import CardPreview from '@/components/card-preview/CardPreview';
+import Price from '@/components/ui/Price';
+import { cn } from '@/lib/utils';
+import { track } from '@/lib/track';
+import { FREE_THEMES, PICKER_THEMES } from '@/lib/entitlements';
+import { useDisplayName, useHeroName } from './HeroNameForm';
+import styles from '@/app/page.module.css';
+
+// The try-on sheet (and framer-motion with it) loads on the first tap only.
+const loadSheet = () => import('./ThemeTryOnSheet');
+const ThemeTryOnSheet = dynamic(loadSheet, { ssr: false });
+
+// Display names match the create flow's look picker exactly.
+const LOOK_NAMES = {
+    fun: 'Fun & Colorful',
+    elegant: 'Classic Ivory',
+    royal: 'Royal Gold',
+    neon: 'Cyber Neon',
+    midnight: 'Cosmic Galaxy',
+    princess: 'Fairy Princess',
+    retro: 'Retro Arcade',
+    sunset: 'Sunset Luxe',
+    holo: 'Holographic Dream',
+    aurora: 'Arctic Aurora',
+};
+
+export const LOOKS = PICKER_THEMES.map((id) => ({ id, name: LOOK_NAMES[id] || id, free: FREE_THEMES.includes(id) }));
+
+export function LookBadge({ free, className }) {
+    if (free) {
+        return (
+            <span className={cn('inline-flex h-6 items-center rounded-full bg-brand-50 px-2 text-xs font-semibold text-brand-700', className)}>
+                Free
+            </span>
+        );
+    }
+    return (
+        <span className={cn('inline-flex h-6 items-center gap-1 rounded-full border border-gold-600/40 bg-gold-soft px-2 text-xs font-semibold text-gold-800', className)}>
+            <Lock size={11} strokeWidth={2} aria-hidden="true" />
+            VIP · <Price tier="card_vip" />
+        </span>
+    );
+}
 
 /**
- * Real theme previews — every tile renders inside its actual [data-theme]
- * scope, so what visitors see is exactly what the card engine paints.
- * Free themes first (truth: see FREE_THEMES in src/app/b/[id]/page.js).
+ * #themes: the 10 picker looks as a horizontal snap rail of real
+ * CardPreviews painted with the hero name. Tapping a tile opens the try-on
+ * sheet (lazy). CSS-only extras inside @supports, off under reduced motion:
+ * scroll-progress dots (scroll-timeline) and a gentle coverflow on phones
+ * (animation-timeline: view(inline)).
  */
-const THEMES = [
-    { id: 'fun', name: 'Fun & Colorful', blurb: 'Confetti pop', free: true, bg: '#fff0f5', color: '#ff69b4', font: 'var(--font-fredoka)' },
-    { id: 'elegant', name: 'Elegant', blurb: 'Timeless gold', free: true, bg: '#fdfbf7', color: '#d4af37', font: 'var(--font-playfair)' },
-    { id: 'royal', name: 'Royal Gold', blurb: 'Deep twilight, molten gold', free: false, bg: '#120722', color: '#f5c518', font: 'var(--font-playfair)' },
-    { id: 'neon', name: 'Cyber Neon', blurb: 'Obsidian, electric cyan', free: false, bg: '#070814', color: '#00f2fe', font: 'var(--font-vt323)' },
-    { id: 'midnight', name: 'Cosmic Galaxy', blurb: 'Nebula indigo, stars', free: false, bg: '#060919', color: '#818cf8', font: 'var(--font-quicksand)' },
-    { id: 'princess', name: 'Fairy Princess', blurb: 'Iridescent pink', free: false, bg: '#fff2f6', color: '#ec4899', font: 'var(--font-quicksand)' },
-    { id: 'retro', name: 'Retro Arcade', blurb: '80s phosphor CRT', free: false, bg: '#12131c', color: '#39ff14', font: 'var(--font-press-start)' },
-    { id: 'sunset', name: 'Sunset Luxe', blurb: 'Coral, gold, dusk violet', free: false, bg: '#1f0b24', color: '#ff9052', font: 'var(--font-playfair)' },
-    { id: 'unicorn', name: 'Unicorn Kids', blurb: 'Pastel daydream', free: false, bg: '#f5f3ff', color: '#8b5cf6', font: 'var(--font-fredoka)' },
-    { id: 'minimal', name: 'Minimal', blurb: 'Clean and calm', free: false, bg: '#ffffff', color: '#111827', font: 'var(--font-inter)' },
-    { id: 'holo', name: 'Holographic', blurb: 'Conic light field', free: false, bg: '#0b1026', color: '#7dd3fc', font: 'var(--font-geist)' },
-    { id: 'aurora', name: 'Arctic Aurora', blurb: 'Ice sky, emerald light', free: false, bg: '#f2f8ff', color: '#059669', font: 'var(--font-quicksand)' },
-];
-
 export default function ThemesRail() {
+    const name = useDisplayName();
+    const typed = useHeroName();
+    const railRef = useRef(null);
+    const warmed = useRef(false);
+    const [sheet, setSheet] = useState({ requested: false, open: false, index: 0 });
+
+    const warm = useCallback(() => {
+        if (warmed.current) return;
+        warmed.current = true;
+        loadSheet().catch(() => { warmed.current = false; });
+    }, []);
+
+    const openLook = (index) => {
+        const look = LOOKS[index];
+        track('theme_tile_click', { path: `/#themes#${look.id}` });
+        setSheet({ requested: true, open: true, index });
+    };
+
+    const nudge = (dir) => {
+        const rail = railRef.current;
+        if (!rail) return;
+        rail.scrollBy({ left: dir * Math.max(200, rail.clientWidth * 0.7), behavior: 'smooth' });
+    };
+
     return (
-        <section id="themes" className="scroll-mt-20 py-20">
-            <div className="mx-auto max-w-6xl px-4 sm:px-6">
-                <span className="text-xs font-bold uppercase tracking-widest text-brand-600">Twelve themes</span>
-                <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                    <h2 className="max-w-xl font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
-                        Pick the vibe. Every theme repaints everything.
+        <section id="themes" aria-labelledby="themes-title" className="scroll-mt-20 max-md:scroll-mt-0 py-16 lg:py-24">
+            <div className="mx-auto flex max-w-6xl items-end justify-between gap-6 px-4 sm:px-6">
+                <div className="max-w-2xl">
+                    <h2 id="themes-title" className="font-display text-display-l text-balance text-ink">
+                        Pick a look. See it with their name.
                     </h2>
-                    <p className="max-w-sm text-sm leading-relaxed text-muted">
-                        Fonts, backgrounds, candles, confetti — one tap switches the whole world.
-                        Two themes free; unlock all twelve with a VIP pass.
+                    <p className="mt-4 max-w-xl text-body-l text-muted text-pretty">
+                        {typed ? `Every look below is painted with ${typed}’s name.` : 'Type a name above and every look repaints itself.'}{' '}
+                        Two are free; eight more come with VIP.
                     </p>
+                </div>
+                <div className="hidden shrink-0 gap-2 lg:flex">
+                    <button
+                        type="button"
+                        onClick={() => nudge(-1)}
+                        aria-label="Scroll looks back"
+                        className="press inline-flex h-11 w-11 items-center justify-center rounded-full border border-line-strong bg-surface text-ink transition-colors duration-160 hover:bg-paper-2"
+                    >
+                        <ChevronLeft size={20} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => nudge(1)}
+                        aria-label="Scroll looks forward"
+                        className="press inline-flex h-11 w-11 items-center justify-center rounded-full border border-line-strong bg-surface text-ink transition-colors duration-160 hover:bg-paper-2"
+                    >
+                        <ChevronRight size={20} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
                 </div>
             </div>
 
-            <div
-                className="no-scrollbar mt-10 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:px-6"
-                role="list"
-                aria-label="Birthday card themes"
-            >
-                {THEMES.map((t) => (
-                    <a key={t.id} href="#create" role="listitem" className="group w-[248px] shrink-0 snap-start">
-                        <div
-                            data-theme={t.id}
-                            className="rounded-3xl border border-ink/[0.06] p-4 transition-transform duration-200 group-hover:-translate-y-1"
-                            style={{ background: t.bg, boxShadow: 'var(--shadow-soft)' }}
-                        >
-                            <div className="theme-card rounded-2xl p-5" style={{ color: 'var(--text-primary)' }}>
-                                <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: t.color }} />
-                                <p className="mt-3 text-2xl leading-none" style={{ fontFamily: t.font }}>Ananya</p>
-                                <p className="mt-1.5 text-xs opacity-70">Happy birthday to you</p>
-                                <div className="mt-4 flex items-center gap-2">
-                                    <span className="theme-gift-box grid h-9 w-9 place-items-center rounded-xl">
-                                        <Gift className="h-4 w-4 text-white" strokeWidth={1.75} />
-                                    </span>
-                                    <span className="h-1.5 flex-1 rounded-full" style={{ background: t.color, opacity: 0.35 }} />
-                                </div>
-                            </div>
-                        </div>
-                        <div className="mt-3 flex items-start justify-between gap-2 px-1">
-                            <div>
-                                <p className="text-sm font-semibold text-ink">{t.name}</p>
-                                <p className="text-xs text-muted">{t.blurb}</p>
-                            </div>
-                            {t.free ? (
-                                <span className="mt-0.5 shrink-0 rounded-full bg-brand-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-brand-700">Free</span>
-                            ) : (
-                                <span className="mt-0.5 shrink-0 rounded-full bg-gold-soft px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-800">VIP</span>
-                            )}
-                        </div>
-                    </a>
-                ))}
+            <div className={styles.railScope}>
+                <ul
+                    ref={railRef}
+                    aria-label="Card looks"
+                    className={cn('snap-rail mt-8 pb-3 pt-2 lg:mt-10', styles.rail)}
+                    onPointerEnter={warm}
+                    onTouchStart={warm}
+                    onFocus={warm}
+                >
+                    {LOOKS.map((look, i) => (
+                        <li key={look.id} className={cn('snap-item', styles.tile)}>
+                            <button
+                                type="button"
+                                aria-label={`Try ${look.name}`}
+                                onClick={() => openLook(i)}
+                                className={cn('press group block w-[156px] rounded-[20px] text-left', styles.tileButton)}
+                            >
+                                <span className="hover-lift block rounded-[20px] border border-line bg-surface p-3 shadow-soft">
+                                    <CardPreview theme={look.id} variant="paid" mode="full" size="tile" name={name} />
+                                </span>
+                                <span className="mt-3 block px-1">
+                                    <span className="block truncate text-[15px] font-semibold text-ink">{look.name}</span>
+                                    <LookBadge free={look.free} className="mt-1.5" />
+                                </span>
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+
+                <div className="mx-auto max-w-6xl px-4 sm:px-6">
+                    <div className={styles.railDots} style={{ '--n': LOOKS.length }} aria-hidden="true">
+                        {LOOKS.map((look) => <span key={look.id} className={styles.railDot} />)}
+                        <span className={styles.railThumb} />
+                    </div>
+                    <p className={cn('text-sm text-subtle lg:hidden', styles.railHint)}>Swipe for all {LOOKS.length} looks</p>
+                </div>
             </div>
 
-            <div className="mx-auto mt-4 max-w-6xl px-4 sm:px-6">
-                <p className="text-xs text-muted md:hidden">Swipe to see all twelve →</p>
-            </div>
+            {sheet.requested ? (
+                <ThemeTryOnSheet
+                    open={sheet.open}
+                    index={sheet.index}
+                    looks={LOOKS}
+                    name={name}
+                    typedName={typed}
+                    onIndex={(index) => setSheet((s) => ({ ...s, index }))}
+                    onClose={() => setSheet((s) => ({ ...s, open: false }))}
+                />
+            ) : null}
         </section>
     );
 }
+
+export { ThemesRail };

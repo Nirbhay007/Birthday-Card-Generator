@@ -18,12 +18,15 @@
  */
 
 import crypto from 'crypto';
+import { supportWhatsAppUrl } from '@/lib/supportContact';
 import { Resend } from 'resend';
 import prisma from '@/lib/prisma';
 import { renderReceiptEmail, renderRecoveryEmail } from '@/lib/emailTemplates';
 import { isBirthdayRelevant } from '@/lib/cardDates';
 import { pollTokenFor } from '@/lib/premiumTokens';
 import { isValidEmail } from '@/lib/utils';
+import { TIERS, isTierId } from '@/lib/pricing';
+import { inferFromPlan, orderFreshness } from '@/lib/razorpayOrders';
 
 const DEFAULT_SITE_URL = 'https://birthday.nirbhay.online';
 const UNSUBSCRIBE_TOKEN_TTL_MS = 400 * 24 * 60 * 60 * 1000; // 400 days
@@ -33,8 +36,7 @@ export function siteUrl() {
 }
 
 export function supportUrl() {
-    const digits = (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || '').replace(/\D/g, '');
-    return digits ? `https://wa.me/${digits}` : '';
+    return supportWhatsAppUrl();
 }
 
 function senderFrom() {
@@ -283,18 +285,25 @@ export async function sendReceiptForOrder(orderId) {
         } catch { }
     }
 
-    const isCard = order.tier === 'card_vip' || order.tier === 'group_card';
+    // Card tiers (VIP, Premiere, Group) link to the card; only the universe
+    // gets a magic link.
+    const tier = isTierId(order.tier) ? order.tier : 'universe';
+    const isCard = !!TIERS[tier].plan;
+    const cardBase = order.pageId ? `${siteUrl()}/b/${encodeURIComponent(order.pageId)}` : '';
     const { subject, html, text } = renderReceiptEmail({
-        tier: order.tier,
+        tier,
         recipientName,
         amount: order.amount,
         currency: order.currency,
         orderId: order.orderId,
         paymentId: order.paymentId || '',
         paidAt: order.paidAt,
-        cardUrl: order.pageId ? `${siteUrl()}/b/${order.pageId}` : '',
+        // Premiere receipts open the card ready for setup (reveal, voice, gift).
+        cardUrl: cardBase && tier === 'card_premiere' ? `${cardBase}?vip=1` : cardBase,
+        contributorUrl: cardBase && tier === 'group_card' ? `${cardBase}/add` : '',
         magicLink: isCard ? '' : magicLinkForOrder(order),
         supportUrl: supportUrl(),
+        fromPlan: inferFromPlan(tier, order.amount, order.currency),
     });
 
     let result = await sendEmail({
@@ -338,6 +347,24 @@ export async function sendReceiptForOrder(orderId) {
 }
 
 /**
+ * The universe a /premium order was made for, as `to=…&from=…&` (no key), so
+ * the recovery link reopens the giver's own names and letter instead of the
+ * default studio. Empty when the order has no usable snapshot.
+ */
+function universeSnapshotQuery(snapshotUrl) {
+    if (typeof snapshotUrl !== 'string' || !snapshotUrl.trim()) return '';
+    try {
+        const u = new URL(snapshotUrl.trim(), 'https://birthdaygen.local');
+        if (u.pathname !== '/premium' || !u.searchParams.get('to')) return '';
+        for (const k of ['key', 'gift', 'resume', 'rt', 'fresh']) u.searchParams.delete(k);
+        const q = u.searchParams.toString();
+        return q ? `${q}&` : '';
+    } catch {
+        return '';
+    }
+}
+
+/**
  * One abandoned-checkout nudge per order, ever.
  *
  * Claims `recoverySentAt` atomically before sending, exactly like receipts.
@@ -362,6 +389,7 @@ export async function sendRecoveryForOrder(orderId) {
                 tier: true,
                 buyerContact: true,
                 recoverySentAt: true,
+                snapshotUrl: true,
             },
         });
     } catch (err) {
@@ -381,19 +409,30 @@ export async function sendRecoveryForOrder(orderId) {
     // the one-shot claim.
     let recipientName = '';
     let birthdayDate = null;
+    let cardPage = null;
     if (order.pageId) {
         try {
-            const page = await prisma.birthdayPage.findUnique({
+            cardPage = await prisma.birthdayPage.findUnique({
                 where: { id: order.pageId },
-                select: { recipientName: true, birthdayDate: true },
+                select: { recipientName: true, birthdayDate: true, plan: true, isVip: true, isVipPro: true, isGroup: true },
             });
-            recipientName = page?.recipientName || '';
-            birthdayDate = page?.birthdayDate || null;
+            recipientName = cardPage?.recipientName || '';
+            birthdayDate = cardPage?.birthdayDate || null;
         } catch { }
     }
     if (!isBirthdayRelevant(birthdayDate)) {
         return { sent: false, reason: 'birthday_passed' };
     }
+    // The card already has this plan (bought through another order), or it
+    // moved up a plan since, so resuming this order would overcharge.
+    const fresh = orderFreshness(order.tier, order.amount, order.currency, cardPage);
+    if (fresh.included) return { sent: false, reason: 'already_included' };
+    if (fresh.repriced) return { sent: false, reason: 'repriced' };
+
+    // The resume link is signed with the poll token. Without a secret there
+    // is no safe link to send, so do not consume the one-shot claim.
+    const token = pollTokenFor(orderId);
+    if (!token) return { sent: false, reason: 'no_secret' };
 
     const claimAt = new Date();
     try {
@@ -407,18 +446,20 @@ export async function sendRecoveryForOrder(orderId) {
         return { sent: false, reason: 'db_error' };
     }
 
-    const token = pollTokenFor(orderId);
+    const resumeQuery = `resume=${encodeURIComponent(orderId)}&rt=${encodeURIComponent(token)}`;
     const resumeUrl = order.pageId
-        ? `${siteUrl()}/b/${order.pageId}?resume=${encodeURIComponent(orderId)}&rt=${encodeURIComponent(token)}`
-        : `${siteUrl()}/premium?resume=${encodeURIComponent(orderId)}&rt=${encodeURIComponent(token)}`;
+        ? `${siteUrl()}/b/${order.pageId}?${resumeQuery}`
+        : `${siteUrl()}/premium?${universeSnapshotQuery(order.snapshotUrl)}${resumeQuery}`;
 
+    const tier = isTierId(order.tier) ? order.tier : 'universe';
     const { subject, html, text } = renderRecoveryEmail({
         recipientName,
-        tier: order.tier || 'universe',
+        tier,
         amount: order.amount,
         currency: order.currency,
         resumeUrl,
         supportUrl: supportUrl(),
+        fromPlan: inferFromPlan(tier, order.amount, order.currency),
     });
 
     let result = await sendEmail({

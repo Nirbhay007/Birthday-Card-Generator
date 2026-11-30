@@ -1,37 +1,51 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import gsap from 'gsap';
 
 /**
- * Cinematic cursor aura: a soft gold glow trailing the pointer (desktop,
- * fine pointers only). Rendered nowhere else — zero mobile cost.
+ * Candle-glow cursor aura that trails the pointer. Fine pointers only (it is
+ * never mounted into the paint path on touch), off under reduced motion and
+ * on the low device tier. Transform-only, eased with a rAF lerp.
  */
 export default function CursorGlow() {
     const ref = useRef(null);
 
     useEffect(() => {
         const el = ref.current;
-        if (!el) return () => {};
-        if (!window.matchMedia?.('(pointer: fine)').matches) return () => {};
-        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return () => {};
-        gsap.set(el, { xPercent: -50, yPercent: -50, opacity: 1 });
-        const xTo = gsap.quickTo(el, 'x', { duration: 0.55, ease: 'power3' });
-        const yTo = gsap.quickTo(el, 'y', { duration: 0.55, ease: 'power3' });
+        if (!el) return undefined;
+        if (!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return undefined;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+        if (document.documentElement?.dataset?.tier === 'low') return undefined;
+        let tx = window.innerWidth / 2;
+        let ty = window.innerHeight / 3;
+        let x = tx;
+        let y = ty;
+        let raf = 0;
+        const tick = () => {
+            x += (tx - x) * 0.14;
+            y += (ty - y) * 0.14;
+            el.style.transform = `translate3d(${(x - 144).toFixed(1)}px, ${(y - 144).toFixed(1)}px, 0)`;
+            raf = Math.abs(tx - x) + Math.abs(ty - y) > 0.5 ? requestAnimationFrame(tick) : 0;
+        };
         const move = (e) => {
-            xTo(e.clientX);
-            yTo(e.clientY);
+            tx = e.clientX;
+            ty = e.clientY;
+            el.style.opacity = '1';
+            if (!raf) raf = requestAnimationFrame(tick);
         };
         window.addEventListener('mousemove', move, { passive: true });
-        return () => window.removeEventListener('mousemove', move);
+        return () => {
+            if (raf) cancelAnimationFrame(raf);
+            window.removeEventListener('mousemove', move);
+        };
     }, []);
 
     return (
         <div
             ref={ref}
             aria-hidden="true"
-            className="pointer-events-none fixed left-0 top-0 z-[5] h-72 w-72 rounded-full opacity-0"
-            style={{ background: 'radial-gradient(circle, rgba(242,193,78,0.14) 0%, rgba(251,113,133,0.06) 45%, transparent 70%)' }}
+            className="pointer-events-none fixed left-0 top-0 z-[5] hidden h-72 w-72 rounded-full opacity-0 transition-opacity duration-500 fine:block"
+            style={{ background: 'radial-gradient(circle, rgba(255,178,62,0.10) 0%, rgba(255,178,62,0.04) 45%, transparent 70%)' }}
         />
     );
 }

@@ -1,17 +1,40 @@
-import { THEME_BG, normalizeOgInput, ogStorageKey, ogPublicUrl } from '@/lib/og';
+import { THEME_BG, OG_PLAN_LABEL, normalizeOgInput, ogStorageKey, ogPublicUrl } from '@/lib/og';
 
 
 const IMMUTABLE_CACHE = 'public, immutable, no-transform, max-age=31536000, s-maxage=31536000';
+// A plan-framed preview that is not stored yet falls back to the card's plain
+// stored image. Cache that hop briefly so the framed image takes over once
+// it has been pre-rendered.
+const SHORT_CACHE = 'public, no-transform, max-age=300, s-maxage=3600';
 
 // Upper bound on the R2 existence probe. If storage is slow or unreachable we
 // would rather render the image (correct, just slower) than stall the crawler.
 const PROBE_TIMEOUT_MS = 1500;
 
+const GOLD = '#F2C14E';
+const INK = '#1C1917';
+
+async function probe(url) {
+    if (!url) return false;
+    try {
+        const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+        return res.ok;
+    } catch {
+        return false;
+    }
+}
+
+function redirect(location, cacheControl) {
+    return new Response(null, { status: 302, headers: { Location: location, 'Cache-Control': cacheControl } });
+}
+
 export async function GET(request) {
     try {
         const { searchParams } = new URL(request.url);
         const input = normalizeOgInput(searchParams);
-        const [bg1, bg2, fg] = THEME_BG[input.theme] || THEME_BG.fun;
+        const [bg1, bg2, fg, accentRaw] = THEME_BG[input.theme] || THEME_BG.fun;
+        const accent = accentRaw || fg;
+        const paid = !!input.plan;
 
         // Internal pre-render hook, used by src/lib/og-warm.js. Only an
         // authorised warm request is allowed to boot Satori + resvg; every
@@ -30,23 +53,16 @@ export async function GET(request) {
             // Cloudflare's CDN. Redirecting avoids booting Satori + resvg here,
             // which is where ~1.2s of CPU per cold render was going.
             const storedUrl = ogPublicUrl(ogStorageKey(input));
-            if (storedUrl) {
-                try {
-                    const probe = await fetch(storedUrl, {
-                        method: 'HEAD',
-                        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-                    });
-                    if (probe.ok) {
-                        return new Response(null, {
-                            status: 302,
-                            headers: {
-                                Location: storedUrl,
-                                'Cache-Control': IMMUTABLE_CACHE,
-                            },
-                        });
-                    }
-                } catch {
-                    // Fall through to fallback
+            if (storedUrl && (await probe(storedUrl))) {
+                return redirect(storedUrl, IMMUTABLE_CACHE);
+            }
+
+            // A gold-framed (plan) preview that has not been stored yet: use
+            // the same card's plain stored image before the generic default.
+            if (paid) {
+                const plainUrl = ogPublicUrl(ogStorageKey({ ...input, plan: '' }));
+                if (plainUrl && (await probe(plainUrl))) {
+                    return redirect(plainUrl, SHORT_CACHE);
                 }
             }
 
@@ -55,124 +71,121 @@ export async function GET(request) {
             // Booting Satori / resvg WASM on Cloudflare Workers Free exceeds the 10ms CPU limit.
             const defaultOgUrl = ogPublicUrl('og/v1/default.png');
             if (defaultOgUrl) {
-                return new Response(null, {
-                    status: 302,
-                    headers: {
-                        Location: defaultOgUrl,
-                        'Cache-Control': IMMUTABLE_CACHE,
-                    },
-                });
+                return redirect(defaultOgUrl, IMMUTABLE_CACHE);
             }
         }
 
         // Slow path: an authorised warm request, or local dev without R2.
         const { ImageResponse } = await import('next/og');
 
-        const senderBadge = input.sender
-            ? `A SPECIAL SURPRISE FROM ${input.sender.toUpperCase()}`
-            : 'YOU HAVE A BIRTHDAY SURPRISE';
+        const planLabel = OG_PLAN_LABEL[input.plan] || '';
+        const badge = paid
+            ? `A ${planLabel} surprise for ${input.name}`
+            : input.sender
+                ? `A birthday surprise from ${input.sender}`
+                : 'You have a birthday surprise';
+        const footer = input.age
+            ? `Turning ${input.age} · Tap to open and blow out the candles`
+            : 'Tap to open and blow out the candles';
+        const nameSize = input.name.length > 14 ? 92 : input.name.length > 9 ? 112 : 132;
 
         return new ImageResponse(
             (
                 <div
                     style={{
                         display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        justifyContent: 'center',
                         width: '100%',
                         height: '100%',
                         backgroundColor: bg1,
-                        backgroundImage: `linear-gradient(135deg, ${bg1}, ${bg2})`,
+                        backgroundImage: `radial-gradient(circle at 50% -10%, ${bg2}, ${bg1} 70%)`,
                         fontFamily: 'system-ui, -apple-system, sans-serif',
-                        padding: '40px 60px',
-                        position: 'relative',
+                        padding: paid ? 28 : 0,
                     }}
                 >
-                    {/* Top Surprise Badge */}
                     <div
                         style={{
                             display: 'flex',
+                            flexDirection: 'column',
                             alignItems: 'center',
-                            fontSize: 26,
-                            letterSpacing: 2,
-                            fontWeight: 800,
-                            color: '#ffffff',
-                            backgroundColor: '#9333ea',
-                            backgroundImage: 'linear-gradient(90deg, #7c3aed, #ec4899)',
-                            padding: '10px 28px',
-                            borderRadius: 9999,
-                            boxShadow: '0 8px 24px rgba(147, 51, 234, 0.3)',
+                            justifyContent: 'center',
+                            width: '100%',
+                            height: '100%',
+                            padding: '40px 64px',
+                            borderRadius: paid ? 28 : 0,
+                            border: paid ? `3px solid ${GOLD}` : 'none',
+                            boxShadow: paid ? 'inset 0 0 0 10px rgba(242, 193, 78, 0.12)' : 'none',
                         }}
                     >
-                        {senderBadge}
-                    </div>
+                        {/* Gift mark: bow, lid, box and a ribbon in the background colour. */}
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 22 }}>
+                            <div style={{ display: 'flex', gap: 6, marginBottom: -2 }}>
+                                <div style={{ display: 'flex', width: 26, height: 18, borderRadius: 12, border: `5px solid ${paid ? GOLD : accent}`, transform: 'rotate(-18deg)' }} />
+                                <div style={{ display: 'flex', width: 26, height: 18, borderRadius: 12, border: `5px solid ${paid ? GOLD : accent}`, transform: 'rotate(18deg)' }} />
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'center', width: 100, height: 24, borderRadius: 7, backgroundColor: paid ? GOLD : accent }}>
+                                <div style={{ display: 'flex', width: 14, height: '100%', backgroundColor: bg1, opacity: 0.85 }} />
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'center', width: 86, height: 54, marginTop: 4, borderRadius: 9, backgroundColor: paid ? GOLD : accent, opacity: 0.88 }}>
+                                <div style={{ display: 'flex', width: 14, height: '100%', backgroundColor: bg1, opacity: 0.85 }} />
+                            </div>
+                        </div>
 
-                    {/* Happy Birthday title */}
-                    <div
-                        style={{
-                            display: 'flex',
-                            fontSize: 76,
-                            fontWeight: 900,
-                            color: fg,
-                            marginTop: 22,
-                            lineHeight: 1.1,
-                            textAlign: 'center',
-                        }}
-                    >
-                        Happy Birthday
-                    </div>
+                        <div
+                            style={{
+                                display: 'flex',
+                                fontSize: 28,
+                                fontWeight: 700,
+                                letterSpacing: 1,
+                                color: paid ? INK : fg,
+                                backgroundColor: paid ? GOLD : 'rgba(127, 127, 127, 0.14)',
+                                padding: '10px 26px',
+                                borderRadius: 9999,
+                            }}
+                        >
+                            {badge}
+                        </div>
 
-                    {/* Recipient Name Highlight */}
-                    <div
-                        style={{
-                            display: 'flex',
-                            fontSize: 88,
-                            fontWeight: 900,
-                            color: '#ffffff',
-                            backgroundColor: '#9333ea',
-                            backgroundImage: 'linear-gradient(90deg, #9333ea, #ec4899, #f59e0b)',
-                            padding: '6px 42px',
-                            borderRadius: 24,
-                            marginTop: 14,
-                            boxShadow: '0 12px 32px rgba(236, 72, 153, 0.35)',
-                        }}
-                    >
-                        {input.name}!
-                    </div>
+                        <div
+                            style={{
+                                display: 'flex',
+                                fontSize: 64,
+                                fontWeight: 800,
+                                color: fg,
+                                marginTop: 26,
+                                lineHeight: 1.05,
+                                letterSpacing: -1,
+                            }}
+                        >
+                            Happy Birthday
+                        </div>
 
-                    {/* Subtitle / Age */}
-                    <div
-                        style={{
-                            display: 'flex',
-                            fontSize: 32,
-                            fontWeight: 700,
-                            color: fg,
-                            marginTop: 24,
-                            opacity: 0.95,
-                        }}
-                    >
-                        {input.age ? `Turning ${input.age} • Tap to Blow Out Virtual Candles` : 'Tap to Blow Out Virtual Candles & Open Wishes'}
-                    </div>
+                        <div
+                            style={{
+                                display: 'flex',
+                                fontSize: nameSize,
+                                fontWeight: 900,
+                                color: accent,
+                                marginTop: 6,
+                                lineHeight: 1.02,
+                                letterSpacing: -2,
+                                textAlign: 'center',
+                            }}
+                        >
+                            {input.name}
+                        </div>
 
-                    {/* Interactive hints */}
-                    <div
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 16,
-                            fontSize: 24,
-                            color: fg,
-                            marginTop: 12,
-                            opacity: 0.75,
-                            fontWeight: 600,
-                        }}
-                    >
-                        <span>Music</span>
-                        <span>•</span>
-                        <span>Photo Gallery</span>
-                        <span>•</span>
-                        <span>Virtual Gift Box</span>
+                        <div
+                            style={{
+                                display: 'flex',
+                                fontSize: 30,
+                                fontWeight: 600,
+                                color: fg,
+                                marginTop: 28,
+                                opacity: 0.82,
+                            }}
+                        >
+                            {footer}
+                        </div>
                     </div>
                 </div>
             ),

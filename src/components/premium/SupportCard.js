@@ -1,9 +1,12 @@
 'use client';
 
-import { MessageCircleHeart, Copy, Check } from 'lucide-react';
+import { Check, Copy, MessageCircle } from 'lucide-react';
 import { useState } from 'react';
+import { supportWhatsAppNumber } from '@/lib/supportContact';
 
-const NUMBER = (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || '').replace(/\D/g, '');
+// Country code included (a bare 10-digit Indian number gets 91): wa.me
+// does not open a number without one.
+const NUMBER = supportWhatsAppNumber();
 const NAME = process.env.NEXT_PUBLIC_SUPPORT_NAME || 'BirthdayGen';
 
 function waLink(text) {
@@ -11,10 +14,10 @@ function waLink(text) {
 }
 
 /**
- * Warm safety net under the paywall: lost links, failed payments, doubts.
- * Set NEXT_PUBLIC_SUPPORT_WHATSAPP=9198XXXXXXXX (+ optional
- * NEXT_PUBLIC_SUPPORT_NAME) to enable the button; without it, honest
- * guidance renders instead of a dead button.
+ * The human safety net under the paywall and the gift link: lost links,
+ * failed payments, doubts. Set NEXT_PUBLIC_SUPPORT_WHATSAPP=9198XXXXXXXX
+ * (+ optional NEXT_PUBLIC_SUPPORT_NAME) to enable the button; without it,
+ * honest guidance renders instead of a dead button.
  */
 export default function SupportCard({ compact = false }) {
     const [copied, setCopied] = useState(false);
@@ -30,7 +33,7 @@ export default function SupportCard({ compact = false }) {
                 ta.select();
                 document.execCommand('copy');
                 document.body.removeChild(ta);
-            } catch {}
+            } catch { }
         }
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
@@ -38,58 +41,56 @@ export default function SupportCard({ compact = false }) {
 
     if (compact) {
         return (
-            <p className="text-[11px] text-[#6d6486]">
-                Lost this link later? Do not worry, we have got your back.{' '}
+            <p className="text-sm leading-relaxed text-velvet-muted">
+                Lost this link later? We can find it for you.{' '}
                 {NUMBER ? (
                     <a
-                        href={waLink('Hi! I need help with my Premium Universe link.')}
+                        href={waLink('Hi! I need help with my Love Letter Universe link.')}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="underline decoration-dotted underline-offset-2 hover:text-white"
+                        className="font-medium text-velvet-ink underline decoration-velvet-muted/60 underline-offset-4 hover:decoration-velvet-ink"
                     >
                         WhatsApp us anytime
                     </a>
                 ) : (
-                    'Keep your payment screenshot safe and we will sort you out.'
+                    'Keep your payment screenshot safe and message us.'
                 )}
             </p>
         );
     }
 
     return (
-        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6 text-center">
-            <p className="inline-flex items-center gap-1.5 font-extrabold text-[#f7dc9a] mb-1.5">
-                <MessageCircleHeart className="w-5 h-5 text-[#fb7185]" aria-hidden="true" />
-                Lost your link? Do not worry, we have got your back.
+        <div className="rounded-card border border-velvet-line bg-velvet-2 p-5 text-left sm:p-6">
+            <p className="flex items-center gap-2 font-display text-lg font-semibold text-velvet-ink">
+                <MessageCircle size={20} strokeWidth={1.75} aria-hidden="true" className="text-velvet-muted" />
+                Stuck, or lost your link?
             </p>
-            <p className="text-xs sm:text-sm leading-relaxed text-[#b9aed4] max-w-md mx-auto">
-                Paid already and the universe will not open? Facing any issue or just have doubts?
-                Message us on WhatsApp with your payment screenshot. A human (running on chai)
-                will sort you out, usually within a day.
+            <p className="mt-1.5 text-sm leading-relaxed text-velvet-muted">
+                Paid and the universe will not open? Message us your payment ID. A real person replies, usually within a day.
             </p>
             {NUMBER ? (
-                <div className="mt-4 flex flex-col sm:flex-row items-center justify-center gap-2">
+                <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <a
-                        href={waLink('Hi! I need help with my Premium Universe payment/link.')}
+                        href={waLink('Hi! I need help with my Love Letter Universe payment or link.')}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#25D366] text-white text-sm font-extrabold shadow-lg hover:brightness-105 transition-all"
+                        className="press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-whatsapp px-5 text-[15px] font-semibold text-ink hover:bg-[#1FBF5B]"
                     >
-                        <MessageCircleHeart className="w-4 h-4" aria-hidden="true" />
+                        <MessageCircle size={18} strokeWidth={1.75} aria-hidden="true" />
                         Chat on WhatsApp
                     </a>
                     <button
                         type="button"
                         onClick={copyNumber}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold text-[#b9aed4] hover:text-white transition-colors"
+                        className="press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-4 text-sm font-medium text-velvet-muted hover:text-velvet-ink"
                     >
-                        {copied ? <Check className="w-3.5 h-3.5 text-[#7ee2a8]" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
-                        {copied ? 'Copied!' : `+${NUMBER}`}
+                        {copied ? <Check size={16} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={16} strokeWidth={1.75} aria-hidden="true" />}
+                        {copied ? 'Copied' : `+${NUMBER}`}
                     </button>
                 </div>
             ) : (
-                <p className="mt-3 text-xs text-[#6d6486]">
-                    Tip from {NAME}: save your magic link in your notes app the moment you get it. It never expires.
+                <p className="mt-3 text-sm text-velvet-muted">
+                    Tip from {NAME}: save your magic link in your notes the moment you get it. It never expires.
                 </p>
             )}
         </div>

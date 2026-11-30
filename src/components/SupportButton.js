@@ -1,41 +1,42 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { HeartHandshake, Copy, Check, X, Smartphone, ScanLine } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/track';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { useScrollLock } from '@/hooks/useScrollLock';
 import { UPI_ID, SUPPORT_AMOUNTS, buildUpiUrl, upiQrUrl } from '@/lib/support.mjs';
 
 /**
  * Donate trigger + modal. Giver-facing pages ONLY — never rendered on the
  * recipient's surprise page, so the emotional moment stays untouched.
  * All buttons are type="button" so this is safe inside <form> elements.
+ *
+ * e2e contract (support.spec): trigger /Support BirthdayGen/, dialog
+ * 'Support BirthdayGen', radio /249/, link /Pay ₹249 via UPI/i,
+ * 'Copy UPI ID' → 'UPI ID copied'; events modal_open, pay_click (+amount), copy_upi.
  */
 export default function SupportButton({ variant = 'pill' }) {
     const [open, setOpen] = useState(false);
     const [amount, setAmount] = useState(99);
     const [custom, setCustom] = useState('');
     const [copied, setCopied] = useState(false);
+    const panelRef = useRef(null);
+
+    useFocusTrap(panelRef, open, { returnFocus: true });
+    useScrollLock(open);
 
     const customNum = custom ? parseInt(custom, 10) : NaN;
     const effective = Number.isFinite(customNum) ? customNum : amount;
     const validAmount = Number.isFinite(effective) && effective >= 1 && effective <= 100000 ? Math.trunc(effective) : null;
     const upiUrl = buildUpiUrl(UPI_ID, validAmount);
 
-    // Donation-funnel analytics: fire-and-forget, never blocks the UI.
-    // A pay click measures payment *intent* (UPI gives no success callback).
+    // Donation-funnel analytics: fire-and-forget (keepalive), never blocks the
+    // UI. A pay click measures payment *intent* (UPI gives no success callback).
     const trackSupport = (event, withAmount = false) => {
-        try {
-            fetch('/api/support/track', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    event,
-                    amount: withAmount ? validAmount : null,
-                    path: typeof window !== 'undefined' ? window.location.pathname : null,
-                }),
-            }).catch(() => {});
-        } catch {}
+        track(event, withAmount ? { amount: validAmount } : {});
     };
 
     const openModal = () => {
@@ -74,55 +75,60 @@ export default function SupportButton({ variant = 'pill' }) {
                 <button
                     type="button"
                     onClick={openModal}
-                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-sm transition-all shadow-sm hover:shadow-md cursor-pointer focus:outline-none focus:ring-4 focus:ring-amber-200"
+                    className="press inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-brand-50 px-5 text-sm font-semibold text-brand-700 transition-colors hover:bg-brand-100 cursor-pointer"
                 >
-                    <HeartHandshake className="w-4 h-4" /> Support BirthdayGen
+                    <HeartHandshake className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" /> Support BirthdayGen
                 </button>
             )}
             {variant === 'link' && (
                 <button
                     type="button"
                     onClick={openModal}
-                    className="underline decoration-dotted underline-offset-4 hover:opacity-80 transition-opacity cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 underline decoration-dotted decoration-1 underline-offset-4 transition-opacity hover:opacity-80 cursor-pointer"
                 >
-                    Support BirthdayGen ❤️
+                    <HeartHandshake className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    Support BirthdayGen
                 </button>
             )}
             {variant === 'inline' && (
                 <button
                     type="button"
                     onClick={openModal}
-                    className="text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                    className="rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100 cursor-pointer"
                 >
-                    chip in to keep it free ❤️
+                    chip in to keep it free
                 </button>
             )}
 
             {open && typeof document !== 'undefined' && createPortal(
                 <div
-                    className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm pop-in"
+                    className="fixed inset-0 z-[80] flex items-end justify-center bg-[rgba(28,25,23,.45)] p-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:items-center sm:p-4"
                     onClick={() => setOpen(false)}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Support BirthdayGen"
                 >
                     <div
-                        className="w-full max-w-sm bg-white rounded-3xl p-6 sm:p-7 shadow-2xl relative text-center max-h-[90vh] overflow-y-auto"
+                        ref={panelRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Support BirthdayGen"
+                        tabIndex={-1}
+                        className="bg-toast-in relative max-h-[90dvh] w-full max-w-sm overflow-y-auto overscroll-contain rounded-card border border-line bg-paper p-6 text-center text-ink shadow-lift outline-none sm:p-7"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <button
                             type="button"
                             onClick={() => setOpen(false)}
-                            className="absolute top-3 right-3 p-2 rounded-full hover:bg-gray-100 text-gray-500 transition-colors cursor-pointer"
+                            className="press absolute right-2 top-2 inline-flex h-11 w-11 items-center justify-center rounded-full text-muted transition-colors hover:bg-ink/5 hover:text-ink cursor-pointer"
                             aria-label="Close support dialog"
                         >
-                            <X className="w-5 h-5" />
+                            <X className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
                         </button>
 
-                        <div className="text-4xl mb-2" aria-hidden="true">🎂</div>
-                        <h2 className="text-xl font-extrabold text-gray-900 mb-1">Keep the candles lit</h2>
-                        <p className="text-sm text-gray-600 mb-5">
-                            BirthdayGen is free and always will be. Your support keeps it running for thousands of birthdays. Thank you! 💜
+                        <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600" aria-hidden="true">
+                            <HeartHandshake className="h-6 w-6" strokeWidth={1.75} />
+                        </span>
+                        <h2 className="mb-1 font-display text-2xl font-extrabold tracking-[-0.02em] text-ink">Keep the candles lit</h2>
+                        <p className="mb-5 text-[15px] leading-relaxed text-muted text-pretty">
+                            Making a birthday card on BirthdayGen stays free. Your support keeps it running for thousands of birthdays. Thank you.
                         </p>
 
                         <div className="flex gap-2 justify-center mb-3" role="radiogroup" aria-label="Donation amount in rupees">
@@ -134,10 +140,10 @@ export default function SupportButton({ variant = 'pill' }) {
                                     aria-checked={!custom && amount === a}
                                     onClick={() => { setAmount(a); setCustom(''); }}
                                     className={cn(
-                                        'flex-1 py-2 rounded-xl font-extrabold text-sm border-2 transition-all cursor-pointer',
+                                        'press min-h-[44px] flex-1 rounded-xl border-2 text-sm font-extrabold tabular-nums transition-colors cursor-pointer',
                                         !custom && amount === a
-                                            ? 'border-purple-600 bg-purple-50 text-purple-700'
-                                            : 'border-gray-200 text-gray-600 hover:border-purple-300'
+                                            ? 'border-brand-600 bg-brand-50 text-brand-700'
+                                            : 'border-line-strong bg-surface text-muted hover:border-brand-300'
                                     )}
                                 >
                                     ₹{a}
@@ -151,25 +157,25 @@ export default function SupportButton({ variant = 'pill' }) {
                                 onChange={(e) => setCustom(e.target.value)}
                                 placeholder="Other"
                                 aria-label="Custom amount in rupees"
-                                className="w-20 px-2 py-2 rounded-xl border-2 border-gray-200 text-sm font-bold text-gray-900 text-center focus:ring-2 focus:ring-purple-600 focus:border-transparent outline-none"
+                                className="min-h-[44px] w-20 rounded-xl border-2 border-line-strong bg-surface px-2 text-center text-base font-bold text-ink outline-none focus:border-brand-600"
                             />
                         </div>
 
                         <a
                             href={upiUrl}
                             onClick={() => trackSupport('pay_click', true)}
-                            className="w-full py-3.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-md transition-all flex items-center justify-center gap-2"
+                            className="press flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-600 font-semibold text-white transition-colors hover:bg-brand-700"
                         >
-                            <Smartphone className="w-5 h-5" />
+                            <Smartphone className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
                             {validAmount ? `Pay ₹${validAmount} via UPI` : 'Pay via UPI'}
                         </a>
-                        <p className="text-[11px] text-gray-500 mt-1.5 mb-4">
-                            On mobile this opens GPay / PhonePe / Paytm. On desktop, scan below ↓
+                        <p className="mb-4 mt-2 text-xs text-subtle">
+                            On mobile this opens GPay, PhonePe or Paytm. On desktop, scan the code below.
                         </p>
 
-                        <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4 mb-4">
-                            <p className="text-[11px] font-bold uppercase tracking-widest text-gray-500 mb-2 flex items-center justify-center gap-1">
-                                <ScanLine className="w-3.5 h-3.5" /> Scan with any UPI app
+                        <div className="mb-4 rounded-2xl border border-line bg-paper-2 p-4">
+                            <p className="mb-2 flex items-center justify-center gap-1.5 text-xs font-semibold text-muted">
+                                <ScanLine className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> Scan with any UPI app
                             </p>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
@@ -178,17 +184,17 @@ export default function SupportButton({ variant = 'pill' }) {
                                 width={180}
                                 height={180}
                                 loading="lazy"
-                                className="mx-auto rounded-xl border border-gray-200 bg-white"
+                                className="mx-auto rounded-xl border border-line bg-white"
                             />
                         </div>
 
                         <button
                             type="button"
                             onClick={copyId}
-                            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 font-mono text-xs font-bold text-gray-800 transition-colors cursor-pointer"
+                            className="press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 font-mono text-xs font-bold text-ink transition-colors hover:bg-paper-2 cursor-pointer"
                             aria-label={copied ? 'UPI ID copied' : 'Copy UPI ID'}
                         >
-                            {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4 text-gray-500" />}
+                            {copied ? <Check className="w-4 h-4 text-success" strokeWidth={1.75} aria-hidden="true" /> : <Copy className="w-4 h-4 text-muted" strokeWidth={1.75} aria-hidden="true" />}
                             {copied ? 'Copied!' : UPI_ID}
                         </button>
                     </div>

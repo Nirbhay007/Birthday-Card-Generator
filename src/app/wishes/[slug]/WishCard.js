@@ -1,70 +1,203 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Check, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Copy } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { track } from '@/lib/track';
+import { writePrefill } from '@/lib/prefill';
+import { toast } from '@/components/ui/toast';
+import { useInView } from '@/hooks/useInView';
 
-export default function WishCard({ wish, source }) {
-  const [copied, setCopied] = useState(false);
+/*
+ * Client islands for the SEO hubs (/wishes, /ages, /anniversary). They live in
+ * this one module so every hub page stays a server component and only these
+ * small pieces hydrate:
+ *   - WishCard (default)   a copyable wish with 'Use In Card'
+ *   - CopyTextButton       clipboard + toast with a follow-up action
+ *   - PrefillLink          writes the generator prefill / plan intent, then navigates
+ *   - InViewMark           sets data-inview once visible (drives the .gold-ignite sweep)
+ */
 
-  const handleCopy = async () => {
+const COPIED_MS = 1500;
+
+async function copyText(text) {
     try {
-      await navigator.clipboard.writeText(wish.text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Failed to copy text', err);
+        if (navigator?.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch { }
+    // Fallback for WebViews without the async clipboard (older WhatsApp/Instagram browsers).
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+    } catch {
+        return false;
     }
-  };
+}
 
-  const createCardUrl = `/?wish=${encodeURIComponent(wish.text)}${source ? `&from=${encodeURIComponent(source)}` : ''}#create`;
+function currentPath() {
+    try {
+        return window.location.pathname || '/';
+    } catch {
+        return '/';
+    }
+}
 
-  return (
-    <div className="bg-white rounded-2xl p-6 border border-purple-100 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group">
-      <div>
-        <div className="flex flex-wrap gap-1.5 mb-3">
-          {wish.tags?.map((tag, idx) => (
-            <span
-              key={idx}
-              className="text-[11px] font-semibold uppercase tracking-wider text-purple-600 bg-purple-50 px-2.5 py-0.5 rounded-full"
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
-        <blockquote className="text-gray-800 text-sm sm:text-base leading-relaxed mb-6 italic">
-          &ldquo;{wish.text}&rdquo;
-        </blockquote>
-      </div>
+/**
+ * CopyTextButton({ text, action: { label, href }, label = 'Copy', className })
+ * 44px, 14px text. Copies, shows toast({ title: 'Copied', action }), fires
+ * track('wish_copy', { path }) and reads 'Copied' for 1.5s.
+ */
+export function CopyTextButton({ text, action, label = 'Copy', ariaLabel, className }) {
+    const [copied, setCopied] = useState(false);
+    const timer = useRef(null);
 
-      <div className="border-t border-gray-100 pt-4 flex items-center justify-between gap-2">
+    useEffect(() => () => clearTimeout(timer.current), []);
+
+    const onCopy = async () => {
+        const ok = await copyText(text);
+        if (!ok) {
+            toast({ title: 'Could not copy', description: 'Press and hold the text to copy it instead.', tone: 'error' });
+            return;
+        }
+        setCopied(true);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+        track('wish_copy', { path: currentPath() });
+        toast({ title: 'Copied', action: action && action.href ? action : undefined });
+    };
+
+    return (
         <button
-          onClick={handleCopy}
-          type="button"
-          aria-label="Copy wish to clipboard"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-purple-600 transition-colors px-2.5 py-1.5 rounded-lg hover:bg-purple-50"
+            type="button"
+            onClick={onCopy}
+            aria-label={copied ? 'Copied' : ariaLabel || undefined}
+            className={cn(
+                'press inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-sm font-semibold',
+                copied
+                    ? 'border-success/30 bg-success/[0.06] text-success'
+                    : 'border-line-strong bg-surface text-ink hover:bg-paper-2',
+                className,
+            )}
         >
-          {copied ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-green-600" />
-              <span className="text-green-600">Copied!</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy Wish</span>
-            </>
-          )}
+            {copied ? (
+                <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+                <Copy size={16} strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span aria-live="polite">{copied ? 'Copied' : label}</span>
         </button>
+    );
+}
 
-        <Link
-          href={createCardUrl}
-          className="inline-flex items-center gap-1 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 px-3 py-1.5 rounded-lg shadow-sm transition-all hover:scale-105"
-        >
-          <Sparkles className="w-3 h-3" />
-          <span>Use In Card</span>
+/**
+ * PrefillLink({ href, prefill, trackEvent, trackPath, className, children, ...rest })
+ * A next/link that hands context to the generator before navigating:
+ * writePrefill(prefill) (no PII: relationship / plan / source only) and an
+ * optional analytics event. Server components pass plain data, never handlers.
+ */
+export function PrefillLink({ href, prefill, trackEvent, trackPath, className, children, ...rest }) {
+    const onClick = () => {
+        try {
+            if (prefill && typeof prefill === 'object') writePrefill(prefill);
+        } catch { }
+        if (trackEvent) track(trackEvent, { path: trackPath || currentPath() });
+    };
+    return (
+        <Link href={href} onClick={onClick} className={className} {...rest}>
+            {children}
         </Link>
-      </div>
-    </div>
-  );
+    );
+}
+
+/**
+ * InViewMark({ as = 'div', className, children, ...rest })
+ * Renders data-inview="false" until 35% visible, then "true" (once). The
+ * .gold-ignite ring inside sweeps a single time; under reduced motion the
+ * ring is static and always drawn (globals.css).
+ */
+export function InViewMark({ as: Tag = 'div', className, children, ...rest }) {
+    const ref = useRef(null);
+    const inView = useInView(ref, { threshold: 0.35 });
+    return (
+        <Tag ref={ref} data-inview={inView ? 'true' : 'false'} className={className} {...rest}>
+            {children}
+        </Tag>
+    );
+}
+
+/**
+ * WishCard({ wish: { id, text, tags }, source: 'wishes/<slug>' | 'ages/<n>', revealIndex })
+ *
+ * 'Use In Card' keeps the exact text and the URL contract
+ * /?wish=<text>&from=<source>#create (wishes.spec depends on it).
+ */
+export default function WishCard({ wish, source, revealIndex }) {
+    const createCardUrl = `/?wish=${encodeURIComponent(wish.text)}${source ? `&from=${encodeURIComponent(source)}` : ''}#create`;
+    const tags = Array.isArray(wish.tags) ? wish.tags.slice(0, 2) : [];
+    const reveal = Number.isFinite(revealIndex);
+
+    return (
+        <div
+            data-reveal={reveal ? '' : undefined}
+            style={reveal ? { '--i': Math.min(revealIndex, 5) } : undefined}
+            className="hover-lift mb-4 break-inside-avoid rounded-card sm:mb-5"
+        >
+            <article className="relative flex flex-col rounded-card border border-line bg-surface px-5 pb-4 pt-5 shadow-soft transition-[scale] duration-90 ease-expo active:[scale:0.99] motion-reduce:active:[scale:1] sm:px-6 sm:pt-6">
+                <div className="flex items-start justify-between gap-3">
+                    <span
+                        aria-hidden="true"
+                        className="-ml-0.5 select-none font-display text-[3.25rem] font-extrabold leading-[0.7] text-brand-600"
+                    >
+                        &ldquo;
+                    </span>
+                    {tags.length > 0 ? (
+                        <ul className="flex flex-wrap justify-end gap-1.5" aria-label="Tags">
+                            {tags.map((tag) => (
+                                <li key={tag} className="rounded-full bg-paper-2 px-2.5 py-1 text-xs font-medium leading-none text-muted">
+                                    {tag}
+                                </li>
+                            ))}
+                        </ul>
+                    ) : null}
+                </div>
+
+                <blockquote className="mt-3 text-[1.0625rem] leading-[1.6] text-ink text-pretty">
+                    {wish.text}
+                </blockquote>
+
+                <div className="mt-5 flex items-center justify-between gap-2 border-t border-line pt-4">
+                    <CopyTextButton
+                        text={wish.text}
+                        ariaLabel="Copy wish to clipboard"
+                        action={{ label: 'Turn it into a card', href: createCardUrl }}
+                    />
+                    <Link
+                        href={createCardUrl}
+                        onClick={() => track('wish_use', { path: currentPath() })}
+                        className="press group/use inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-brand-50 px-4 text-sm font-semibold text-brand-700 hover:bg-brand-100"
+                    >
+                        <span>Use In Card</span>
+                        <ArrowRight
+                            size={16}
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                            className="transition-transform duration-160 ease-expo fine:group-hover/use:translate-x-0.5"
+                        />
+                    </Link>
+                </div>
+            </article>
+        </div>
+    );
 }

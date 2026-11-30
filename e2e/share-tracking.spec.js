@@ -144,6 +144,16 @@ test.describe('share tracking', () => {
     const card = await cards.create();
     await stubWindowOpen(page);
 
+    // The post-create sheet only opens in the creator's own browser (the
+    // owner key CreateForm stores before redirecting to ?created=1).
+    await page.addInitScript(
+      ({ id, token }) => {
+        localStorage.setItem(`bgen_owner_${id}`, '1');
+        if (token) localStorage.setItem(`bgen_edit_token_${id}`, token);
+      },
+      { id: card.id, token: card.editToken }
+    );
+
     await page.goto(`/b/${card.id}?created=1`, { waitUntil: 'domcontentloaded' });
     const dialog = page.getByRole('dialog', { name: /Surprise is Ready/i });
     await expect(dialog).toBeVisible();

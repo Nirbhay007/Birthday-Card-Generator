@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { pollTokenFor, safeEqual } from '@/lib/premiumTokens';
+import { expectedPollToken, pollTokensAvailable, safeEqual } from '@/lib/premiumTokens';
 
 /**
  * POST /api/premium/failure — record why a checkout did not complete.
@@ -14,6 +14,7 @@ import { pollTokenFor, safeEqual } from '@/lib/premiumTokens';
  *   token = the per-order pollToken issued by /api/premium/order.
  *
  * Guardrails:
+ *  - 503 when payments are not configured (no secret in production).
  *  - Only the browser holding that order's pollToken may write.
  *  - Paid orders are never downgraded: the update filters status != 'paid'.
  *  - A later DISMISSED never overwrites a concrete failure already recorded.
@@ -48,6 +49,9 @@ function cleanMethod(value) {
 }
 
 export async function POST(request) {
+    if (!pollTokensAvailable()) {
+        return NextResponse.json({ success: false, error: 'Payments are not configured.' }, { status: 503 });
+    }
     try {
         const body = await request.json().catch(() => ({}));
         const orderId = typeof body?.orderId === 'string' ? body.orderId.trim() : '';
@@ -57,7 +61,7 @@ export async function POST(request) {
             return NextResponse.json({ success: false, error: 'Unknown order' }, { status: 400 });
         }
 
-        const expected = pollTokenFor(orderId);
+        const expected = expectedPollToken(orderId);
         if (!safeEqual(expected, token)) {
             return NextResponse.json({ success: false, error: 'Invalid order token' }, { status: 403 });
         }

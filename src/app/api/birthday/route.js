@@ -5,10 +5,22 @@ import { sendEmailAlert } from '@/lib/alerts';
 import { getClientIp } from '@/lib/clientIp';
 import { warmOgImage } from '@/lib/og-warm';
 import { isValidEmail, sanitizeText } from '@/lib/utils';
+import { VALID_THEMES } from '@/lib/entitlements';
+import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
 
 // Cap per-IP creations per hour. High enough for shared networks (family wifi,
 // CGNAT mobile carriers) but low enough to stop scripted abuse of storage.
 const MAX_PAGES_PER_HOUR = 10;
+
+/**
+ * Card look. Unknown ids become 'fun' (the default free look) instead of
+ * being stored blindly; a missing theme keeps the historical 'elegant'.
+ */
+function cleanTheme(value) {
+    if (value === undefined || value === null || value === '') return 'elegant';
+    const theme = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return VALID_THEMES.includes(theme) ? theme : 'fun';
+}
 
 /**
  * Allowed card.source values:
@@ -30,7 +42,10 @@ function normalizeSource(value) {
 export async function POST(request) {
     try {
         const body = await request.json();
-        const { recipientName, birthdayDate, message, theme, photos, reminderEmail, remindNextYear, age, senderName, relationship, music, source } = body;
+        const {
+            recipientName, birthdayDate, message, theme, photos, reminderEmail, remindNextYear,
+            age, senderName, relationship, music, source, voiceUrl, revealAt, secretGift,
+        } = body;
 
         // Rate Limiting — findMany with take=limit is cheaper than count() for
         // threshold checks: we only need to know whether >= limit rows exist.
@@ -79,6 +94,13 @@ export async function POST(request) {
         const validMusic = MUSIC_CHOICES.includes(music) ? music : 'classic';
         const validSource = normalizeSource(source);
 
+        // Premiere inputs. Saved on any card (the owner can set them up before
+        // paying); they are only served to recipients once the plan includes
+        // them (buildClientPage). Invalid values are dropped, never fatal.
+        const validVoiceUrl = cleanVoiceUrl(voiceUrl);
+        const validRevealAt = cleanRevealAt(revealAt);
+        const validSecretGift = cleanSecretGift(secretGift);
+
         let validBirthdayDate = null;
         if (birthdayDate) {
             const parsed = new Date(birthdayDate);
@@ -120,7 +142,9 @@ export async function POST(request) {
         const cleanPhotos = Array.isArray(photos)
             ? photos
                 .map((url) => sanitizeText(url, 2000, { trim: true }))
-                .filter(Boolean)
+                // Same rule as PATCH: upload-service URLs only, never other
+                // schemes or bare storage keys.
+                .filter((url) => /^https?:\/\//i.test(url))
                 .slice(0, 24)
             : [];
 
@@ -131,7 +155,7 @@ export async function POST(request) {
                 recipientName: cleanRecipientName,
                 birthdayDate: validBirthdayDate,
                 message: cleanMessage,
-                theme: theme || 'elegant',
+                theme: cleanTheme(theme),
                 ipAddress: ip,
                 reminderEmail: reminderEmailToStore,
                 age: validAge,
@@ -139,6 +163,9 @@ export async function POST(request) {
                 relationship: validRelationship,
                 music: validMusic,
                 source: validSource,
+                voiceUrl: validVoiceUrl,
+                revealAt: validRevealAt,
+                secretGift: validSecretGift,
                 photos: {
                     create: cleanPhotos.map((url, index) => ({
                         url,

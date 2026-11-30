@@ -45,7 +45,7 @@ export default function StickyActionBar({ children, className, hideOnKeyboard = 
                 'sticky bottom-0 z-30 border-t pb-[env(safe-area-inset-bottom)]',
                 'transition-[opacity,transform] duration-160 ease-std motion-reduce:transition-none',
                 'lg:static lg:border-t-0 lg:bg-transparent lg:pb-0',
-                velvet ? 'border-velvet-line bg-velvet/95 text-velvet-ink' : 'border-line bg-paper/95 text-ink',
+                velvet ? 'border-velvet-line bg-velvet text-velvet-ink' : 'border-line bg-paper text-ink',
                 hidden && 'pointer-events-none translate-y-full opacity-0',
                 className,
             )}

@@ -1,34 +1,55 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import gsap from 'gsap';
-import { useGSAP } from '@gsap/react';
-import confetti from 'canvas-confetti';
+import '@/app/premium/premium.css';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-    Play,
-    Pause,
-    RotateCcw,
-    SkipForward,
-    SkipBack,
+    Download,
     Heart,
-    Sparkles,
-    ScrollText,
-    X,
     Lock,
     Maximize2,
     Minimize2,
+    Pause,
+    Play,
+    RotateCcw,
+    ScrollText,
+    SkipBack,
+    SkipForward,
     Volume2,
     VolumeX,
-    Download,
+    X,
 } from 'lucide-react';
 import CinemaCanvas from './CinemaCanvas';
 import CandleBlower from '@/components/CandleBlower';
 import { BIRTHDAY_OPENED_EVENT } from '@/lib/music';
-
-gsap.registerPlugin(useGSAP);
+import { priceOf } from '@/lib/pricing';
+import { detectRegion } from '@/lib/payments';
+import { track } from '@/lib/track';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { useScrollLock } from '@/hooks/useScrollLock';
+import { getFilmCopy, fill } from './occasions';
+import { Monogram } from './SealGateStatic';
 
 const SCENE_DURATIONS = [6500, 7500, 8500, 12000]; // ms per scene
+const SCENE_NAMES = ['Overture', 'The memory', 'Heartstrings', 'The wish'];
+const I = { strokeWidth: 1.75, 'aria-hidden': true };
 
+/**
+ * InstantCinemaPlayer: a four-scene, story-style film starring the recipient.
+ *
+ * Props (frozen, see sharedContracts §14): to, from, photoUrl, quote, letter,
+ * age, theme, unlocked, giftMode, onUnlock, onSaveKeepsake, onCloseToScroll,
+ * onClose. New optional: unlockLabel (curtain CTA text; defaults to the
+ * region-aware universe price), occasion ('birthday' by default), trackPath.
+ *
+ * - Teaser (not unlocked, not giftMode): scenes 1–2, then the curtain. The
+ *   curtain never renders once unlocked or in giftMode.
+ * - A modal dialog: role=dialog, aria-modal, focus trap, Escape closes, focus
+ *   returns to the trigger, page scroll is locked.
+ * - Motion is CSS (transform/opacity), keyed per scene; reduced motion gets
+ *   still frames. The canvas pauses when the tab is hidden.
+ * - Styles ship with the component (premium.css), so it renders the same on
+ *   /premium, the card page and the upgrade sheet.
+ */
 export default function InstantCinemaPlayer({
     to = 'Aisha',
     from = 'Your Person',
@@ -43,57 +64,102 @@ export default function InstantCinemaPlayer({
     onSaveKeepsake = null,
     onCloseToScroll = null,
     onClose = null,
+    unlockLabel = null,
+    occasion = 'birthday',
+    // Optional analytics path override for the teaser events (e.g. a card
+    // upsell can group them under '/b/[id]#premiere').
+    trackPath = null,
 }) {
-    // In the actual viewer's link (giftMode), recipients receive the full tribute without teaser cut-offs or paywalls:
     const isTeaser = !giftMode && !unlocked;
+    const copy = getFilmCopy(occasion);
+    const ctx = { to, from };
+    const titleId = useId();
     const [currentScene, setCurrentScene] = useState(0);
     const [showPaywallScene, setShowPaywallScene] = useState(false);
     const [isPlaying, setIsPlaying] = useState(true);
-    const [progress, setProgress] = useState([0, 0, 0, 0]);
     const [heartBurst, setHeartBurst] = useState(0);
     const [loveCount, setLoveCount] = useState(0);
     const [candleBlown, setCandleBlown] = useState(false);
     const [ended, setEnded] = useState(false);
     const [muted, setMuted] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [photoBroken, setPhotoBroken] = useState(false);
 
-    const sceneContainerRef = useRef(null);
     const theaterRef = useRef(null);
-    const creditsRef = useRef(null);
+    const closeRef = useRef(null);
     const timerRef = useRef(null);
+    const segRefs = useRef([]);
     const sceneStartRef = useRef(0);
     const elapsedBeforePauseRef = useRef(0);
     const candleEndTimerRef = useRef(null);
     const swipeRef = useRef({ x: 0, y: 0, t: 0 });
     const wasPlayingRef = useRef(false);
+    const curtainTracked = useRef(false);
 
     // Refs mirroring state so event listeners (visibility, keys) never go stale.
     const isPlayingRef = useRef(isPlaying);
     const endedRef = useRef(ended);
     const paywallSceneRef = useRef(showPaywallScene);
-
     useEffect(() => {
         isPlayingRef.current = isPlaying;
         endedRef.current = ended;
         paywallSceneRef.current = showPaywallScene;
     }, [isPlaying, ended, showPaywallScene]);
 
+    // Unlocked mid-film (or opened as a gift): the curtain can never stay up.
+    if (showPaywallScene && !isTeaser) setShowPaywallScene(false);
+
+    useFocusTrap(theaterRef, true, { initialFocusRef: closeRef });
+    useScrollLock(true);
+
+    const curtainLabel = useMemo(() => {
+        if (unlockLabel) return unlockLabel;
+        const p = priceOf('universe', detectRegion());
+        return `Unlock everything for ${p?.label || ''}`.trim();
+    }, [unlockLabel]);
+
     const handleDismiss = useCallback(() => {
         if (onClose) onClose();
         else if (onCloseToScroll) onCloseToScroll();
     }, [onClose, onCloseToScroll]);
 
-    // Heartfelt fallback quote if none provided
     const displayQuote =
-        quote ||
-        `"Some people make life feel lighter, warmer, and so much more meaningful just by being in it. That is what you have always done for me."`;
+        quote || 'Some people make life feel lighter, warmer, and so much more meaningful just by being in it. That is what you have always done for me.';
 
-    // Trigger birthday music on mount
+    // Music starts with the film; page skies pause while it is open; the
+    // teaser open is counted once (never for recipients).
     useEffect(() => {
         try {
             window.dispatchEvent(new CustomEvent(BIRTHDAY_OPENED_EVENT));
-        } catch {}
+        } catch { }
+        const root = document.documentElement;
+        root.dataset.prmFilm = 'open';
+        if (isTeaser) track('film_teaser_open', trackPath ? { path: trackPath } : {});
+        return () => {
+            delete root.dataset.prmFilm;
+        };
+        // Mount-only by design.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    const setSegments = useCallback((target, current = 0) => {
+        for (let i = 0; i < 4; i++) {
+            const el = segRefs.current[i];
+            if (!el) continue;
+            const v = i < target ? 1 : i === target ? current : 0;
+            el.style.transform = `scaleX(${v})`;
+        }
+    }, []);
+
+    const showCurtain = useCallback(() => {
+        setSegments(2, 0);
+        setShowPaywallScene(true);
+        setIsPlaying(false);
+        if (!giftMode && !curtainTracked.current) {
+            curtainTracked.current = true;
+            track('film_teaser_curtain', trackPath ? { path: trackPath } : {});
+        }
+    }, [giftMode, setSegments, trackPath]);
 
     // Keep the film honest when the tab goes to the background: pause, and
     // resume only if it was actually playing (never resurrect a manual pause).
@@ -125,96 +191,70 @@ export default function InstantCinemaPlayer({
         return () => document.removeEventListener('visibilitychange', onVis);
     }, [pausePlayback, resumePlayback]);
 
-    // Scene transition helper
     const goToScene = useCallback(
         (sceneIndex) => {
             if (isTeaser && sceneIndex >= 2) {
-                setShowPaywallScene(true);
-                setIsPlaying(false);
+                showCurtain();
                 return;
             }
             if (candleEndTimerRef.current) {
                 clearTimeout(candleEndTimerRef.current);
                 candleEndTimerRef.current = null;
             }
+            const target = Math.max(0, Math.min(3, sceneIndex));
             setEnded(false);
             setShowPaywallScene(false);
-            const target = Math.max(0, Math.min(3, sceneIndex));
+            setCandleBlown(false);
             setCurrentScene(target);
             elapsedBeforePauseRef.current = 0;
             sceneStartRef.current = Date.now();
-            setProgress((prev) => {
-                const next = [...prev];
-                for (let i = 0; i < 4; i++) {
-                    if (i < target) next[i] = 100;
-                    else next[i] = 0;
-                }
-                return next;
-            });
+            setSegments(target, 0);
             setHeartBurst((h) => h + 1);
         },
-        [isTeaser]
+        [isTeaser, setSegments, showCurtain]
     );
 
-    // Next / Prev
     const nextScene = useCallback(() => {
         if (isTeaser && currentScene >= 1) {
-            setShowPaywallScene(true);
-            setIsPlaying(false);
+            showCurtain();
             return;
         }
-        if (currentScene < 3) {
-            goToScene(currentScene + 1);
-        } else {
+        if (currentScene < 3) goToScene(currentScene + 1);
+        else {
             // Roll credits instead of a dead stop: the film formally ends.
+            setSegments(4, 0);
             setEnded(true);
             setIsPlaying(false);
         }
-    }, [currentScene, goToScene, isTeaser]);
+    }, [currentScene, goToScene, isTeaser, setSegments, showCurtain]);
 
     const prevScene = useCallback(() => {
         if (showPaywallScene) {
-            setShowPaywallScene(false);
             goToScene(1);
             setIsPlaying(true);
             return;
         }
-        if (currentScene > 0) goToScene(currentScene - 1);
-        else goToScene(0);
+        goToScene(Math.max(0, currentScene - 1));
     }, [currentScene, goToScene, showPaywallScene]);
 
-    // Timeline progress ticker
+    // Timeline ticker: writes progress straight to the DOM (transform only),
+    // so a 60fps tick never re-renders the whole player.
     useEffect(() => {
         if (!isPlaying || showPaywallScene || ended || (currentScene === 3 && candleBlown)) {
             if (timerRef.current) cancelAnimationFrame(timerRef.current);
-            return;
+            return undefined;
         }
-
         const duration = SCENE_DURATIONS[currentScene];
-
         const tick = () => {
             const elapsed = Date.now() - sceneStartRef.current + elapsedBeforePauseRef.current;
-            const pct = Math.min(100, (elapsed / duration) * 100);
-
-            setProgress((prev) => {
-                const next = [...prev];
-                next[currentScene] = pct;
-                return next;
-            });
-
+            const pct = Math.min(1, elapsed / duration);
+            const el = segRefs.current[currentScene];
+            if (el) el.style.transform = `scaleX(${pct})`;
             if (elapsed >= duration) {
-                if (isTeaser && currentScene >= 1) {
-                    setProgress((prev) => {
-                        const next = [...prev];
-                        next[0] = 100;
-                        next[1] = 100;
-                        return next;
-                    });
-                    setShowPaywallScene(true);
-                    setIsPlaying(false);
-                } else if (currentScene < 3) {
-                    nextScene();
-                } else {
+                if (isTeaser && currentScene >= 1) showCurtain();
+                else if (currentScene < 3) nextScene();
+                else {
+                    setSegments(4, 0);
                     setEnded(true);
                     setIsPlaying(false);
                 }
@@ -222,41 +262,36 @@ export default function InstantCinemaPlayer({
                 timerRef.current = requestAnimationFrame(tick);
             }
         };
-
         sceneStartRef.current = Date.now();
         timerRef.current = requestAnimationFrame(tick);
-
         return () => {
             if (timerRef.current) cancelAnimationFrame(timerRef.current);
         };
-    }, [isPlaying, currentScene, nextScene, candleBlown, isTeaser, showPaywallScene, ended]);
+    }, [isPlaying, currentScene, nextScene, candleBlown, isTeaser, showPaywallScene, ended, showCurtain, setSegments]);
 
-    // Play / Pause toggle (also restarts a finished film)
-    const togglePlay = () => {
-        if (showPaywallScene) {
-            setShowPaywallScene(false);
-            goToScene(0);
-            setIsPlaying(true);
-            return;
-        }
-        if (ended) {
-            goToScene(0);
-            setIsPlaying(true);
+    const replay = useCallback(() => {
+        goToScene(0);
+        setIsPlaying(true);
+    }, [goToScene]);
+
+    const togglePlay = useCallback(() => {
+        if (showPaywallScene || ended) {
+            replay();
             return;
         }
         if (isPlaying) pausePlayback();
         else resumePlayback();
-    };
+    }, [ended, isPlaying, pausePlayback, replay, resumePlayback, showPaywallScene]);
 
-    // ---- Fullscreen (progressive: hidden on browsers that cannot do it) ----
-    const canFullscreen = (() => {
+    // ---- Fullscreen (progressive: hidden where unsupported) ----
+    const [canFullscreen] = useState(() => {
         try {
             const el = typeof document !== 'undefined' ? document.createElement('div') : null;
             return !!(el && (el.requestFullscreen || el.webkitRequestFullscreen));
         } catch {
             return false;
         }
-    })();
+    });
 
     const toggleFullscreen = useCallback(() => {
         const el = theaterRef.current;
@@ -267,7 +302,7 @@ export default function InstantCinemaPlayer({
             } else {
                 (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
             }
-        } catch {}
+        } catch { }
     }, []);
 
     useEffect(() => {
@@ -284,7 +319,7 @@ export default function InstantCinemaPlayer({
     const toggleMute = useCallback(() => {
         try {
             window.dispatchEvent(new CustomEvent('bgen:audio_toggle'));
-        } catch {}
+        } catch { }
         setMuted((m) => !m);
     }, []);
 
@@ -293,6 +328,7 @@ export default function InstantCinemaPlayer({
         const onKeyDown = (e) => {
             const t = e.target;
             if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+            const onControl = !!(t && typeof t.closest === 'function' && t.closest('button, a'));
             switch (e.key) {
                 case 'ArrowLeft':
                     e.preventDefault();
@@ -304,10 +340,13 @@ export default function InstantCinemaPlayer({
                     break;
                 case ' ':
                 case 'Spacebar':
+                    // A focused button keeps its own Space behaviour.
+                    if (onControl) return;
                     e.preventDefault();
                     togglePlay();
                     break;
                 case 'Escape':
+                    e.preventDefault();
                     handleDismiss();
                     break;
                 case 'f':
@@ -343,557 +382,336 @@ export default function InstantCinemaPlayer({
         else prevScene();
     };
 
-    // GSAP Scene Transitions
-    useGSAP(
-        () => {
-            const scope = sceneContainerRef.current;
-            if (!scope) return;
-
-            // Kill any active tweens on transition
-            gsap.killTweensOf(scope.querySelectorAll('.prm-cin-item'));
-
-            // Animate items into view
-            gsap.fromTo(
-                scope.querySelectorAll('.prm-cin-item'),
-                {
-                    opacity: 0,
-                    y: 28,
-                    scale: 0.94,
-                    filter: 'blur(8px)',
-                },
-                {
-                    opacity: 1,
-                    y: 0,
-                    scale: 1,
-                    filter: 'blur(0px)',
-                    duration: 1.1,
-                    stagger: 0.22,
-                    ease: 'power3.out',
-                }
-            );
-
-            // Subtle Ken Burns slow push-in on Scene 2 portrait
-            const portraitImg = scope.querySelector('.prm-cin-portrait-img');
-            if (portraitImg) {
-                gsap.fromTo(
-                    portraitImg,
-                    { scale: 1, rotation: -0.5 },
-                    { scale: 1.1, rotation: 0.5, duration: 7.5, ease: 'sine.inOut' }
-                );
-            }
-
-            // Light leak sweep effect
-            const leak = scope.querySelector('.prm-cin-light-leak');
-            if (leak) {
-                gsap.fromTo(
-                    leak,
-                    { xPercent: -100, opacity: 0 },
-                    { xPercent: 120, opacity: 0.55, duration: 2.2, ease: 'power2.inOut' }
-                );
-            }
-        },
-        { scope: sceneContainerRef, dependencies: [currentScene] }
-    );
-
-    // Credits roll: staged rise as the film ends.
-    useGSAP(
-        () => {
-            if (!ended || !creditsRef.current) return;
-            const items = creditsRef.current.querySelectorAll('.prm-credit-item');
-            gsap.fromTo(
-                items,
-                { opacity: 0, y: 34 },
-                { opacity: 1, y: 0, duration: 1, stagger: 0.28, ease: 'power3.out', delay: 0.2 }
-            );
-        },
-        { scope: creditsRef, dependencies: [ended] }
-    );
-
-    // Candle blow handler
     const handleCandleBlown = () => {
+        // CandleBlower runs its own celebration; we add hearts and roll credits.
         setCandleBlown(true);
         setHeartBurst((h) => h + 2);
-        try {
-            confetti({
-                particleCount: 160,
-                spread: 90,
-                origin: { y: 0.6 },
-                colors: ['#f2c14e', '#fb7185', '#38bdf8', '#a855f7', '#ffffff'],
-                disableForReducedMotion: true,
-            });
-            setTimeout(() => {
-                confetti({
-                    particleCount: 100,
-                    angle: 60,
-                    spread: 70,
-                    origin: { x: 0.1, y: 0.7 },
-                    disableForReducedMotion: true,
-                });
-                confetti({
-                    particleCount: 100,
-                    angle: 120,
-                    spread: 70,
-                    origin: { x: 0.9, y: 0.7 },
-                    disableForReducedMotion: true,
-                });
-            }, 300);
-        } catch {}
-        // Let the wish land, then roll credits while the confetti is still gold.
         if (!isTeaser) {
             if (candleEndTimerRef.current) clearTimeout(candleEndTimerRef.current);
             candleEndTimerRef.current = setTimeout(() => {
+                setSegments(4, 0);
                 setEnded(true);
                 setIsPlaying(false);
             }, 3200);
         }
     };
 
+    useEffect(
+        () => () => {
+            if (candleEndTimerRef.current) clearTimeout(candleEndTimerRef.current);
+        },
+        []
+    );
+
     const handleShowerLove = () => {
         setLoveCount((c) => c + 1);
         setHeartBurst((h) => h + 1);
-        try {
-            confetti({
-                particleCount: 50,
-                spread: 60,
-                origin: { y: 0.8 },
-                colors: ['#fb7185', '#f43f5e', '#fda4af'],
-                disableForReducedMotion: true,
-            });
-        } catch {}
     };
+
+    const sceneKey = showPaywallScene ? 'curtain' : ended ? 'credits' : `scene-${currentScene}`;
+    const status = isTeaser
+        ? showPaywallScene
+            ? 'Preview finished'
+            : `Preview · Scene ${currentScene + 1} of 2`
+        : ended
+            ? 'The end'
+            : `Scene ${currentScene + 1} of 4`;
+    const iconBtn =
+        'press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[#f6efe6] transition-colors duration-160 hover:bg-white/[0.14]';
+    const softBtn =
+        'press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#f6efe6]/45 px-5 text-[15px] font-semibold text-[#f6efe6] transition-colors duration-160 hover:bg-[#f6efe6]/10';
+    const showPhoto = !!photoUrl && !photoBroken;
 
     return (
         <div
             ref={theaterRef}
-            className="prm-cin-theater fixed inset-0 z-50 flex flex-col justify-between bg-[#04020a] text-white overflow-hidden select-none"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            className="prm-cin-theater fixed inset-0 z-[60] flex select-none flex-col justify-between overflow-hidden text-[#f6efe6]"
             onTouchStart={onTouchStartSwipe}
             onTouchEnd={onTouchEndSwipe}
         >
-            {/* Interactive Canvas UI Layer */}
+            <h2 id={titleId} className="sr-only">
+                A film for {to}, from {from}
+            </h2>
             <CinemaCanvas heartBurstTrigger={heartBurst} theme={theme} />
-
-            {/* Film grain + vignette: the difference between "webpage" and "projection" */}
             <div className="prm-cin-grain" aria-hidden="true" />
             <div className="prm-cin-vignette" aria-hidden="true" />
+            <div key={`leak-${sceneKey}`} className="prm-leak pointer-events-none absolute inset-0 z-10" aria-hidden="true" />
 
-            {/* Cinematic Light Leak */}
-            <div
-                className="prm-cin-light-leak pointer-events-none absolute inset-0 z-10 opacity-30 bg-gradient-to-r from-transparent via-[#f2c14e]/20 to-transparent mix-blend-screen"
-                aria-hidden="true"
-            />
-
-            {/* Top Letterbox Bar & Timeline Header */}
-            <header className="relative z-20 w-full pt-[max(1rem,env(safe-area-inset-top))] pb-2 px-4 sm:px-8 bg-gradient-to-b from-black/90 via-black/60 to-transparent backdrop-blur-sm">
-                {/* 4-Segment Instagram/Cinema Progress Timeline */}
-                <div className="max-w-2xl mx-auto flex items-center gap-2 mb-3">
+            {/* Top letterbox: progress + controls */}
+            <header className="relative z-20 w-full bg-[#0b0807]/70 px-3 pb-1 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-8">
+                <div className="mx-auto flex max-w-2xl items-center gap-1.5">
                     {[0, 1, 2, 3].map((idx) => {
-                        const isLockedSeg = isTeaser && idx >= 2;
+                        const lockedSeg = isTeaser && idx >= 2;
                         return (
                             <button
                                 key={idx}
                                 type="button"
                                 onClick={() => goToScene(idx)}
-                                className={`relative flex-1 h-1.5 sm:h-2 rounded-full overflow-hidden transition-all hover:h-2.5 ${
-                                    isLockedSeg ? 'bg-white/10' : 'bg-white/15'
-                                }`}
-                                aria-label={`Jump to scene ${idx + 1}${isLockedSeg ? ' (Locked)' : ''}`}
+                                className="group relative flex h-8 flex-1 items-center"
+                                aria-label={`Jump to scene ${idx + 1}${lockedSeg ? ' (locked)' : ''}`}
                             >
-                                <div
-                                    className="h-full bg-gradient-to-r from-[#f2c14e] via-[#fb7185] to-[#f43f5e] transition-all duration-100 ease-linear rounded-full"
-                                    style={{ width: `${progress[idx]}%` }}
-                                />
-                                {isLockedSeg && (
-                                    <div className="absolute inset-0 flex items-center justify-center opacity-60">
-                                        <Lock className="w-2 h-2 text-amber-200" />
-                                    </div>
-                                )}
+                                <span className="relative block h-1 w-full overflow-hidden rounded-full bg-white/15 transition-transform duration-160 group-hover:scale-y-150">
+                                    <span
+                                        ref={(el) => {
+                                            segRefs.current[idx] = el;
+                                        }}
+                                        className="prm-seg-fill absolute inset-0 rounded-full bg-[color:var(--prm-gold-soft)]"
+                                        style={{ transform: 'scaleX(0)' }}
+                                    />
+                                </span>
+                                {lockedSeg ? (
+                                    <Lock size={10} {...I} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-[#f7dc9a]/70" />
+                                ) : null}
                             </button>
                         );
                     })}
                 </div>
 
-                {/* Top Control Bar */}
-                <div className="max-w-4xl mx-auto flex items-center justify-between text-xs tracking-wider">
-                    <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f2c14e]/15 border border-[#f2c14e]/30 text-[#f7dc9a] font-bold uppercase tracking-widest text-[10px]">
-                            <Sparkles className="w-3 h-3 text-[#f2c14e]" />
-                            {isTeaser
-                                ? showPaywallScene
-                                    ? '✦ Preview Finished · Locked ✦'
-                                    : `15s Teaser Preview · Scene ${currentScene + 1}/2`
-                                : ended
-                                  ? '✦ The End ✦'
-                                  : `Cinema Tribute · Scene ${currentScene + 1}/4`}
-                        </span>
-                        <span className="hidden sm:inline text-white/50 font-medium">
-                            {showPaywallScene
-                                ? 'Unlock for Full Tribute'
-                                : ended
-                                  ? 'Credits'
-                                  : ['Overture', 'The Memory', 'Heartstrings', 'Grand Wish'][currentScene]}
-                        </span>
-                    </div>
-
+                <div className="mx-auto flex max-w-4xl items-center justify-between gap-2">
+                    <p className="min-w-0 truncate text-xs font-medium uppercase tracking-[0.14em] text-[#f6efe6]/70" aria-live="polite">
+                        {status}
+                        {!isTeaser && !ended ? <span className="hidden sm:inline"> · {SCENE_NAMES[currentScene]}</span> : null}
+                    </p>
                     <div className="flex items-center gap-1.5">
                         <button
                             type="button"
                             onClick={toggleMute}
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 text-white/90 hover:text-white transition-colors border border-white/15 cursor-pointer"
+                            className={iconBtn}
                             aria-label={muted ? 'Unmute background music (M)' : 'Mute background music (M)'}
-                            title={muted ? 'Unmute music (M)' : 'Mute music (M)'}
                         >
-                            {muted ? <VolumeX className="w-4 h-4 text-white/60" /> : <Volume2 className="w-4 h-4 text-[#f2c14e]" />}
+                            {muted ? <VolumeX size={18} {...I} /> : <Volume2 size={18} {...I} />}
                         </button>
-                        {canFullscreen && (
+                        {canFullscreen ? (
                             <button
                                 type="button"
                                 onClick={toggleFullscreen}
-                                className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 text-white/90 hover:text-white transition-colors border border-white/15 cursor-pointer"
+                                className={`${iconBtn} hidden sm:inline-flex`}
                                 aria-label={isFullscreen ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
-                                title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
                             >
-                                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                                {isFullscreen ? <Minimize2 size={18} {...I} /> : <Maximize2 size={18} {...I} />}
                             </button>
-                        )}
-                        {onCloseToScroll && (
+                        ) : null}
+                        {onCloseToScroll ? (
                             <button
                                 type="button"
                                 onClick={onCloseToScroll}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/90 font-medium text-xs border border-white/10 transition-colors backdrop-blur-md cursor-pointer"
-                                title="Switch to Letter Scroll View"
+                                className="press inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 text-sm font-medium text-[#f6efe6] transition-colors hover:bg-white/[0.14]"
+                                aria-label="Read the letter instead"
                             >
-                                <ScrollText className="w-3.5 h-3.5 text-[#f2c14e]" />
-                                <span className="hidden sm:inline">Letter Scroll</span>
+                                <ScrollText size={16} {...I} />
+                                <span className="hidden sm:inline">Read the letter</span>
                             </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={handleDismiss}
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 text-white/90 hover:text-white transition-colors border border-white/15 cursor-pointer"
-                            title="Close Cinema (Esc)"
-                            aria-label="Close Cinema"
-                        >
-                            <X className="w-4 h-4" />
+                        ) : null}
+                        <button ref={closeRef} type="button" onClick={handleDismiss} className={iconBtn} aria-label="Close film">
+                            <X size={18} {...I} />
                         </button>
                     </div>
                 </div>
             </header>
 
-            {/* Main Cinema Viewport (Scene Switcher) */}
-            <main
-                ref={sceneContainerRef}
-                className="relative z-20 flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col items-center justify-start sm:justify-center px-4 sm:px-8 py-4 text-center max-w-4xl mx-auto w-full"
+            {/* Scenes */}
+            <div
+                key={sceneKey}
+                className="no-scrollbar relative z-20 mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col items-center justify-start overflow-y-auto px-5 py-4 text-center sm:justify-center sm:px-8"
             >
-                {/* ═══════════════════════════════════════════════════════════
-                    CREDITS ROLL (FILM COMPLETE)
-                ═══════════════════════════════════════════════════════════ */}
                 {ended && !showPaywallScene && (
-                    <div ref={creditsRef} className="flex flex-col items-center justify-center space-y-5 max-w-lg mx-auto w-full px-4 text-center my-auto">
-                        <p className="prm-credit-item prm-serif text-4xl sm:text-6xl font-extrabold prm-gold-text tracking-wide drop-shadow-[0_0_35px_rgba(242,193,78,0.45)]">
-                            The End
+                    <div className="mx-auto my-auto flex w-full max-w-lg flex-col items-center space-y-5 px-2">
+                        <p className="prm-credit-item prm-serif text-5xl font-semibold italic text-[color:var(--prm-gold-soft)] sm:text-6xl" style={{ '--i': 0 }}>
+                            The end
                         </p>
-                        <div className="prm-credit-item space-y-1 text-white/80 text-sm sm:text-base">
-                            <p className="text-[10px] uppercase tracking-[0.3em] text-white/40 font-bold">Starring</p>
-                            <p className="prm-serif text-xl sm:text-2xl text-[#f7dc9a] font-bold">{to}</p>
+                        <div className="prm-credit-item space-y-1" style={{ '--i': 1 }}>
+                            <p className="text-xs font-medium uppercase tracking-[0.24em] text-[#f6efe6]/50">Starring</p>
+                            <p className="prm-serif text-2xl font-semibold text-[#f6efe6]">{to}</p>
                         </div>
-                        <div className="prm-credit-item space-y-1 text-white/80 text-sm sm:text-base">
-                            <p className="text-[10px] uppercase tracking-[0.3em] text-white/40 font-bold">Written &amp; directed with love by</p>
-                            <p className="prm-serif text-lg sm:text-xl text-white font-bold">{from}</p>
+                        <div className="prm-credit-item space-y-1" style={{ '--i': 2 }}>
+                            <p className="text-xs font-medium uppercase tracking-[0.24em] text-[#f6efe6]/50">Written and directed with love by</p>
+                            <p className="prm-serif text-xl font-semibold text-[#f6efe6]">{from}</p>
                         </div>
-                        <p className="prm-credit-item text-[11px] uppercase tracking-[0.25em] text-white/40 font-bold">
-                            ✦ A BirthdayGen Original · {new Date().getFullYear()} ✦
-                        </p>
-
-                        <div className="prm-credit-item flex flex-wrap items-center justify-center gap-3 pt-3">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    goToScene(0);
-                                    setIsPlaying(true);
-                                }}
-                                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] font-extrabold text-sm shadow-[0_12px_35px_rgba(242,193,78,0.4)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-                            >
-                                <RotateCcw className="w-4 h-4" /> Replay the film
+                        <div className="prm-credit-item flex flex-wrap items-center justify-center gap-2.5 pt-3" style={{ '--i': 3 }}>
+                            <button type="button" onClick={replay} className={softBtn}>
+                                <RotateCcw size={16} {...I} /> Replay the film
                             </button>
-                            {onSaveKeepsake && (
-                                <button
-                                    type="button"
-                                    onClick={onSaveKeepsake}
-                                    className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-sm border border-white/15 backdrop-blur-md transition-all cursor-pointer"
-                                >
-                                    <Download className="w-4 h-4 text-[#f2c14e]" /> Save the keepsake
+                            {onSaveKeepsake ? (
+                                <button type="button" onClick={onSaveKeepsake} className={softBtn}>
+                                    <Download size={16} {...I} /> Save the keepsake
                                 </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={handleDismiss}
-                                className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white/5 hover:bg-white/15 text-white/70 hover:text-white font-bold text-sm border border-white/10 transition-all cursor-pointer"
-                            >
+                            ) : null}
+                            <button type="button" onClick={handleDismiss} className="press inline-flex min-h-[44px] items-center rounded-full px-4 text-[15px] font-medium text-[#f6efe6]/75 hover:text-[#f6efe6]">
                                 Close
                             </button>
                         </div>
-                        <p className="prm-credit-item text-[11px] text-white/35 tracking-wider">
-                            Tip: swipe left, or use ← → arrows to move through the film.
+                        <p className="prm-credit-item text-xs text-[#f6efe6]/45" style={{ '--i': 4 }}>
+                            BirthdayGen · {new Date().getFullYear()}
                         </p>
                     </div>
                 )}
 
-                {/* ═══════════════════════════════════════════════════════════
-                    TEASER PAYWALL CURTAIN (LOCKED PREVIEW SCENE)
-                ═══════════════════════════════════════════════════════════ */}
-                {showPaywallScene && (
-                    <div className="prm-cin-item flex flex-col items-center justify-center space-y-5 max-w-lg mx-auto w-full px-4 text-center animate-in fade-in zoom-in-95 duration-500">
-                        <div className="relative group">
-                            <div className="absolute -inset-4 rounded-full bg-gradient-to-tr from-[#f2c14e]/40 via-[#fb7185]/35 to-[#a855f7]/35 blur-2xl opacity-90 animate-pulse" />
-                            <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-[#f2c14e] via-[#d97706] to-[#78350f] p-0.5 shadow-[0_15px_40px_rgba(242,193,78,0.5)] flex items-center justify-center">
-                                <div className="w-full h-full rounded-full bg-[#180928] flex items-center justify-center border border-[#f2c14e]/40">
-                                    <Lock className="w-9 h-9 text-[#f2c14e]" />
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#f2c14e]/15 border border-[#f2c14e]/30 text-[#f7dc9a] font-black uppercase tracking-widest text-[11px]">
-                            <Sparkles className="w-3.5 h-3.5 text-[#f2c14e]" />
-                            15-Second Free Preview Complete
-                        </div>
-
-                        <div className="space-y-2">
-                            <h2 className="prm-serif text-2xl sm:text-4xl font-extrabold text-white leading-tight">
-                                The rest of <span className="prm-gold-text">{to}</span>’s tribute is sealed.
-                            </h2>
-                            <p className="text-xs sm:text-sm text-white/70 max-w-md mx-auto leading-relaxed">
-                                The personal handwritten letter & interactive candle blowout ceremony with confetti unlock when you send this gift.
+                {/* Teaser curtain: only ever in the giver's preview. */}
+                {showPaywallScene && isTeaser && (
+                    <div className="mx-auto my-auto flex w-full max-w-md flex-col items-center space-y-5 px-2">
+                        <span className="prm-cin-item grid h-16 w-16 place-items-center rounded-full border border-[#f7dc9a]/60 bg-[#1b1512]" style={{ '--i': 0 }}>
+                            <Lock size={24} {...I} className="text-gold-400" />
+                        </span>
+                        <div className="prm-cin-item space-y-2" style={{ '--i': 1 }}>
+                            <p className="prm-serif text-[1.75rem] font-semibold leading-tight text-[#f6efe6] sm:text-4xl">
+                                The rest of {to}&rsquo;s film is sealed.
+                            </p>
+                            <p className="mx-auto max-w-sm text-[15px] leading-relaxed text-[#f6efe6]/70">
+                                That was the first half. Your letter scene and the finale play in full once you unlock.
                             </p>
                         </div>
-
-                        <div className="w-full max-w-xs space-y-3 pt-2">
-                            {onUnlock && (
+                        <div className="prm-cin-item w-full max-w-xs space-y-2.5 pt-1" style={{ '--i': 2 }}>
+                            {onUnlock ? (
                                 <button
                                     type="button"
                                     onClick={onUnlock}
-                                    className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-gradient-to-r from-[#f2c14e] via-[#fb7185] to-[#f43f5e] text-[#241031] font-black text-sm sm:text-base shadow-[0_12px_35px_rgba(242,193,78,0.5)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                                    className="press inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-full bg-gold-400 px-6 text-base font-semibold text-ink transition-colors hover:bg-gold-300"
                                 >
-                                    <Lock className="w-4 h-4" /> Unlock Full Tribute · ₹99
+                                    {curtainLabel}
                                 </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setShowPaywallScene(false);
-                                    goToScene(0);
-                                    setIsPlaying(true);
-                                }}
-                                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white/90 font-bold text-xs sm:text-sm border border-white/15 transition-all cursor-pointer"
-                            >
-                                <RotateCcw className="w-3.5 h-3.5 text-[#f2c14e]" /> Replay 15s Preview
+                            ) : null}
+                            <button type="button" onClick={replay} className={`${softBtn} w-full`}>
+                                <RotateCcw size={16} {...I} /> Replay the preview
                             </button>
                         </div>
                     </div>
                 )}
 
-                {/* ═══════════════════════════════════════════════════════════
-                    SCENE 1: THE OVERTURE & DEDICATION
-                ═══════════════════════════════════════════════════════════ */}
+                {/* Scene 1: overture */}
                 {!showPaywallScene && !ended && currentScene === 0 && (
-                    <div className="flex flex-col items-center justify-center space-y-6 max-w-xl my-auto">
-                        <div className="prm-cin-item inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs uppercase tracking-[0.3em] text-[#f7dc9a]">
-                            <Sparkles className="w-3.5 h-3.5 text-[#f2c14e]" /> A Cinematic Gift
-                        </div>
-
-                        <h1 className="prm-cin-item prm-serif text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-tight">
-                            For the one who lights up <br />
-                            <span className="prm-gold-text italic">every single room.</span>
-                        </h1>
-
-                        <div className="prm-cin-item prm-serif text-4xl sm:text-6xl font-black prm-gold-text tracking-wide drop-shadow-[0_0_35px_rgba(242,193,78,0.45)]">
-                            Happy Birthday, {to}!
-                        </div>
-
-                        <p className="prm-cin-item text-sm sm:text-lg text-white/70 max-w-md font-light leading-relaxed">
-                            Crafted with pure love and devotion by <span className="text-[#f7dc9a] font-semibold">{from}</span>.
-                            Sit back and let this moment belong entirely to you.
+                    <div className="my-auto flex max-w-xl flex-col items-center space-y-5">
+                        <p className="prm-cin-item prm-eyebrow" style={{ '--i': 0 }}>{copy.kicker}</p>
+                        <p className="prm-cin-item prm-serif text-[2rem] font-semibold leading-[1.08] tracking-tight text-[#f6efe6] sm:text-5xl" style={{ '--i': 1 }}>
+                            <span className="block [text-wrap:balance]">{copy.titleMain}</span>
+                            <span className="block italic text-[color:var(--prm-gold-soft)] [text-wrap:balance]">{copy.titleAccent}</span>
                         </p>
-
-                        <div className="prm-cin-item pt-4 flex items-center gap-3">
-                            <button
-                                type="button"
-                                onClick={() => goToScene(1)}
-                                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] font-extrabold text-sm shadow-[0_12px_35px_rgba(242,193,78,0.4)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-                            >
-                                Enter The Memory <SkipForward className="w-4 h-4" />
+                        <p className="prm-cin-item prm-serif text-3xl font-semibold text-[color:var(--prm-gold-soft)] sm:text-5xl" style={{ '--i': 2 }}>
+                            {fill(copy.greeting, ctx)}
+                        </p>
+                        <p className="prm-cin-item max-w-md text-[15px] leading-relaxed text-[#f6efe6]/70 sm:text-lg" style={{ '--i': 3 }}>
+                            Made with love by <span className="font-semibold text-[#f6efe6]">{from}</span>. Sit back. This moment is yours.
+                        </p>
+                        <div className="prm-cin-item pt-2" style={{ '--i': 4 }}>
+                            <button type="button" onClick={() => goToScene(1)} className={softBtn}>
+                                Begin <SkipForward size={16} {...I} />
                             </button>
                         </div>
                     </div>
                 )}
 
-                {/* ═══════════════════════════════════════════════════════════
-                    SCENE 2: THE STARLIGHT MEMORY (KEN BURNS 3D PORTRAIT)
-                ═══════════════════════════════════════════════════════════ */}
+                {/* Scene 2: the memory */}
                 {!showPaywallScene && !ended && currentScene === 1 && (
-                    <div className="flex flex-col items-center justify-center space-y-5 max-w-xl my-auto">
-                        <div className="prm-cin-item text-xs font-bold uppercase tracking-[0.25em] text-[#f7dc9a]">
-                            ✦ The Eternal Memory ✦
-                        </div>
-
-                        {/* 3D Double-Bezel Frame with Ken Burns Zoom */}
-                        <div className="prm-cin-item relative group mx-auto">
-                            {/* Ambient Glow Aura */}
-                            <div className="absolute -inset-4 rounded-[2.5rem] bg-gradient-to-tr from-[#f2c14e]/35 via-[#fb7185]/20 to-[#38bdf8]/30 blur-2xl opacity-80" />
-
-                            <div className="relative w-60 h-72 sm:w-72 sm:h-96 max-h-[46vh] sm:max-h-[55vh] rounded-[2rem] p-3 bg-gradient-to-b from-[#f2c14e]/40 via-white/10 to-[#f2c14e]/20 border border-[#f2c14e]/50 shadow-[0_25px_60px_rgba(0,0,0,0.8)] overflow-hidden">
-                                <div className="relative w-full h-full rounded-[1.4rem] overflow-hidden border border-white/20 bg-black/40">
-                                    <img
-                                        src={photoUrl || '/sample-memory.jpg'}
-                                        alt={`Special memory of ${to}`}
-                                        onError={(e) => {
-                                            e.currentTarget.src = '/sample-memory.jpg';
-                                        }}
-                                        className="prm-cin-portrait-img w-full h-full object-cover will-change-transform"
-                                    />
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20" />
-
-                                    {/* Bottom Plaque inside Portrait */}
-                                    <div className="absolute bottom-3 inset-x-3 text-center bg-black/60 backdrop-blur-md py-2 px-3 rounded-xl border border-white/15">
-                                        <p className="prm-serif text-xs font-semibold text-[#f7dc9a] tracking-wide">
-                                            ✦ Cherished with {to} ✦
-                                        </p>
-                                    </div>
+                    <div className="my-auto flex max-w-xl flex-col items-center space-y-5">
+                        <p className="prm-cin-item prm-eyebrow" style={{ '--i': 0 }}>{copy.memoryLabel}</p>
+                        <div className="prm-cin-item relative mx-auto" style={{ '--i': 1 }}>
+                            <div className="relative h-72 max-h-[46vh] w-60 overflow-hidden rounded-[1.75rem] border border-[#f7dc9a]/35 bg-[#1b1512] p-2.5 shadow-[0_30px_70px_-30px_rgba(0,0,0,0.9)] sm:h-96 sm:max-h-[54vh] sm:w-72">
+                                <div className="relative h-full w-full overflow-hidden rounded-[1.25rem]">
+                                    {showPhoto ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img
+                                            src={photoUrl}
+                                            alt={`A memory with ${to}`}
+                                            onError={() => setPhotoBroken(true)}
+                                            className="prm-kenburns h-full w-full object-cover"
+                                        />
+                                    ) : (
+                                        <Monogram name={to} label={`${to}'s monogram`} className="rounded-[1.25rem]" />
+                                    )}
                                 </div>
                             </div>
                         </div>
-
-                        {/* Dedication Plaque below Photo */}
-                        <div className="prm-cin-item max-w-md bg-white/[0.04] border border-[#f2c14e]/25 backdrop-blur-md rounded-2xl p-4 sm:p-5 shadow-[0_15px_40px_rgba(0,0,0,0.5)]">
-                            <p className="prm-serif italic text-sm sm:text-base text-[#f7dc9a] leading-relaxed">
-                                {displayQuote}
-                            </p>
-                        </div>
+                        <blockquote className="prm-cin-item max-w-md rounded-2xl border border-[#f7dc9a]/20 bg-[#1b1512]/85 p-4 sm:p-5" style={{ '--i': 2 }}>
+                            <p className="prm-serif text-base italic leading-relaxed text-[#f6efe6] sm:text-lg">&ldquo;{displayQuote.replace(/^["“]|["”]$/g, '')}&rdquo;</p>
+                        </blockquote>
                     </div>
                 )}
 
-                {/* ═══════════════════════════════════════════════════════════
-                    SCENE 3: HEARTSTRINGS (KINETIC POETRY & PERSONAL LETTER)
-                ═══════════════════════════════════════════════════════════ */}
+                {/* Scene 3: heartstrings, the letter */}
                 {!showPaywallScene && !ended && currentScene === 2 && (
-                    <div className="flex flex-col items-center justify-center space-y-6 max-w-xl my-auto">
-                        <div className="prm-cin-item text-xs font-bold uppercase tracking-[0.25em] text-[#f7dc9a]">
-                            ✦ Words From The Heart ✦
-                        </div>
-
-                        <div className="prm-cin-item prm-serif text-2xl sm:text-4xl font-extrabold text-white leading-tight">
-                            &ldquo;You don’t just exist in my world, <br />
-                            <span className="prm-gold-text">you make it a brighter place.</span>&rdquo;
-                        </div>
-
-                        {/* Kinetic Letter Scroll Box */}
-                        <div className="prm-cin-item w-full max-w-lg bg-gradient-to-b from-white/[0.07] to-white/[0.02] border border-white/15 rounded-2xl p-6 sm:p-8 backdrop-blur-lg shadow-2xl text-left">
-                            <p className="prm-serif text-sm sm:text-base text-white/90 leading-relaxed italic mb-4">
-                                Dearest {to},
+                    <div className="my-auto flex max-w-xl flex-col items-center space-y-5">
+                        <p className="prm-cin-item prm-eyebrow" style={{ '--i': 0 }}>{copy.heartKicker}</p>
+                        <p className="prm-cin-item prm-serif text-2xl font-semibold leading-tight text-[#f6efe6] sm:text-4xl" style={{ '--i': 1 }}>
+                            <span className="block [text-wrap:balance]">{copy.heartMain}</span>
+                            <span className="block italic text-[color:var(--prm-gold-soft)] [text-wrap:balance]">{copy.heartAccent}</span>
+                        </p>
+                        <div className="prm-cin-item w-full max-w-lg rounded-2xl border border-white/10 bg-[#1b1512]/90 p-6 text-left sm:p-8" style={{ '--i': 2 }}>
+                            <p className="prm-serif mb-3 text-base italic text-[#f6efe6] sm:text-lg">Dear {to},</p>
+                            <p className="prm-serif whitespace-pre-line text-[15px] leading-relaxed text-[#f6efe6]/85 sm:text-base">
+                                {letter || copy.letterFallback}
                             </p>
-                            <p className="prm-serif text-sm sm:text-base text-white/80 leading-relaxed whitespace-pre-line">
-                                {letter ||
-                                    `Thank you for being the calm in my storms, the laughter on ordinary days, and the person whose smile turns everything around. I hope this year brings you every piece of happiness you so effortlessly give to everyone around you.`}
+                            <p className="prm-serif mt-5 border-t border-white/10 pt-4 text-right text-base italic text-[color:var(--prm-gold-soft)]">
+                                {from}
                             </p>
-                            <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between">
-                                <span className="text-xs tracking-widest uppercase text-white/50">With endless love</span>
-                                <span className="prm-serif font-bold text-[#f7dc9a] text-sm sm:text-base">{from} 💜</span>
-                            </div>
                         </div>
                     </div>
                 )}
 
-                {/* ═══════════════════════════════════════════════════════════
-                    SCENE 4: GRAND WISH FINALE & CANDLE BLOWOUT
-                ═══════════════════════════════════════════════════════════ */}
+                {/* Scene 4: the wish */}
                 {!showPaywallScene && !ended && currentScene === 3 && (
-                    <div className="flex flex-col items-center justify-center space-y-5 max-w-xl w-full my-auto">
-                        <div className="prm-cin-item text-xs font-bold uppercase tracking-[0.25em] text-[#f7dc9a]">
-                            ✦ The Grand Wish ✦
+                    <div className="my-auto flex w-full max-w-xl flex-col items-center space-y-5">
+                        <p className="prm-cin-item prm-eyebrow" style={{ '--i': 0 }}>{copy.wishKicker}</p>
+                        <p className="prm-cin-item prm-serif text-2xl font-semibold leading-tight text-[#f6efe6] sm:text-4xl" style={{ '--i': 1 }}>
+                            <span className="block [text-wrap:balance]">{fill(copy.wishMain, ctx)}</span>
+                            <span className="block italic text-[color:var(--prm-gold-soft)] [text-wrap:balance]">{fill(copy.wishAccent, ctx)}</span>
+                        </p>
+                        <div className="prm-cin-item w-full max-w-md rounded-3xl border border-white/10 bg-[#1b1512]/85 p-4 sm:p-6" style={{ '--i': 2 }}>
+                            <CandleBlower age={occasion === 'birthday' ? age : null} recipientName={to} onBlow={handleCandleBlown} />
                         </div>
-
-                        <h2 className="prm-cin-item prm-serif text-2xl sm:text-4xl font-extrabold leading-tight">
-                            Close your eyes, <span className="prm-gold-text">{to}</span>. <br />
-                            Make your deepest wish.
-                        </h2>
-
-                        {/* Candle Blower Component */}
-                        <div className="prm-cin-item w-full max-w-md bg-black/40 border border-[#f2c14e]/30 rounded-3xl p-4 sm:p-6 backdrop-blur-md shadow-[0_20px_60px_rgba(242,193,78,0.25)]">
-                            <CandleBlower
-                                age={age}
-                                recipientName={to}
-                                onBlow={handleCandleBlown}
-                            />
-                        </div>
-
-                        {/* Interactive Shower Love & Share */}
-                        <div className="prm-cin-item flex flex-wrap items-center justify-center gap-3 pt-2">
-                            <button
-                                type="button"
-                                onClick={handleShowerLove}
-                                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#fb7185] to-[#f43f5e] text-white font-extrabold text-sm shadow-[0_10px_30px_rgba(251,113,133,0.4)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-                            >
-                                <Heart className="w-4 h-4 fill-current animate-bounce" />
-                                {loveCount > 0 ? `Love Sent · ${loveCount} ❤️` : 'Shower Love'}
+                        <div className="prm-cin-item flex flex-wrap items-center justify-center gap-2.5" style={{ '--i': 3 }}>
+                            <button type="button" onClick={handleShowerLove} className={softBtn} aria-label={`Send love to ${to}`}>
+                                <Heart size={16} {...I} className="text-[color:var(--prm-gold-soft)]" />
+                                {loveCount > 0 ? `Love sent · ${loveCount}` : 'Send love'}
                             </button>
-
-                            <button
-                                type="button"
-                                onClick={() => goToScene(0)}
-                                className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white/90 font-bold text-sm border border-white/15 backdrop-blur-md transition-all cursor-pointer"
-                            >
-                                <RotateCcw className="w-4 h-4 text-[#f2c14e]" /> Replay Film
+                            <button type="button" onClick={replay} className={softBtn}>
+                                <RotateCcw size={16} {...I} /> Replay
                             </button>
                         </div>
                     </div>
                 )}
-            </main>
+            </div>
 
-            {/* Bottom Letterbox Bar & Player Controls */}
-            <footer className="relative z-20 w-full pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] px-4 sm:px-8 bg-gradient-to-t from-black/95 via-black/80 to-transparent backdrop-blur-sm">
-                <div className="max-w-xl mx-auto flex items-center justify-between">
-                    {/* Previous Scene Button */}
+            {/* Bottom letterbox: transport */}
+            <footer className="relative z-20 w-full bg-[#0b0807]/70 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-8">
+                <div className="mx-auto flex max-w-xs items-center justify-between">
                     <button
                         type="button"
                         onClick={prevScene}
                         disabled={currentScene === 0 && !showPaywallScene && !ended}
-                        className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors text-white"
-                        aria-label="Previous Scene"
+                        className={`${iconBtn} disabled:pointer-events-none disabled:opacity-30`}
+                        aria-label="Previous scene"
                     >
-                        <SkipBack className="w-4 h-4" />
+                        <SkipBack size={18} {...I} />
                     </button>
-
-                    {/* Play / Pause Toggle */}
                     <button
                         type="button"
                         onClick={togglePlay}
-                        className="p-3.5 rounded-full bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] font-bold shadow-[0_8px_25px_rgba(242,193,78,0.4)] hover:scale-110 active:scale-95 transition-transform"
-                        aria-label={showPaywallScene || ended ? 'Replay film' : isPlaying ? 'Pause Cinema' : 'Play Cinema'}
+                        className="press inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#f6efe6] text-[#1c1917] transition-transform"
+                        aria-label={showPaywallScene || ended ? 'Replay film' : isPlaying ? 'Pause film' : 'Play film'}
                     >
                         {showPaywallScene || ended ? (
-                            <RotateCcw className="w-5 h-5 text-[#241031]" />
+                            <RotateCcw size={22} {...I} />
                         ) : isPlaying ? (
-                            <Pause className="w-5 h-5 fill-current" />
+                            <Pause size={22} {...I} />
                         ) : (
-                            <Play className="w-5 h-5 fill-current ml-0.5" />
+                            <Play size={22} {...I} className="ml-0.5" />
                         )}
                     </button>
-
-                    {/* Next Scene Button */}
                     <button
                         type="button"
                         onClick={nextScene}
                         disabled={(currentScene === 3 && !isTeaser) || showPaywallScene || ended}
-                        className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors text-white"
-                        aria-label="Next Scene"
+                        className={`${iconBtn} disabled:pointer-events-none disabled:opacity-30`}
+                        aria-label="Next scene"
                     >
-                        <SkipForward className="w-4 h-4" />
+                        <SkipForward size={18} {...I} />
                     </button>
                 </div>
-
-                {/* Subtitle prompt */}
-                <p className="text-center text-[11px] text-white/40 tracking-wider mt-2 font-medium">
-                    ✦ Tap anywhere to send starlight hearts ✦
-                    <span className="hidden sm:inline"> · Space play/pause · ← → scenes · F fullscreen · M mute</span>
+                <p className="mt-1.5 text-center text-xs text-[#f6efe6]/45">
+                    Tap anywhere to send hearts
+                    <span className="hidden sm:inline"> · Space play or pause · Arrows change scenes · F fullscreen · M mute</span>
                 </p>
             </footer>
         </div>

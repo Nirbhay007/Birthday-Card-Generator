@@ -16,11 +16,26 @@
  *     checkout more than once and left several unpaid orders behind;
  *   - the claim is atomic, so overlapping cron runs cannot double-send;
  *   - a failed send releases the claim and is retried by the next run.
+ *
+ * Copy is tier-aware (renderRecoveryEmail via sendRecoveryForOrder): VIP,
+ * Premiere ("midnight surprise"), Group and the Love Letter Universe each get
+ * their own subject and one honest line about what the upgrade adds; a
+ * pay-the-difference order says "upgrade from VIP". Resume links and the
+ * amount are unchanged: a resumed order charges exactly what the buyer saw.
  */
 
 import prisma from '@/lib/prisma';
 import { isBirthdayRelevant } from '@/lib/cardDates';
 import { isEmailConfigured, parseBuyerEmail, sendRecoveryForOrder } from '@/lib/email';
+import { orderFreshness } from '@/lib/razorpayOrders';
+
+/** Short label for dry-run output and logs. */
+const TIER_LABELS = {
+    card_vip: 'VIP',
+    card_premiere: 'Premiere',
+    group_card: 'Group card',
+    universe: 'Love Letter Universe',
+};
 
 export const MAX_RECOVERY_PER_RUN = 30;
 const SEND_GAP_MS = 550;
@@ -54,6 +69,8 @@ export async function findRecoverableOrders(now = new Date()) {
             buyerContact: true,
             createdAt: true,
             pageId: true,
+            amount: true,
+            currency: true,
         },
         orderBy: { createdAt: 'asc' },
         take: MAX_RECOVERY_PER_RUN * 2,
@@ -66,15 +83,20 @@ export async function findRecoverableOrders(now = new Date()) {
         ? await prisma.birthdayPage
             .findMany({
                 where: { id: { in: pageIds } },
-                select: { id: true, birthdayDate: true },
+                select: { id: true, birthdayDate: true, plan: true, isVip: true, isVipPro: true, isGroup: true },
             })
             .catch(() => [])
         : [];
-    const birthdayByPage = new Map(pages.map((page) => [page.id, page.birthdayDate]));
+    const pageById = new Map(pages.map((page) => [page.id, page]));
 
-    return rows.filter((row) =>
-        isBirthdayRelevant(row.pageId ? birthdayByPage.get(row.pageId) : null, now)
-    );
+    return rows.filter((row) => {
+        const page = row.pageId ? pageById.get(row.pageId) : null;
+        if (!isBirthdayRelevant(page?.birthdayDate || null, now)) return false;
+        // Never nudge an order the card no longer needs (it already has the
+        // plan) or that would now overcharge (the card moved up a plan since).
+        const fresh = orderFreshness(row.tier, row.amount, row.currency, page);
+        return !fresh.included && !fresh.repriced;
+    });
 }
 
 /** Buyer emails that already received a nudge inside the trailing 7 days. */
@@ -130,6 +152,7 @@ export async function runRecovery({ now = new Date(), dryRun = false, max = MAX_
             planned: batch.map((row) => ({
                 orderId: row.orderId,
                 tier: row.tier,
+                copy: TIER_LABELS[row.tier] || TIER_LABELS.universe,
                 to: maskEmail(parseBuyerEmail(row.buyerContact)),
                 createdAt: row.createdAt,
             })),
@@ -175,7 +198,7 @@ export async function runRecovery({ now = new Date(), dryRun = false, max = MAX_
             const result = await sendRecoveryForOrder(batch[i].orderId);
             if (result.sent) {
                 sent += 1;
-            } else if (result.reason === 'birthday_passed') {
+            } else if (['birthday_passed', 'no_secret', 'already_included', 'repriced'].includes(result.reason)) {
                 skipped += 1;
             } else {
                 failed += 1;

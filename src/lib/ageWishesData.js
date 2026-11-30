@@ -888,3 +888,23 @@ export function getAgePage(age) {
 export function getAllAgePages() {
   return AGE_PAGES;
 }
+
+/** Age pages sorted by age ascending (1, 5, 13 … 100) for display. */
+export function getAgePagesSorted() {
+  return [...AGE_PAGES].sort((a, b) => Number(a.age) - Number(b.age));
+}
+
+/** '1' → '1st', '13' → '13th', '21' → '21st', '22' → '22nd'. */
+export function ordinal(age) {
+  const n = Number(age);
+  if (!Number.isFinite(n)) return String(age);
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th';
+  return `${n}${suffix}`;
+}
+
+/** Total number of age wishes (derived, never hard-coded). */
+export function getTotalAgeWishCount() {
+  return AGE_PAGES.reduce((sum, p) => sum + (Array.isArray(p.wishes) ? p.wishes.length : 0), 0);
+}

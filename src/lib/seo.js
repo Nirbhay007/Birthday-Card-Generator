@@ -1,10 +1,22 @@
 /**
  * Helper utilities for generating Schema.org JSON-LD structured data
  * for search engines and AI engines (Google, Gemini, Perplexity, Bing, ChatGPT, Claude).
+ *
+ * Every price comes from src/lib/pricing.js (never typed by hand here).
  */
+import { COUNTS, PREMIERE_ENABLED, priceOf } from './pricing';
 
 const SITE_DATE_PUBLISHED = '2024-01-01';
-const SITE_DATE_MODIFIED = new Date().toISOString().split('T')[0];
+// Static on purpose: a build-time `new Date()` made every deploy claim a fresh
+// modification, which search engines learn to ignore.
+const SITE_DATE_MODIFIED = '2026-12-01';
+
+// Paid card plans that are actually on sale (Premiere hides behind its flag).
+const SALE_TIERS = ['card_vip', ...(PREMIERE_ENABLED ? ['card_premiere'] : []), 'group_card'];
+const ENTRY_PRICE = priceOf('card_vip', 'IN');
+const TOP_PRICE = priceOf('group_card', 'IN');
+const UNIVERSE_PRICE = priceOf('universe', 'IN');
+const FROM_LINE = `Free to make; upgrades from ${ENTRY_PRICE.label}`;
 
 /**
  * Serialize a JSON-LD object for safe inline <script> injection.
@@ -30,7 +42,7 @@ export function getWebSiteSchema(siteUrl) {
     name: 'BirthdayGen',
     alternateName: ['BirthdayGen - Free Birthday Website Maker', 'Birthday Generator', 'Birthday Card Generator'],
     url: siteUrl,
-    description: 'Create a free personalized birthday website with custom messages, photo galleries, ambient music, and virtual candle blowing.',
+    description: `Create a free personalized birthday website with custom messages, photo galleries, music, and candles they blow out. ${FROM_LINE}.`,
     inLanguage: 'en-US',
     datePublished: SITE_DATE_PUBLISHED,
     dateModified: SITE_DATE_MODIFIED,
@@ -94,25 +106,27 @@ export function getSoftwareApplicationSchema(siteUrl) {
     dateModified: SITE_DATE_MODIFIED,
     url: siteUrl,
     offers: {
-      '@type': 'Offer',
-      price: '0.00',
-      priceCurrency: 'USD',
+      '@type': 'AggregateOffer',
+      lowPrice: 0,
+      highPrice: TOP_PRICE.major,
+      priceCurrency: 'INR',
+      // Free plus every paid card plan on sale.
+      offerCount: 1 + SALE_TIERS.length,
       availability: 'https://schema.org/InStock',
-      description: 'Free to create and share personalized birthday websites. Premium cinematic experiences start at ₹49.',
+      description: `${FROM_LINE}. One-time payments, no subscription, no account.`,
     },
     featureList: [
-      'Interactive Virtual Candle Blowing via Microphone',
-      'Gift-box surprise reveal experience',
-      'Personalized Photo Gallery Slideshow',
-      'Ambient Music Selection (Classic, Music Box, Party Pop)',
-      'Relationship Personalization (Mom, Best Friend, Partner, Kids)',
-      '8 Free Visual Themes (Royal Gold, Midnight Stars, Princess, Unicorn, Retro Neon, Minimal)',
-      'Instant Shareable Link Generation',
-      'WhatsApp-ready sharing with rich personalized social card preview',
+      'Gift-box surprise reveal with their name',
+      'Candles they blow out with the microphone, or a tap',
+      `${COUNTS.freeLooks} free looks + ${COUNTS.vipLooks} VIP looks`,
+      `${COUNTS.freePhotos} photos free, up to ${COUNTS.maxPhotos} with VIP`,
+      `Classic birthday song free, ${COUNTS.songs} songs with VIP`,
+      ...(PREMIERE_ENABLED ? ['Premiere midnight reveal, voice note, film'] : []),
+      'Group card with a contributor link and a wishes wall',
+      'WhatsApp-ready link with a personalized preview',
       'No account or signup required',
-      'Pages active for 30 days with free renewal',
     ],
-    description: 'An interactive web tool to design and send a personalized birthday website with greeting cards, photos, music and candle blowing, in seconds. 100% free, no signup needed.',
+    description: `An interactive web tool to design and send a personalized birthday website with a gift reveal, photos, music and candles they blow out, in seconds. ${FROM_LINE}. No signup needed.`,
     screenshot: `${siteUrl}/api/og?name=Friend&theme=fun`,
     inLanguage: 'en-US',
   };
@@ -127,7 +141,7 @@ export function getWebApplicationSchema(siteUrl) {
     applicationCategory: 'UtilitiesApplication',
     operatingSystem: 'All',
     browserRequirements: 'Requires JavaScript. Works on Chrome, Firefox, Safari, Edge.',
-    description: 'Free browser-based birthday website maker. Create an interactive birthday page with photos, candle blowing, music and custom messages — shareable on WhatsApp instantly.',
+    description: `Free browser-based birthday website maker. Create an interactive birthday page with photos, candle blowing, music and custom messages, shareable on WhatsApp instantly. ${FROM_LINE}.`,
     datePublished: SITE_DATE_PUBLISHED,
     dateModified: SITE_DATE_MODIFIED,
     offers: {
@@ -148,8 +162,8 @@ export function getProductSchema(siteUrl) {
   return {
     '@context': 'https://schema.org',
     '@type': 'Product',
-    name: 'BirthdayGen Premium — Cinematic Birthday Universe',
-    description: 'Multi-act cinematic birthday and anniversary experience with sealed letters, photo acts, and immersive storytelling. Starting at ₹49.',
+    name: 'BirthdayGen Love Letter Universe',
+    description: `A private, cinematic love letter at its own link: a long letter, reasons and promises, a photo album, a film and a keepsake. For partners, anniversaries and birthdays. One-time ${UNIVERSE_PRICE.label}.`,
     url: `${siteUrl}/premium`,
     brand: {
       '@type': 'Brand',
@@ -158,8 +172,8 @@ export function getProductSchema(siteUrl) {
     image: `${siteUrl}/api/og?name=Premium&theme=royal`,
     offers: {
       '@type': 'Offer',
-      priceCurrency: 'INR',
-      price: '49',
+      priceCurrency: UNIVERSE_PRICE.currency,
+      price: String(UNIVERSE_PRICE.major),
       availability: 'https://schema.org/InStock',
       url: `${siteUrl}/premium`,
     },
@@ -206,14 +220,14 @@ export function getHowToSchema(siteUrl) {
         '@type': 'HowToStep',
         position: 2,
         name: 'Customize Theme & Media',
-        text: 'Select from Elegant, Fun, Royal Gold, Midnight Stars, Princess, Unicorn, Retro Neon, or Minimal themes, and upload special photos.',
+        text: `Pick a look (Fun & Colorful and Classic Ivory are free; ${COUNTS.vipLooks} more come with VIP), choose a song and add up to ${COUNTS.maxPhotos} photos.`,
         url: `${siteUrl}/#create`,
       },
       {
         '@type': 'HowToStep',
         position: 3,
         name: 'Generate & Share',
-        text: 'Click Generate Birthday Page and share the unique link via WhatsApp, email, or social media.',
+        text: 'Generate the free birthday page and share the link on WhatsApp, by email or anywhere else. Upgrade later if you want more; the link stays the same.',
         url: `${siteUrl}/#create`,
       },
     ],

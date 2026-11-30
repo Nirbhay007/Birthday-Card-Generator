@@ -1,66 +1,49 @@
 import './premium.css';
 import PremiumPage from '@/components/premium/PremiumPage';
+import SealGateStatic from '@/components/premium/SealGateStatic';
 import ClientOnly from '@/components/ClientOnly';
-
-// Premium universe is driven by live searchParams and magic-link keys. Render dynamically to prevent stale cached states after payment.
-export const dynamic = 'force-dynamic';
 import { PTHEME_IDS } from '@/components/premium/looks';
 import { REL_IDS } from '@/components/premium/relationships';
 import { TRACKS, PREMIUM_TRACKS } from '@/lib/music';
+import { priceOf } from '@/lib/pricing';
 import { getBreadcrumbSchema, getProductSchema, serializeJsonLd } from '@/lib/seo';
 
+// The universe is driven by live searchParams and magic-link keys. Render
+// dynamically so a paid link never meets a stale cached state.
+export const dynamic = 'force-dynamic';
+
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const KEY_RE = /^unlock_[0-9a-f]{48}$/;
+const OCCASIONS = ['birthday', 'anniversary', 'valentine', 'friendship'];
+
+function priceLine() {
+    const inr = priceOf('universe', 'IN')?.label;
+    const usd = priceOf('universe', 'INTL')?.label;
+    return `Preview free. Unlock for ${inr} (${usd} outside India), one-time.`;
+}
 
 const OCC_META = {
     birthday: {
-        title: 'Premium Birthday Experience. A Heartfelt Surprise They Will Replay for Years',
-        description:
-            'A cinematic birthday surprise from the heart: wax-sealed envelope, personal letter, reasons you cherish them, meaningful promises, and an interactive candle finale. Preview free. Unlock for ₹99 (or $1 worldwide).',
+        title: 'Love Letter Universe for Birthdays. A Surprise They Will Replay',
+        lead: 'A cinematic birthday surprise from the heart: a wax-sealed envelope, your letter, the reasons you cherish them, promises, a photo album, a short film and a candle wish.',
     },
     anniversary: {
-        title: 'Premium Anniversary Experience. Celebrate Your Story Together',
-        description:
-            'A cinematic anniversary surprise: wax-sealed envelope, heartfelt love letter, shared memories, renewed promises, and a starlit celebration. Preview free. Unlock for ₹99 (or $1 worldwide).',
+        title: 'Love Letter Universe for Anniversaries. Celebrate Your Story',
+        lead: 'A cinematic anniversary surprise: a wax-sealed envelope, your love letter, shared memories, renewed promises, a photo album and a short film.',
     },
     valentine: {
-        title: 'Premium Valentine Surprise. For the One Who Holds Your Heart',
-        description:
-            'A cinematic Valentine surprise: wax-sealed envelope, tender love letter, reasons you adore them, promises, and a starlit celebration. Preview free. Unlock for ₹99 (or $1 worldwide).',
+        title: 'Love Letter Universe for Valentine’s Day. For Your Person',
+        lead: 'A cinematic Valentine’s surprise: a wax-sealed envelope, a tender love letter, the reasons you adore them, promises and a short film.',
     },
     friendship: {
-        title: 'Premium Friendship Experience. For the Person Who Has Always Had Your Back',
-        description:
-            'A cinematic friendship surprise: wax-sealed envelope, honest letter, unforgettable memories, promises, and a celebration of your bond. Preview free. Unlock for ₹99 (or $1 worldwide).',
+        title: 'Love Letter Universe for Friends. For the One Who Has Your Back',
+        lead: 'A cinematic friendship surprise: a wax-sealed envelope, an honest letter, your favourite memories, promises and a short film.',
     },
 };
 
-function occasionOf(sp) {
-    const raw = String((Array.isArray(sp?.occasion) ? sp.occasion[0] : sp?.occasion) || 'birthday').toLowerCase();
-    return OCC_META[raw] ? raw : 'birthday';
-}
-
-export async function generateMetadata({ searchParams }) {
-    const sp = searchParams && typeof searchParams.then === 'function' ? await searchParams : searchParams || {};
-    const meta = OCC_META[occasionOf(sp)];
-    return {
-        title: meta.title,
-        description: meta.description,
-        alternates: { canonical: '/premium' },
-        openGraph: {
-            title: meta.title,
-            description: meta.description,
-            url: `${baseUrl}/premium`,
-            siteName: 'BirthdayGen',
-            type: 'website',
-            images: [{ url: '/api/og?name=Your+Person&theme=royal', width: 1200, height: 630, alt: 'BirthdayGen Premium. Cinematic surprise universe' }],
-        },
-        twitter: {
-            card: 'summary_large_image',
-            title: meta.title,
-            description: meta.description,
-            images: ['/api/og?name=Your+Person&theme=royal'],
-        },
-    };
+function pickParam(sp, k) {
+    const v = sp?.[k];
+    return Array.isArray(v) ? v[0] : v;
 }
 
 function clean(v, fallback, max = 40) {
@@ -68,19 +51,78 @@ function clean(v, fallback, max = 40) {
     return v.trim().slice(0, max);
 }
 
+function occasionOf(sp) {
+    const raw = String(pickParam(sp, 'occasion') || 'birthday').toLowerCase();
+    return OCCASIONS.includes(raw) ? raw : 'birthday';
+}
+
+async function resolve(searchParams) {
+    return searchParams && typeof searchParams.then === 'function' ? await searchParams : searchParams || {};
+}
+
+export async function generateMetadata({ searchParams }) {
+    const sp = await resolve(searchParams);
+    const key = String(pickParam(sp, 'key') || '');
+
+    // A gift link unfurls in WhatsApp: personal, warm, and never a price.
+    if (KEY_RE.test(key)) {
+        const to = clean(pickParam(sp, 'to'), 'you');
+        const from = clean(pickParam(sp, 'from'), 'Someone', 60);
+        const title = `${from} made something for you`;
+        const description = 'Open it when you can smile freely.';
+        const image = `/api/og?${new URLSearchParams({ name: to, theme: 'royal' }).toString()}`;
+        return {
+            title,
+            description,
+            alternates: { canonical: '/premium' },
+            robots: { index: false, follow: false },
+            openGraph: {
+                title,
+                description,
+                url: `${baseUrl}/premium`,
+                siteName: 'BirthdayGen',
+                type: 'website',
+                images: [{ url: image, width: 1200, height: 630, alt: `A surprise for ${to}` }],
+            },
+            twitter: { card: 'summary_large_image', title, description, images: [image] },
+        };
+    }
+
+    const meta = OCC_META[occasionOf(sp)];
+    const description = `${meta.lead} ${priceLine()}`;
+    return {
+        title: meta.title,
+        description,
+        alternates: { canonical: '/premium' },
+        openGraph: {
+            title: meta.title,
+            description,
+            url: `${baseUrl}/premium`,
+            siteName: 'BirthdayGen',
+            type: 'website',
+            images: [{ url: '/api/og?name=Your+Person&theme=royal', width: 1200, height: 630, alt: 'BirthdayGen Love Letter Universe' }],
+        },
+        twitter: {
+            card: 'summary_large_image',
+            title: meta.title,
+            description,
+            images: ['/api/og?name=Your+Person&theme=royal'],
+        },
+    };
+}
+
 export default async function PremiumRoute({ searchParams }) {
-    const sp = searchParams && typeof searchParams.then === 'function' ? await searchParams : searchParams || {};
-    const pick = (k) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
+    const sp = await resolve(searchParams);
+    const pick = (k) => pickParam(sp, k);
     const to = clean(pick('to'), 'Aisha');
     const from = clean(pick('from'), 'Your Person', 60);
     const message = clean(pick('msg'), '', 800);
     const rawAge = parseInt(pick('age'), 10);
     const age = Number.isFinite(rawAge) && rawAge >= 1 && rawAge <= 120 ? rawAge : null;
-    const rawOccasion = String(pick('occasion') || 'birthday').toLowerCase();
-    const occasion = ['birthday', 'anniversary', 'valentine', 'friendship'].includes(rawOccasion) ? rawOccasion : 'birthday';
+    const occasion = occasionOf(sp);
     // Magic-link key: strict shape check before it ever reaches the client.
     const rawKey = String(pick('key') || '');
-    const unlockKey = /^unlock_[0-9a-f]{48}$/.test(rawKey) ? rawKey : null;
+    const unlockKey = KEY_RE.test(rawKey) ? rawKey : null;
     // Giver-authored content travelling inside magic links (JSON, validated).
     const parseReasons = (v) => {
         try {
@@ -88,7 +130,7 @@ export default async function PremiumRoute({ searchParams }) {
             if (!Array.isArray(a)) return [];
             return a
                 .filter((r) => r && (r.t || r.d))
-                .slice(0, 3)
+                .slice(0, 6)
                 .map((r) => ({ t: String(r.t || '').slice(0, 40), d: String(r.d || '').slice(0, 160) }));
         } catch {
             return [];
@@ -134,32 +176,59 @@ export default async function PremiumRoute({ searchParams }) {
         }
     };
     const initialPics = parsePics(pick('pics'));
+    // ?gift=1 only previews the recipient view for an owner who is already
+    // unlocked on this device; it never unlocks anything by itself.
     const giftPreview = ['1', 'true', 'yes'].includes(String(pick('gift') || '').toLowerCase());
     const fromBuilder = ['1', 'true', 'yes'].includes(String(pick('fromBuilder') || '').toLowerCase());
     const rawMode = String(pick('mode') || '').toLowerCase();
-    const initialMode = ['cinema', 'keepsake'].includes(rawMode)
-        ? rawMode
-        : (customReasons.length || customVows.length ? 'keepsake' : 'cinema');
+    const initialMode = ['cinema', 'keepsake'].includes(rawMode) ? rawMode : customReasons.length || customVows.length ? 'keepsake' : 'cinema';
+
+    // A client-side navigation to other params (the "Continue your universe"
+    // banner, occasion links) must start a fresh studio, not keep old state.
+    const viewKey = Object.keys(sp)
+        .sort()
+        .map((k) => `${k}=${String(pick(k) ?? '')}`)
+        .join('&');
 
     const breadcrumbs = getBreadcrumbSchema(baseUrl, [
         { name: 'Home', url: '/' },
-        { name: 'Premium Birthday Universe', url: '/premium' },
+        { name: 'Love Letter Universe', url: '/premium' },
     ]);
     const productSchema = getProductSchema(baseUrl);
 
     return (
         <>
             <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }} />
-            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(productSchema) }} />
+            {/* Gift links are private (noindex) and never carry a price. */}
+            {!unlockKey ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(productSchema) }} /> : null}
             <ClientOnly
                 fallback={
-                    <div className="flex flex-col items-center justify-center min-h-[60vh] py-16 text-center animate-pulse text-white">
-                        <div className="w-16 h-16 rounded-full border-4 border-amber-400/30 border-t-amber-400 animate-spin mb-4" />
-                        <p className="text-sm font-semibold opacity-75">Loading cinematic universe... ✨</p>
-                    </div>
+                    <main className="prm-main" data-ptheme={initialPTheme}>
+                        <SealGateStatic to={to} from={from} studio={!unlockKey} />
+                    </main>
                 }
             >
-                <PremiumPage to={to} from={from} message={message} age={age} occasion={occasion} unlockKey={unlockKey} customReasons={customReasons} customVows={customVows} initialPTheme={initialPTheme} initialMusic={initialMusic} initialMusicUrl={initialMusicUrl} initialMusicName={initialMusicName} initialRel={initialRel} initialPhotoUrl={initialPhotoUrl} initialPics={initialPics} giftPreview={giftPreview} initialMode={initialMode} fromBuilder={fromBuilder} />
+                <PremiumPage
+                    key={viewKey}
+                    to={to}
+                    from={from}
+                    message={message}
+                    age={age}
+                    occasion={occasion}
+                    unlockKey={unlockKey}
+                    customReasons={customReasons}
+                    customVows={customVows}
+                    initialPTheme={initialPTheme}
+                    initialMusic={initialMusic}
+                    initialMusicUrl={initialMusicUrl}
+                    initialMusicName={initialMusicName}
+                    initialRel={initialRel}
+                    initialPhotoUrl={initialPhotoUrl}
+                    initialPics={initialPics}
+                    giftPreview={giftPreview}
+                    initialMode={initialMode}
+                    fromBuilder={fromBuilder}
+                />
             </ClientOnly>
         </>
     );

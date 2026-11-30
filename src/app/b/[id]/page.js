@@ -1,16 +1,14 @@
 import { cache } from 'react';
 import prisma from '@/lib/prisma';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import PhotoGallery from '@/components/PhotoGallery';
 import AudioPlayer from '@/components/AudioPlayer';
-import ShareButtons from '@/components/ShareButtons';
-import MonetizationSlot from '@/components/MonetizationSlot';
 import BirthdayExperience from '@/components/BirthdayExperience';
 import ClientOnly from '@/components/ClientOnly';
+import GiftGateStatic from '@/components/card/GiftGateStatic';
+import CardFooter from '@/components/card/CardFooter';
 import { getBreadcrumbSchema, getGreetingCardSchema, serializeJsonLd } from '@/lib/seo';
-import { buildOgPath } from '@/lib/og';
-import TrackedLink from '@/components/site/TrackedLink';
+import { buildOgPath, THEME_BG } from '@/lib/og';
+import { buildClientPage, getEntitlements, resolveActiveTheme } from '@/lib/entitlements';
 
 // ISR: cache each card page for 1 hour at the CDN.
 // Card views are the bulk of traffic, and page content only changes through
@@ -32,7 +30,7 @@ const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.on
 
 /**
  * Cached per-request fetcher to prevent duplicate Prisma roundtrips
- * across generateMetadata() and the BirthdayPage component.
+ * across generateMetadata(), generateViewport() and the BirthdayPage component.
  */
 const getBirthdayPage = cache(async (id) => {
     return prisma.birthdayPage.findUnique({
@@ -57,6 +55,40 @@ const getBirthdayPage = cache(async (id) => {
  * open hit the server function + database even though the page is ISR.
  */
 
+/** Premiere midnight lock still ahead (first-paint guess; ISR may be up to 1h old). */
+function isStillSealed(revealAt) {
+    if (!revealAt) return false;
+    const t = new Date(revealAt).getTime();
+    return Number.isFinite(t) && t > Date.now();
+}
+
+// The colour at the top of each card (.bgc-main: --bg-primary under a
+// --bg-secondary glow, see themes.css), so the Android address bar blends
+// into the page instead of sitting on it as a band.
+const THEME_CHROME = {
+    elegant: '#f6f3eb',
+    fun: '#ffe8e7',
+    royal: '#1a0b31',
+    neon: '#0c0e21',
+    midnight: '#0d1230',
+    princess: '#ffe8f0',
+    retro: '#181926',
+    sunset: '#2c0f33',
+    unicorn: '#ffe8f0',
+    minimal: '#fbfbfb',
+    holo: '#111736',
+    aurora: '#e2eefe',
+};
+
+// The browser chrome (Android address bar) takes the card's own background.
+export async function generateViewport({ params }) {
+    const { id } = await params;
+    const page = await getBirthdayPage(id);
+    if (!page) return {};
+    const theme = resolveActiveTheme(page, getEntitlements(page));
+    return { themeColor: THEME_CHROME[theme] || (THEME_BG[theme] || THEME_BG.fun)[0] };
+}
+
 export async function generateMetadata({ params }) {
     const { id } = await params;
     const page = await getBirthdayPage(id);
@@ -68,11 +100,15 @@ export async function generateMetadata({ params }) {
         };
     }
 
+    // The preview shows the look the card really opens in: a free card that
+    // picked a VIP look previews (and opens) in its free look.
+    const ent = getEntitlements(page);
     const ogImage = buildOgPath({
         recipientName: page.recipientName,
         age: page.age,
-        theme: page.theme,
+        theme: resolveActiveTheme(page, ent),
         senderName: page.senderName,
+        plan: ent.paid ? ent.plan : undefined,
     });
     const absoluteOgImage = `${baseUrl}${ogImage}`;
 
@@ -128,56 +164,21 @@ export default async function BirthdayPage({ params }) {
         { name: `Birthday Page for ${page.recipientName}`, url: `/b/${id}` },
     ]);
 
-    const greetingCardSchema = getGreetingCardSchema(baseUrl, page);
+    // The single gating rule set (src/lib/entitlements.js). clientPage is an
+    // explicit allowlist: editToken, reminder fields, ipAddress, source,
+    // firstViewedAt and candleBlownAt never reach the browser. A Premiere
+    // card before its midnight reveal is `sealed`: message, photos, voice
+    // note and secret gift stay on the server (the client fetches them when
+    // the countdown ends), so view-source spoils nothing.
+    const { clientPage, visiblePhotos, ent } = buildClientPage(page);
 
-    const isVip = !!page.isVip;
-    // Pro visuals ship with the standard ₹49 VIP — column kept for future tiers.
-    const isVipPro = isVip || !!page.isVipPro;
-    const FREE_THEMES = ['fun', 'elegant'];
-    const FREE_TRACKS = ['classic', 'off'];
-    const PRO_THEMES = ['holo', 'aurora'];
-    const PRO_TRACKS = ['techno', 'chamber', 'marching'];
-
-    // In VIP mode, activate the creator's chosen theme and music track.
-    // In Free mode, display clean free defaults while preserving their selected VIP
-    // theme and soundtrack in the database ready for instant activation upon VIP upgrade!
-    // Pro-only themes/sounds fall back gracefully when the card is not Pro.
-    const activeThemeRaw = isVip || isVipPro
-        ? (page.theme || 'royal')
-        : (FREE_THEMES.includes(page.theme) ? page.theme : 'fun');
-    const activeTheme = (!isVipPro && PRO_THEMES.includes(activeThemeRaw)) ? 'royal' : activeThemeRaw;
-
-    const activeMusicRaw = isVip || isVipPro
-        ? (page.music || 'classic')
-        : (page.music === 'off' ? 'off' : 'classic');
-    const activeMusic = (!isVipPro && PRO_TRACKS.includes(activeMusicRaw)) ? 'strings' : activeMusicRaw;
-
-    const allPhotos = page.photos || [];
-    const visiblePhotos = (isVip || isVipPro) ? allPhotos : allPhotos.slice(0, 3);
-    const lockedPhotosCount = (isVip || isVipPro) ? 0 : Math.max(0, allPhotos.length - 3);
-
-    // Never ship ownership or contact data to the browser. Only these fields
-    // are rendered, so pass an explicit allowlist instead of spreading the row
-    // (reminderEmail, ipAddress, source, editToken must never reach recipients).
-    const experiencePage = {
-        id: page.id,
-        recipientName: page.recipientName,
-        message: page.message,
-        age: page.age,
-        senderName: page.senderName,
-        theme: activeTheme,
-        music: activeMusic,
-        originalTheme: page.theme,
-        originalMusic: page.music,
-        isVip: isVip || isVipPro,
-        isVipPro,
-        isGroup: !!page.isGroup,
-        birthdayDate: page.birthdayDate ? new Date(page.birthdayDate).toISOString().slice(0, 10) : null,
-        loves: page.loves,
-        viewCount: page.viewCount,
-        lockedPhotosCount,
-        photosCount: allPhotos.length,
-    };
+    const greetingCardSchema = getGreetingCardSchema(baseUrl, clientPage.sealed ? { ...page, message: '' } : page);
+    const activeTheme = clientPage.theme;
+    const activeMusic = clientPage.music;
+    // Only render what the browser needs from each photo row.
+    const photos = visiblePhotos.map((p) => ({ id: p.id, url: p.url }));
+    // Server-side guess for the first paint only; the client decides with its own clock.
+    const sealed = isStillSealed(clientPage.revealAt);
 
     return (
         <>
@@ -190,88 +191,15 @@ export default async function BirthdayPage({ params }) {
                 dangerouslySetInnerHTML={{ __html: serializeJsonLd(greetingCardSchema) }}
             />
 
-            <main
-                className="min-h-screen transition-colors duration-500 relative overflow-hidden"
-                data-theme={activeTheme}
-                style={{
-                    backgroundColor: 'var(--bg-primary)',
-                    color: 'var(--text-primary)',
-                    fontFamily: 'var(--font-body)'
-                }}
-            >
-                <nav className="container mx-auto px-4 py-4 relative z-20" aria-label="Breadcrumb">
-                    <ol className="flex items-center space-x-2 text-xs opacity-75">
-                        <li><Link href="/" className="hover:underline">Home</Link></li>
-                        <li><span>/</span></li>
-                        <li className="font-semibold text-purple-600">Wish for {page.recipientName}</li>
-                    </ol>
-                </nav>
-
-                <div className="container mx-auto px-4 py-6 max-w-4xl relative z-10">
-                    <ClientOnly
-                        fallback={
-                            <div className="flex flex-col items-center justify-center min-h-[50vh] py-16 text-center animate-pulse">
-                                <div className="w-16 h-16 rounded-3xl bg-purple-100 flex items-center justify-center text-3xl shadow-sm mb-4">
-                                    🎁
-                                </div>
-                                <p className="text-sm font-semibold opacity-75">Opening your birthday surprise... ✨</p>
-                            </div>
-                        }
-                    >
-                        <BirthdayExperience
-                            page={experiencePage}
-                            photos={visiblePhotos}
-                            gallery={<PhotoGallery photos={visiblePhotos} lockedCount={lockedPhotosCount} pageId={page.id} isVip={isVip || isVipPro} />}
-                            audioSlot={activeMusic !== 'off' ? <AudioPlayer track={activeMusic} /> : null}
-                            shareSlot={
-                                <footer className="text-center pb-24 sm:pb-12 pt-6">
-                                    <p className="text-sm opacity-70 mb-4 font-medium">
-                                        Made with ❤️ using{' '}
-                                        <Link href="/" className="font-bold underline hover:text-purple-600 transition-colors" title="BirthdayGen - Free Birthday Website Maker">
-                                            BirthdayGen
-                                        </Link>
-                                        {page.senderName ? ` by ${page.senderName}` : ''}
-                                    </p>
-                                    <ShareButtons
-                                        pageId={page.id}
-                                        title={`Happy Birthday ${page.recipientName}! 🎂`}
-                                        text="Open this on your phone and blow out the candles! ✨"
-                                    />
-
-                                    {page.isVip && (
-                                        <div className="my-4 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 shadow-xs">
-                                            <span>👑 Specially handcrafted with love for {page.recipientName}{page.senderName ? ` by ${page.senderName}` : ''}</span>
-                                        </div>
-                                    )}
-
-                                    <div className="max-w-xl mx-auto my-6">
-                                        <MonetizationSlot slotId={`card-footer-${page.id}`} />
-                                    </div>
-
-                                    <div className="mt-8 sticky bottom-4 z-30 bg-white/85 backdrop-blur-md border border-purple-100 rounded-2xl p-4 shadow-xl">
-                                        <p className="text-sm font-bold text-gray-900 mb-3">💜 Loved this surprise? Create yours free in 30 seconds</p>
-                                        <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                                            <TrackedLink
-                                                href="/?utm_source=recipient&utm_medium=card&utm_campaign=post_card_cta#create"
-                                                event="recipient_create_click"
-                                                eventData={{ path: '/b/[id]' }}
-                                                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-purple-600 hover:bg-purple-700 text-white transition-all text-sm font-bold shadow-lg hover:shadow-xl focus:outline-none focus:ring-4 focus:ring-purple-300"
-                                            >
-                                                <span>🎉 Create your own free card</span>
-                                            </TrackedLink>
-                                            <Link
-                                                href="/wishes"
-                                                className="inline-flex items-center gap-1.5 px-5 py-3 rounded-full bg-white hover:bg-purple-50 text-purple-700 transition-all text-sm font-semibold border border-purple-200 shadow-xs"
-                                            >
-                                                <span>Browse Birthday Wishes</span>
-                                            </Link>
-                                        </div>
-                                    </div>
-                                </footer>
-                            }
-                        />
-                    </ClientOnly>
-                </div>
+            <main className="bgc-main" data-theme={activeTheme}>
+                <ClientOnly fallback={<GiftGateStatic page={clientPage} sealed={sealed} />}>
+                    <BirthdayExperience
+                        page={clientPage}
+                        photos={photos}
+                        audioSlot={activeMusic !== 'off' ? <AudioPlayer track={activeMusic} placement="top-right" /> : null}
+                        shareSlot={<CardFooter page={clientPage} ent={ent} />}
+                    />
+                </ClientOnly>
             </main>
         </>
     );

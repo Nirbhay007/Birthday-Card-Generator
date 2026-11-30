@@ -1,10 +1,54 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Heart, Loader2, Send, Check, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, PenLine, Plus } from 'lucide-react';
+import { track } from '@/lib/track';
+import { celebrate, haptic, prefersReducedMotion } from '@/lib/motion';
+
+/**
+ * GroupWishForm({ pageId, recipientName })
+ *
+ * The contributor's gift tag on /b/[id]/add. Themed entirely with the card's
+ * [data-theme] variables. Limits: name 40, message 300 (the API enforces the
+ * same). POST /api/group-wishes records group_wish_submitted server-side; on
+ * success we dispatch 'bgen:group-wish-added' { wish } so the wall below
+ * updates at once, then celebrate and offer the next steps.
+ */
 
 const EMOJIS = ['🎂', '💜', '🎉', '🥳', '🌟', '😂', '🙌', '💐'];
+const NAME_MAX = 40;
+const MESSAGE_MAX = 300;
+
+const TAG_STYLE = {
+    background: 'var(--card-bg, #fff)',
+    border: 'var(--card-border, 1px solid rgba(0,0,0,0.08))',
+    color: 'var(--text-primary, #1c1917)',
+};
+const MUTED = { color: 'var(--text-secondary, #57534e)' };
+const INVERSE = { background: 'var(--text-primary, #1c1917)', color: 'var(--bg-primary, #fff)' };
+const FIELD_STYLE = {
+    background: 'var(--bg-primary, #fff)',
+    color: 'var(--text-primary, #1c1917)',
+    border: 'var(--card-border, 1px solid rgba(0,0,0,0.14))',
+};
+const FIELD = 'block w-full rounded-xl px-4 text-base outline-none transition-shadow duration-160 placeholder:opacity-60 focus-visible:ring-2 focus-visible:ring-[color:var(--accent-color,#c5401a)] focus-visible:ring-offset-0';
+
+/** The tag's hole and string (decorative). */
+function TagHole() {
+    return (
+        <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2">
+            <svg width="64" height="64" viewBox="0 0 64 64" className="absolute -top-12 left-1/2 -translate-x-1/2" fill="none">
+                <path d="M32 62 C 32 40, 14 34, 20 6" stroke="var(--accent-color, #c5401a)" strokeWidth="1.75" strokeLinecap="round" />
+                <path d="M32 62 C 32 44, 50 36, 44 10" stroke="var(--accent-color, #c5401a)" strokeWidth="1.75" strokeLinecap="round" opacity="0.6" />
+            </svg>
+            <span
+                className="absolute left-1/2 top-4 block h-4 w-4 -translate-x-1/2 rounded-full"
+                style={{ background: 'var(--bg-primary, #faf9f7)', boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.25), 0 0 0 3px var(--accent-color, #c5401a)' }}
+            />
+        </span>
+    );
+}
 
 export default function GroupWishForm({ pageId, recipientName = '' }) {
     const [name, setName] = useState('');
@@ -12,9 +56,41 @@ export default function GroupWishForm({ pageId, recipientName = '' }) {
     const [emoji, setEmoji] = useState('');
     const [status, setStatus] = useState({ phase: 'idle', message: '' });
     const [submitted, setSubmitted] = useState(false);
+    const [origin, setOrigin] = useState('');
+    const tagRef = useRef(null);
+    const doneRef = useRef(null);
+    const messageRef = useRef(null);
+    const focusMessage = useRef(false);
+    const inFlight = useRef(false);
+
+    useEffect(() => {
+        try {
+            // eslint-disable-next-line react-hooks/set-state-in-effect
+            setOrigin(window.location.origin);
+        } catch { }
+    }, []);
+
+    useEffect(() => {
+        if (submitted) {
+            doneRef.current?.focus({ preventScroll: true });
+            // The success tag is shorter than the form: if the submit button
+            // was low on the page, bring the tag's top (and its tick) back into view.
+            const top = tagRef.current?.getBoundingClientRect().top;
+            if (typeof top === 'number' && top < 0) {
+                window.scrollTo({ top: Math.max(0, window.scrollY + top - 56), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+            }
+            celebrate('small', { el: tagRef.current });
+        } else if (focusMessage.current) {
+            focusMessage.current = false;
+            messageRef.current?.focus();
+        }
+    }, [submitted]);
+
+    const saving = status.phase === 'saving';
 
     const submit = async (e) => {
         e.preventDefault();
+        if (saving || inFlight.current) return;
         const cleanName = name.trim();
         const cleanMessage = message.trim();
         if (!cleanName) {
@@ -27,6 +103,7 @@ export default function GroupWishForm({ pageId, recipientName = '' }) {
         }
 
         setStatus({ phase: 'saving', message: 'Adding your wish…' });
+        inFlight.current = true;
         try {
             const res = await fetch('/api/group-wishes', {
                 method: 'POST',
@@ -35,120 +112,201 @@ export default function GroupWishForm({ pageId, recipientName = '' }) {
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data.success) throw new Error(data.error || 'Could not add your wish.');
+            haptic('success');
             setSubmitted(true);
             setStatus({ phase: 'saved', message: 'Your wish is on the wall.' });
-            try { window.dispatchEvent(new CustomEvent('bgen:group-wish-added')); } catch { }
+            try {
+                window.dispatchEvent(new CustomEvent('bgen:group-wish-added', { detail: { wish: data.wish || null } }));
+            } catch { }
         } catch (err) {
             setStatus({ phase: 'error', message: err?.message || 'Could not add your wish. Please try again.' });
+        } finally {
+            inFlight.current = false;
         }
     };
 
+    const addUrl = origin ? `${origin}/b/${pageId}/add` : `/b/${pageId}/add`;
+    const shareText = recipientName ? `Sign ${recipientName}’s birthday card: ${addUrl}` : `Sign the birthday card: ${addUrl}`;
+
     if (submitted) {
         return (
-            <div className="rounded-3xl border border-emerald-200 bg-white p-6 sm:p-8 text-center shadow-lg">
-                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
-                    <Check className="h-7 w-7" aria-hidden="true" />
+            <div ref={tagRef} className="relative mx-auto mt-12 rounded-[28px] px-5 pb-7 pt-14 text-center shadow-[0_24px_48px_-28px_rgba(0,0,0,0.5)] sm:px-8" style={TAG_STYLE}>
+                <TagHole />
+                <span
+                    className="mx-auto grid h-14 w-14 place-items-center rounded-full"
+                    style={{ background: 'var(--accent-color, #c5401a)', color: 'var(--bg-primary, #fff)' }}
+                    aria-hidden="true"
+                >
+                    <Check size={28} strokeWidth={2} />
                 </span>
-                <h2 className="mt-4 text-2xl font-extrabold text-gray-900">Wish added 💜</h2>
-                <p className="mt-1.5 text-sm text-gray-600 leading-relaxed">
-                    {recipientName ? `${recipientName} will see it` : 'They will see it'} on the group card, alongside everyone else&apos;s.
+                <h1
+                    ref={doneRef}
+                    tabIndex={-1}
+                    className="mt-4 text-[1.875rem] font-bold leading-tight outline-none"
+                    style={{ fontFamily: 'var(--font-heading, inherit)' }}
+                >
+                    Your wish is on {recipientName ? `${recipientName}’s` : 'the'} card
+                </h1>
+                <p className="mx-auto mt-2 max-w-sm text-[15px] leading-relaxed" style={MUTED}>
+                    {recipientName ? `${recipientName} will see it` : 'They will see it'} on the card, alongside everyone else&apos;s.
                 </p>
-                <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+
+                <div className="mx-auto mt-6 flex max-w-sm flex-col gap-3">
                     <Link
                         href={`/b/${pageId}`}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-purple-600 hover:bg-purple-700 px-5 py-2.5 text-sm font-extrabold text-white transition-colors"
+                        className="press inline-flex min-h-[52px] items-center justify-center gap-2 rounded-full px-6 text-base font-semibold"
+                        style={INVERSE}
                     >
-                        <Sparkles className="h-4 w-4" aria-hidden="true" /> Open the card
+                        Open the card <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />
                     </Link>
+                    <a
+                        href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="press inline-flex min-h-[52px] items-center justify-center gap-2 rounded-full bg-whatsapp px-6 text-base font-semibold text-ink hover:bg-[#1FBF5B]"
+                    >
+                        Share this link with the group
+                    </a>
                     <button
                         type="button"
                         onClick={() => {
+                            focusMessage.current = true;
                             setSubmitted(false);
                             setMessage('');
                             setEmoji('');
                             setStatus({ phase: 'idle', message: '' });
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white hover:bg-gray-50 px-4 py-2.5 text-xs font-bold text-gray-700 transition-colors cursor-pointer"
+                        className="press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold"
+                        style={{ border: 'var(--card-border, 1px solid rgba(0,0,0,0.14))' }}
                     >
-                        Add another wish
+                        <Plus size={18} strokeWidth={1.75} aria-hidden="true" /> Add another
                     </button>
                 </div>
+
+                <p className="mx-auto mt-7 max-w-sm border-t pt-5 text-[15px]" style={{ ...MUTED, borderColor: 'rgba(127,127,127,0.22)' }}>
+                    Want a card for someone in your life?{' '}
+                    <Link
+                        href="/#create"
+                        onClick={() => track('recipient_create_click', { path: '/b/[id]/add' })}
+                        className="inline-flex min-h-[44px] items-center font-semibold underline underline-offset-4"
+                        style={{ color: 'var(--text-primary, #1c1917)' }}
+                    >
+                        Make one free
+                    </Link>
+                </p>
             </div>
         );
     }
 
     return (
-        <form onSubmit={submit} className="rounded-3xl border border-purple-100 bg-white p-5 sm:p-7 shadow-lg">
-            <div className="text-center">
-                <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-purple-500 to-pink-500 text-white shadow-md">
-                    <Heart className="h-6 w-6" aria-hidden="true" />
-                </span>
-                <h1 className="mt-3 text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-                    Add your wish{recipientName ? ` for ${recipientName}` : ''}
+        <form
+            ref={tagRef}
+            onSubmit={submit}
+            noValidate
+            className="relative mx-auto mt-12 rounded-[28px] px-5 pb-7 pt-14 shadow-[0_24px_48px_-28px_rgba(0,0,0,0.5)] sm:px-8"
+            style={TAG_STYLE}
+            aria-describedby="gw-visibility"
+        >
+            <TagHole />
+            <span aria-hidden="true" className="pointer-events-none absolute inset-2 rounded-[22px] border border-dashed opacity-20" style={{ borderColor: 'currentColor' }} />
+
+            <div className="relative text-center">
+                <h1 style={{ fontFamily: 'var(--font-heading, inherit)' }}>
+                    <span className="block text-sm font-semibold uppercase tracking-[0.16em]" style={MUTED}>
+                        Sign the birthday card for
+                    </span>{' '}
+                    <span className="mt-1 block text-[2.25rem] font-bold leading-tight tracking-[-0.01em] sm:text-[2.75rem]">
+                        {recipientName || 'the birthday star'}
+                    </span>
                 </h1>
-                <p className="mt-1.5 text-sm text-gray-600">
+                <p className="mx-auto mt-2 max-w-sm text-[15px] leading-relaxed" style={MUTED}>
                     Everyone&apos;s messages go on one card. Keep it warm, funny, or both.
                 </p>
             </div>
 
-            <div className="mt-6 space-y-4">
-                <label className="block">
-                    <span className="mb-1.5 block text-xs font-extrabold uppercase tracking-wider text-gray-500">Your name</span>
+            <div className="relative mt-7 space-y-5">
+                <div>
+                    <label htmlFor="gw-name" className="mb-1.5 block text-sm font-semibold" style={MUTED}>
+                        Your name
+                    </label>
                     <input
+                        id="gw-name"
                         type="text"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        maxLength={40}
+                        maxLength={NAME_MAX}
                         placeholder="e.g. Priya from the design team"
                         autoComplete="name"
-                        className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                        enterKeyHint="next"
+                        className={`${FIELD} h-[52px]`}
+                        style={FIELD_STYLE}
                     />
-                </label>
-
-                <label className="block">
-                    <span className="mb-1.5 block text-xs font-extrabold uppercase tracking-wider text-gray-500">Your wish</span>
-                    <textarea
-                        value={message}
-                        onChange={(e) => setMessage(e.target.value)}
-                        maxLength={300}
-                        rows={4}
-                        placeholder={`Happy birthday, ${recipientName || 'friend'}! Wishing you…`}
-                        className="w-full resize-none rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-400"
-                    />
-                    <span className="mt-1 block text-right text-[10px] text-gray-400">{message.length}/300</span>
-                </label>
-
-                <div>
-                    <span className="mb-1.5 block text-xs font-extrabold uppercase tracking-wider text-gray-500">Add a mood (optional)</span>
-                    <div className="flex flex-wrap gap-1.5">
-                        {EMOJIS.map((value) => (
-                            <button
-                                key={value}
-                                type="button"
-                                onClick={() => setEmoji((current) => (current === value ? '' : value))}
-                                aria-pressed={emoji === value}
-                                aria-label={`Add ${value}`}
-                                className={`h-9 w-9 rounded-xl border text-lg transition-all cursor-pointer ${emoji === value ? 'border-purple-400 bg-purple-50 scale-105' : 'border-gray-200 bg-white hover:bg-gray-50'}`}
-                            >
-                                {value}
-                            </button>
-                        ))}
-                    </div>
                 </div>
 
-                {status.phase === 'error' && (
-                    <p className="text-xs font-semibold text-rose-600">{status.message}</p>
-                )}
+                <div>
+                    <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                        <label htmlFor="gw-message" className="block text-sm font-semibold" style={MUTED}>
+                            Your wish
+                        </label>
+                        <span className="text-xs tabular-nums" style={MUTED} aria-live="polite">
+                            {message.length}/{MESSAGE_MAX}
+                        </span>
+                    </div>
+                    <textarea
+                        id="gw-message"
+                        ref={messageRef}
+                        value={message}
+                        onChange={(e) => setMessage(e.target.value)}
+                        maxLength={MESSAGE_MAX}
+                        rows={4}
+                        placeholder={`Happy birthday, ${recipientName || 'friend'}! Wishing you…`}
+                        className={`${FIELD} min-h-[128px] resize-none py-3 leading-relaxed`}
+                        style={FIELD_STYLE}
+                    />
+                </div>
+
+                <fieldset>
+                    <legend className="mb-2 block text-sm font-semibold" style={MUTED}>Add a mood (optional)</legend>
+                    <div className="flex flex-wrap gap-2">
+                        {EMOJIS.map((value) => {
+                            const on = emoji === value;
+                            return (
+                                <button
+                                    key={value}
+                                    type="button"
+                                    onClick={() => setEmoji((current) => (current === value ? '' : value))}
+                                    aria-pressed={on}
+                                    aria-label={`Add ${value}`}
+                                    className="press grid h-11 w-11 place-items-center rounded-xl text-xl"
+                                    style={{
+                                        border: on ? '2px solid var(--accent-color, #c5401a)' : 'var(--card-border, 1px solid rgba(0,0,0,0.12))',
+                                        background: on ? 'var(--bg-secondary, #f3efe9)' : 'transparent',
+                                    }}
+                                >
+                                    {value}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </fieldset>
+
+                {status.phase === 'error' ? (
+                    <p role="alert" className="rounded-xl px-3 py-2 text-sm font-semibold" style={{ background: 'rgba(180,35,24,0.1)', color: 'var(--text-primary, #1c1917)' }}>
+                        {status.message}
+                    </p>
+                ) : null}
 
                 <button
                     type="submit"
-                    disabled={status.phase === 'saving'}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 hover:brightness-110 px-4 py-3.5 text-sm font-extrabold text-white shadow-md transition-all disabled:opacity-60 cursor-pointer"
+                    disabled={saving}
+                    aria-busy={saving || undefined}
+                    className="press inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-full px-6 text-base font-semibold disabled:cursor-progress disabled:opacity-80"
+                    style={INVERSE}
                 >
-                    {status.phase === 'saving' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                    {status.phase === 'saving' ? 'Adding your wish…' : 'Add my wish'}
+                    <PenLine size={18} strokeWidth={1.75} aria-hidden="true" />
+                    {saving ? 'Adding your wish…' : 'Add my wish'}
                 </button>
-                <p className="text-center text-[10.5px] text-gray-400">
+                <p id="gw-visibility" className="text-center text-sm" style={MUTED}>
                     Your name and wish are visible to anyone with the card link.
                 </p>
             </div>

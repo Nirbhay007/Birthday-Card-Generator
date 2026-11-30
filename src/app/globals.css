@@ -108,11 +108,16 @@ a {
 }
 
 /* Phones: a field scrolled into view never parks under the sticky nav/step
-   strip (top) or a sticky action bar (bottom). */
+   strip (top) or a sticky action bar (bottom). The 128px top padding is only
+   for the page that hosts the create flow (sticky nav + step strip); on every
+   other page it would stack on each section's own scroll-mt-* and land
+   anchors ~200px down, so those pages rely on scroll-mt-* alone. */
 @media (max-width: 767px) {
   html {
-    scroll-padding-top: 128px;
     scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+  html:has(#create) {
+    scroll-padding-top: 128px;
   }
 }
 
@@ -223,7 +228,7 @@ a {
 }
 
 :where(.eyebrow, .eyebrow-velvet) {
-  font-size: 0.72rem;
+  font-size: 0.75rem; /* 12px: the type floor (DESIGN.md §5) */
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.16em;
@@ -468,110 +473,6 @@ html[data-tier="low"] .tier-hide {
   }
 }
 
-/* ── Free vs VIP mini card mocks (PostCreationModal) ─────────────────────
-   The ₹49 upgrade is sold visually: two tiny cards side by side, one dull
-   and one alive. Pure CSS on purpose — it renders on any page, instantly. */
-.vipmock {
-  position: relative;
-  width: 88px;
-  aspect-ratio: 3 / 4;
-  border-radius: 14px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: linear-gradient(160deg, #241536, #0c0618);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.vipmock-free { filter: saturate(0.6); }
-.vipmock-vip {
-  border-color: rgba(242, 193, 78, 0.65);
-  box-shadow: 0 10px 30px rgba(242, 193, 78, 0.28);
-}
-.vipmock-vip::before {
-  content: '';
-  position: absolute;
-  inset: -40%;
-  background: conic-gradient(from 0deg, #f2c14e, #fb7185, #a855f7, #38bdf8, #f2c14e);
-  animation: vipmock-spin 4s linear infinite;
-  opacity: 0.55;
-}
-.vipmock-vip::after {
-  content: '';
-  position: absolute;
-  inset: 2px;
-  border-radius: 12px;
-  background: linear-gradient(160deg, rgba(20, 10, 36, 0.94), rgba(8, 3, 16, 0.97));
-}
-.vipmock-aurora {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background:
-    radial-gradient(60% 45% at 30% 20%, rgba(52, 211, 153, 0.4), transparent 70%),
-    radial-gradient(55% 40% at 75% 30%, rgba(168, 85, 247, 0.4), transparent 70%),
-    radial-gradient(60% 50% at 50% 85%, rgba(251, 113, 133, 0.32), transparent 70%);
-  animation: vipmock-breathe 5s ease-in-out infinite alternate;
-}
-.vipmock-inner {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-}
-.vipmock-initial {
-  font-family: var(--font-playfair, Georgia), serif;
-  font-weight: 800;
-  font-size: 26px;
-  color: #cfc4e8;
-}
-.vipmock-initial-vip {
-  color: #f7dc9a;
-  text-shadow: 0 0 18px rgba(242, 193, 78, 0.6);
-}
-.vipmock-crown {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  font-size: 12px;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
-}
-.vipmock-chip {
-  font-size: 8px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #cfc4e8;
-}
-.vipmock-chip-vip {
-  background: linear-gradient(90deg, #f2c14e, #fb7185);
-  color: #241031;
-}
-.vipmock-label {
-  margin-top: 8px;
-  font-size: 10px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  color: #9f94b8;
-}
-.vipmock-label-vip { color: #f7dc9a; }
-@keyframes vipmock-spin {
-  to { transform: rotate(360deg); }
-}
-@keyframes vipmock-breathe {
-  from { opacity: 0.5; }
-  to { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .vipmock-vip::before,
-  .vipmock-aurora { animation: none; }
-}
 /* Keepsake ghost button — the secondary "Share" action must read on BOTH dark
    VIP themes and light free themes (elegant/fun keep the user's chosen theme).
    Color follows the active context: birthday pages expose --text-primary,

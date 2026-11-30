@@ -1,39 +1,66 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Loader2, Mail, Check, X, Send } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CalendarClock, Check, ChevronDown, Lock, Mail, Send, X } from 'lucide-react';
+import FlameSpinner from '@/components/ui/FlameSpinner';
 import { track } from '@/lib/track';
-import { isValidEmail } from '@/lib/utils';
 import { loadBuyerContact } from '@/lib/payments';
+import { cn, isValidEmail } from '@/lib/utils';
 
 /**
- * Scheduled delivery (VIP owner only).
+ * Scheduled delivery (owner only; WP6 never renders it for recipients).
  *
- * Two honest paths, matching the backend:
- *   - recipient email  → we send the card automatically at the chosen time.
- *   - creator email    → we email the creator a ready-to-send WhatsApp link.
- *
+ * Entitled (Premiere+, or legacy VIP rows): two honest paths, matching the backend:
+ *   - recipient email → we send the card automatically at the chosen time.
+ *   - creator email   → we email the creator a ready-to-send WhatsApp link.
  * No WhatsApp provider is connected, so the UI never promises an automatic
- * WhatsApp message. It says exactly which of the two things will happen.
+ * WhatsApp message.
+ *
+ * Not entitled: a locked teaser row, "Deliver at 12:00 AM on {date} · Premiere",
+ * that opens the upgrade sheet (vip:open { plan:'premiere', source:'delivery' }).
+ *
+ * Styled from the card's own [data-theme] variables so it sits inside any look.
  */
 
+// --card-border is a full border shorthand in themes.css; field hairlines mix
+// the theme's text colour (the class border colour is the fallback where
+// color-mix is unsupported, because an invalid inline value is dropped).
+const SURFACE = {
+    background: 'var(--card-bg, rgba(255,255,255,0.86))',
+    color: 'var(--text-primary, #1c1917)',
+    border: 'var(--card-border, 1px solid rgba(28,25,23,0.12))',
+};
+const HAIRLINE = 'color-mix(in srgb, var(--text-primary, #1c1917) 18%, transparent)';
+const FIELD = {
+    background: 'var(--bg-primary, #ffffff)',
+    color: 'var(--text-primary, #1c1917)',
+    borderColor: HAIRLINE,
+};
+const SUB = { color: 'var(--text-secondary, #57534e)' };
+const ACCENT = { color: 'var(--accent-color, #c5401a)' };
+
+function pad(n) {
+    return String(n).padStart(2, '0');
+}
+
+function parseDay(birthdayDate) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(birthdayDate || ''));
+    return m ? { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]) } : null;
+}
+
+/** Midnight on their birthday (the Premiere promise), else tomorrow 9:00 AM. */
 function defaultLocalDateTime(birthdayDate) {
     const now = new Date();
     let target = null;
-    if (birthdayDate) {
-        // The API can hand us a full ISO timestamp; keep only the date part so
-        // appending a local time never produces an Invalid Date.
-        const dateOnly = String(birthdayDate).slice(0, 10);
-        const parsed = new Date(`${dateOnly}T09:00:00`);
-        if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > now.getTime() + 5 * 60 * 1000) {
-            target = parsed;
-        }
+    const day = parseDay(birthdayDate);
+    if (day) {
+        const midnight = new Date(day.y, day.mo - 1, day.d, 0, 0, 0, 0);
+        if (midnight.getTime() > now.getTime() + 5 * 60 * 1000) target = midnight;
     }
     if (!target) {
         target = new Date(now.getTime() + 24 * 60 * 60 * 1000);
         target.setHours(9, 0, 0, 0);
     }
-    const pad = (n) => String(n).padStart(2, '0');
     return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
 }
 
@@ -46,46 +73,143 @@ function formatSchedule(value) {
     }
 }
 
-export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, defaultCreatorEmail = '' }) {
-    const [open, setOpen] = useState(false);
+function shortDay(birthdayDate) {
+    const day = parseDay(birthdayDate);
+    if (!day) return '';
+    try {
+        // Non-breaking: "Dec 2" never splits across lines.
+        return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(new Date(day.y, day.mo - 1, day.d)).replace(/ /g, '\u00a0');
+    } catch {
+        return `${day.d}/${day.mo}`;
+    }
+}
+
+function readToken(pageId) {
+    try { return localStorage.getItem(`bgen_edit_token_${pageId}`) || ''; } catch { return ''; }
+}
+
+/** True while 12:00 AM on their birthday is still ahead (never promise a past midnight). */
+function midnightAhead(birthdayDate) {
+    const day = parseDay(birthdayDate);
+    if (!day) return false;
+    return new Date(day.y, day.mo - 1, day.d, 0, 0, 0, 0).getTime() > Date.now() + 5 * 60 * 1000;
+}
+
+function LockedTeaser({ pageId, birthdayDate }) {
+    const known = !!parseDay(birthdayDate);
+    const day = midnightAhead(birthdayDate) ? shortDay(birthdayDate) : '';
+    // Known date whose midnight has passed: no 12:00 AM promise, just the feature.
+    const title = day
+        ? `Deliver at 12:00 AM on ${day}`
+        : known ? 'Schedule the delivery' : 'Deliver at 12:00 AM on their birthday';
+    const open = () => {
+        track('delivery_teaser_click', { path: '/b/[id]#premiere' });
+        try {
+            window.dispatchEvent(new CustomEvent('vip:open', { detail: { plan: 'premiere', source: 'delivery' } }));
+        } catch { }
+    };
+    return (
+        <section className="mb-14 px-4" aria-label="Scheduled delivery" data-page={pageId}>
+            <button
+                type="button"
+                onClick={open}
+                className="press mx-auto flex w-full max-w-xl items-center gap-3 rounded-2xl p-4 text-left shadow-soft"
+                style={SURFACE}
+            >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gold-600/40 bg-gold-soft text-gold-800">
+                    <Lock size={18} strokeWidth={1.75} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold leading-snug">
+                        {title}
+                        <span className="font-normal" style={SUB}> · Premiere</span>
+                    </span>
+                    <span className="mt-0.5 block text-sm leading-snug" style={SUB}>
+                        {day || !known
+                            ? <>We send it the minute their birthday starts, so you don&apos;t have to stay up.</>
+                            : 'Pick the exact moment it lands in their inbox.'}
+                    </span>
+                </span>
+                <ChevronDown size={18} strokeWidth={1.75} aria-hidden="true" className="-rotate-90 shrink-0" style={SUB} />
+            </button>
+        </section>
+    );
+}
+
+/**
+ * DeliveryScheduler({ pageId, entitled, plan, birthdayDate, defaultCreatorEmail = '', autoOpen = false })
+ * The legacy `isVip` prop is still accepted: entitled = entitled ?? isVip.
+ */
+export default function DeliveryScheduler({
+    pageId,
+    entitled,
+    isVip,
+    plan = null,
+    birthdayDate = null,
+    defaultCreatorEmail = '',
+    autoOpen = false,
+}) {
+    const allowed = entitled ?? isVip ?? false;
+    const [needsPremiere, setNeedsPremiere] = useState(false);
+    const markNeedsPremiere = useCallback(() => setNeedsPremiere(true), []);
+
+    if (!pageId) return null;
+    if (!allowed || needsPremiere) return <LockedTeaser pageId={pageId} birthdayDate={birthdayDate} />;
+    return (
+        <Scheduler
+            pageId={pageId}
+            birthdayDate={birthdayDate}
+            defaultCreatorEmail={defaultCreatorEmail}
+            autoOpen={autoOpen}
+            onNeedsPremiere={markNeedsPremiere}
+        />
+    );
+}
+
+function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeedsPremiere }) {
+    const [open, setOpen] = useState(!!autoOpen);
     const [loading, setLoading] = useState(false);
     const [delivery, setDelivery] = useState(null);
     const [scheduledAt, setScheduledAt] = useState(() => defaultLocalDateTime(birthdayDate));
     const [recipientEmail, setRecipientEmail] = useState('');
-    const [creatorEmail, setCreatorEmail] = useState(defaultCreatorEmail || '');
+    const [creatorEmail, setCreatorEmail] = useState(() => {
+        if (defaultCreatorEmail) return defaultCreatorEmail;
+        try { return loadBuyerContact().email || ''; } catch { return ''; }
+    });
     const [status, setStatus] = useState({ phase: 'idle', message: '' });
+    const rootRef = useRef(null);
+    const panelId = useId();
+    const whenId = useId();
+    const toId = useId();
+    const ccId = useId();
 
     const timezone = useMemo(() => {
         try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'; } catch { return 'Asia/Kolkata'; }
     }, []);
 
-    const editToken = () => {
-        try { return localStorage.getItem(`bgen_edit_token_${pageId}`) || ''; } catch { return ''; }
-    };
-
-    // Prefill the creator's email from the same browser-local receipt details
-    // used by checkout, so the WhatsApp-assist path is one tap away.
+    // ?schedule=1: bring it into view, already expanded.
     useEffect(() => {
-        if (defaultCreatorEmail) return;
-        try {
-            const saved = loadBuyerContact();
-            if (saved.email) {
-                // eslint-disable-next-line react-hooks/set-state-in-effect
-                setCreatorEmail((current) => current || saved.email);
-            }
-        } catch { }
-    }, [defaultCreatorEmail]);
+        if (!autoOpen) return undefined;
+        const t = setTimeout(() => {
+            const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            rootRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+        }, 350);
+        return () => clearTimeout(t);
+    }, [autoOpen]);
 
     useEffect(() => {
-        if (!isVip || !pageId) return;
+        const token = readToken(pageId);
+        if (!token) return undefined;
         let alive = true;
-        const token = editToken();
-        if (!token) return;
         fetch(`/api/delivery?pageId=${encodeURIComponent(pageId)}&token=${encodeURIComponent(token)}`)
-            .then((r) => r.json())
-            .then((data) => {
-                if (!alive || !data?.success) return;
-                if (data.delivery && data.delivery.status !== 'cancelled') {
+            .then(async (r) => {
+                const data = await r.json().catch(() => ({}));
+                if (!alive) return;
+                if (r.status === 402 && data?.code === 'needs_premiere') {
+                    onNeedsPremiere?.();
+                    return;
+                }
+                if (data?.success && data.delivery && data.delivery.status !== 'cancelled') {
                     setDelivery(data.delivery);
                     setRecipientEmail(data.delivery.recipientEmail || '');
                     setCreatorEmail(data.delivery.creatorEmail || '');
@@ -93,13 +217,10 @@ export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, 
             })
             .catch(() => { });
         return () => { alive = false; };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isVip, pageId]);
-
-    if (!isVip) return null;
+    }, [pageId, onNeedsPremiere]);
 
     const save = async () => {
-        const token = editToken();
+        const token = readToken(pageId);
         if (!token) {
             setStatus({ phase: 'error', message: 'Open this card from the browser where you created it to schedule delivery.' });
             return;
@@ -119,7 +240,7 @@ export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, 
             return;
         }
         if (!to && !cc) {
-            setStatus({ phase: 'error', message: 'Add the recipient email for automatic delivery, or your own email for a send reminder.' });
+            setStatus({ phase: 'error', message: 'Add their email for automatic delivery, or your own for a send reminder.' });
             return;
         }
 
@@ -139,6 +260,10 @@ export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, 
                 }),
             });
             const data = await res.json().catch(() => ({}));
+            if (res.status === 402 && data?.code === 'needs_premiere') {
+                onNeedsPremiere?.();
+                return;
+            }
             if (!res.ok || !data.success) throw new Error(data.error || 'Could not save the schedule.');
             setDelivery(data.delivery);
             setStatus({
@@ -147,7 +272,7 @@ export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, 
                     ? `Scheduled. We'll email the card to ${to} within 5 minutes of the chosen time.`
                     : `Scheduled. We'll email you a ready-to-send WhatsApp link within 5 minutes of the chosen time.`,
             });
-            track('delivery_scheduled');
+            track('delivery_scheduled', { path: '/b/[id]' });
         } catch (err) {
             setStatus({ phase: 'error', message: err?.message || 'Could not save the schedule.' });
         } finally {
@@ -156,7 +281,7 @@ export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, 
     };
 
     const cancel = async () => {
-        const token = editToken();
+        const token = readToken(pageId);
         if (!token) return;
         setLoading(true);
         try {
@@ -167,7 +292,7 @@ export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, 
             if (!res.ok || !data.success) throw new Error(data.error || 'Could not cancel the schedule.');
             setDelivery(null);
             setStatus({ phase: 'saved', message: 'Scheduled delivery cancelled.' });
-            track('delivery_cancelled');
+            track('delivery_cancelled', { path: '/b/[id]' });
         } catch (err) {
             setStatus({ phase: 'error', message: err?.message || 'Could not cancel the schedule.' });
         } finally {
@@ -175,128 +300,139 @@ export default function DeliveryScheduler({ pageId, isVip, birthdayDate = null, 
         }
     };
 
-    const active = delivery && delivery.status !== 'cancelled';
+    const active = delivery && delivery.status !== 'cancelled' ? delivery : null;
+    const fieldClass = 'h-[52px] w-full rounded-xl border border-[rgba(127,127,127,0.35)] px-4 text-base focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2';
 
     return (
-        <section className="mb-14" aria-label="Scheduled delivery">
-            <div className="mx-auto max-w-xl rounded-2xl border border-purple-200 bg-white/80 backdrop-blur-sm p-4 sm:p-5 shadow-sm">
+        <section ref={rootRef} className="mb-14 scroll-mt-24 px-4" aria-label="Scheduled delivery">
+            <div className="mx-auto max-w-xl rounded-2xl p-4 shadow-soft sm:p-5" style={SURFACE}>
                 <button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
-                    className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+                    className="press flex min-h-[48px] w-full items-center justify-between gap-3 text-left"
                     aria-expanded={open}
+                    aria-controls={panelId}
                 >
-                    <span className="flex items-center gap-2.5">
-                        <span className="w-9 h-9 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
-                            <CalendarClock className="w-4 h-4" aria-hidden="true" />
+                    <span className="flex items-center gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[rgba(127,127,127,0.35)]" style={{ ...ACCENT, borderColor: HAIRLINE }}>
+                            <CalendarClock size={18} strokeWidth={1.75} aria-hidden="true" />
                         </span>
                         <span>
-                            <span className="block text-sm font-extrabold text-gray-900">Schedule the delivery</span>
-                            <span className="block text-[11px] text-gray-500 mt-0.5">
+                            <span className="block text-[15px] font-semibold">Schedule the delivery</span>
+                            <span className="mt-0.5 block text-sm leading-snug" style={SUB}>
                                 {active
                                     ? `Set for ${formatSchedule(active.scheduledAt)}`
                                     : 'Send it at the right moment, even if you are busy.'}
                             </span>
                         </span>
                     </span>
-                    <span className="text-[11px] font-bold text-purple-700">{open ? 'Close' : active ? 'Edit' : 'Set up'}</span>
+                    <span className="flex shrink-0 items-center gap-1 text-sm font-semibold" style={ACCENT}>
+                        {open ? 'Hide' : active ? 'Edit' : 'Set up'}
+                        <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" className={cn('transition-transform duration-240 ease-expo motion-reduce:transition-none', open && 'rotate-180')} />
+                    </span>
                 </button>
 
-                {open && (
-                    <div className="mt-4 space-y-3">
-                        {active && (
-                            <div className="rounded-xl bg-purple-50 border border-purple-200 px-3 py-2.5 text-[11px] text-purple-900 flex items-start gap-2">
-                                <Check className="w-3.5 h-3.5 text-purple-700 shrink-0 mt-0.5" />
+                {open ? (
+                    <div id={panelId} className="mt-4 flex flex-col gap-4">
+                        {active ? (
+                            <p className="flex items-start gap-2 rounded-xl border border-[rgba(127,127,127,0.35)] px-3.5 py-3 text-sm" style={FIELD}>
+                                <Check size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" style={ACCENT} />
                                 <span>
-                                    <strong>{formatSchedule(active.scheduledAt)}</strong>
-                                    {active.recipientEmail
-                                        ? ` · email to ${active.recipientEmail}`
-                                        : ' · WhatsApp reminder to you'}
+                                    <span className="font-semibold">{formatSchedule(active.scheduledAt)}</span>
+                                    {active.recipientEmail ? ` · email to ${active.recipientEmail}` : ' · WhatsApp reminder to you'}
                                     {active.status === 'sent' ? ' · sent' : ''}
                                 </span>
-                            </div>
-                        )}
+                            </p>
+                        ) : null}
 
-                        <label className="block">
-                            <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">Delivery time</span>
+                        <div className="flex flex-col gap-1.5">
+                            <label htmlFor={whenId} className="text-sm font-semibold">Delivery time</label>
                             <input
+                                id={whenId}
                                 type="datetime-local"
                                 value={scheduledAt}
                                 onChange={(e) => setScheduledAt(e.target.value)}
-                                className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                                className={fieldClass}
+                                style={FIELD}
                             />
-                            <span className="block text-[10px] text-gray-400 mt-1">
-                                Times are in {timezone}. Cards go out on our next delivery sweep — within 5 minutes of this time.
+                            <span className="text-sm leading-snug" style={SUB}>
+                                Times are in {timezone}. Cards go out within 5 minutes of this time.
                             </span>
-                        </label>
+                        </div>
 
-                        <label className="block">
-                            <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">
-                                Recipient email <span className="normal-case font-normal text-gray-400">(best — sends automatically)</span>
-                            </span>
+                        <div className="flex flex-col gap-1.5">
+                            <label htmlFor={toId} className="text-sm font-semibold">
+                                Their email <span className="font-normal" style={SUB}>(best: it sends itself)</span>
+                            </label>
                             <input
+                                id={toId}
                                 type="email"
                                 inputMode="email"
                                 autoComplete="off"
                                 placeholder="their@email.com"
                                 value={recipientEmail}
                                 onChange={(e) => setRecipientEmail(e.target.value)}
-                                className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                                className={fieldClass}
+                                style={FIELD}
                             />
-                        </label>
+                        </div>
 
-                        <label className="block">
-                            <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">
-                                Your email <span className="normal-case font-normal text-gray-400">(for a WhatsApp send reminder)</span>
-                            </span>
+                        <div className="flex flex-col gap-1.5">
+                            <label htmlFor={ccId} className="text-sm font-semibold">
+                                Your email <span className="font-normal" style={SUB}>(for a WhatsApp send reminder)</span>
+                            </label>
                             <input
+                                id={ccId}
                                 type="email"
                                 inputMode="email"
                                 autoComplete="email"
                                 placeholder="you@email.com"
                                 value={creatorEmail}
                                 onChange={(e) => setCreatorEmail(e.target.value)}
-                                className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                                className={fieldClass}
+                                style={FIELD}
                             />
-                        </label>
+                        </div>
 
-                        <p className="text-[10.5px] text-gray-500 leading-relaxed flex items-start gap-1.5">
-                            <Mail className="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
-                            <span>
-                                With their email, the card sends itself. Without it, we email you a ready-to-send WhatsApp link — we never message them from an unknown number.
-                            </span>
+                        <p className="flex items-start gap-2 text-sm leading-relaxed" style={SUB}>
+                            <Mail size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0" />
+                            <span>With their email, the card sends itself. Without it, we email you a ready-to-send WhatsApp link. We never message them from an unknown number.</span>
                         </p>
 
-                        {status.phase === 'error' && (
-                            <p className="text-xs font-semibold text-rose-600">{status.message}</p>
-                        )}
-                        {status.phase === 'saved' && (
-                            <p className="text-xs font-semibold text-emerald-700">{status.message}</p>
-                        )}
+                        {status.phase === 'error' ? (
+                            <p role="alert" className="text-sm font-semibold text-danger">{status.message}</p>
+                        ) : null}
+                        {status.phase === 'saved' ? (
+                            <p role="status" className="text-sm font-semibold" style={ACCENT}>{status.message}</p>
+                        ) : null}
 
-                        <div className="flex items-center gap-2 flex-wrap">
+                        <div className="flex flex-wrap items-center gap-2">
                             <button
                                 type="button"
                                 onClick={save}
                                 disabled={loading}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-2.5 text-xs font-extrabold transition-colors disabled:opacity-60 cursor-pointer"
+                                aria-busy={loading || undefined}
+                                className="press inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-[15px] font-semibold disabled:opacity-60"
+                                style={{ background: 'var(--text-primary, #1c1917)', color: 'var(--bg-primary, #ffffff)' }}
                             >
-                                {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                                {loading ? <FlameSpinner size={16} tone="ink" className="!text-current" /> : <Send size={16} strokeWidth={1.75} aria-hidden="true" />}
                                 {active ? 'Update schedule' : 'Schedule delivery'}
                             </button>
-                            {active && (
+                            {active ? (
                                 <button
                                     type="button"
                                     onClick={cancel}
                                     disabled={loading}
-                                    className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 px-3 py-2.5 text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
+                                    className="press inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[rgba(127,127,127,0.35)] px-4 text-[15px] font-semibold disabled:opacity-60"
+                                    style={FIELD}
                                 >
-                                    <X className="w-3.5 h-3.5" /> Cancel
+                                    <X size={16} strokeWidth={1.75} aria-hidden="true" />
+                                    Cancel delivery
                                 </button>
-                            )}
+                            ) : null}
                         </div>
                     </div>
-                )}
+                ) : null}
             </div>
         </section>
     );

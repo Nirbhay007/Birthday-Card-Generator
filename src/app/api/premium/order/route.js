@@ -1,33 +1,34 @@
 import { NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/clientIp';
 import prisma from '@/lib/prisma';
+import { sendEmailAlert } from '@/lib/alerts';
+import { PLAN_RANK, TIERS, isTierId, serverAmount } from '@/lib/pricing';
+import { getPlan } from '@/lib/entitlements';
 import { pollTokenFor } from '@/lib/premiumTokens';
 import { resolveRazorpayKeys } from '@/lib/razorpayKeys';
+import { cleanPageId, createRazorpayOrder, normalizeBoundTo } from '@/lib/razorpayOrders';
 
 /**
- * POST /api/premium/order { region: 'IN' | 'INTL' }
+ * POST /api/premium/order
+ *   { region: 'IN'|'INTL', tier: 'card_vip'|'card_premiere'|'group_card'|'universe',
+ *     pageId?, snapshotUrl?, buyerContact?, boundTo? }
  *
- * Creates a Razorpay order server-side. The price is fixed HERE — the client
- * never decides the amount. Returns { orderId, amount, currency, keyId } for
- * Razorpay Checkout, or 503 { testMode: true } when keys are missing.
+ * Creates a Razorpay order server-side. The amount is decided HERE, from
+ * src/lib/pricing.js and the card's current plan in the database ("you only
+ * pay the difference"). The client never decides the amount.
+ *
+ * 200 { success, orderId, amount, currency, keyId, pollToken, tier, fromPlan }
+ *     amount is the charged minor units (the difference for an upgrade)
+ * 400 { success:false, code:'already_included', error }   card already has this plan or higher
+ * 400 { success:false, error }                             premiere/group without a pageId
+ * 404 { success:false, error:'Card not found' }            unknown pageId
+ * 503 { success:false, testMode:true, error }              keys missing (checked before the body)
  */
 
-const PRICES = {
-    card_vip: {
-        IN: { amount: 4900, currency: 'INR' }, // ₹49
-        INTL: { amount: 100, currency: 'USD' }, // $1
-    },
-    universe: {
-        IN: { amount: 9900, currency: 'INR' }, // ₹99
-        INTL: { amount: 100, currency: 'USD' }, // $1
-    },
-    group_card: {
-        IN: { amount: 9900, currency: 'INR' }, // ₹99
-        INTL: { amount: 200, currency: 'USD' }, // $2
-    },
+const REQUIRES_PAGE_COPY = {
+    group_card: 'Create the card first, then turn it into a group card.',
+    card_premiere: 'Create the card first, then upgrade it.',
 };
-
-const TIERS = new Set(['card_vip', 'universe', 'group_card']);
 
 // Best-effort per-IP throttle (mirrors the other counter routes).
 const WINDOW_MS = 60_000;
@@ -58,66 +59,18 @@ function cleanBuyerContact(value) {
     return clean || null;
 }
 
-/**
- * Call Razorpay's Orders API directly via native fetch instead of the axios-based
- * Node SDK (whose error normalizer throws TypeError on undefined err.response in
- * Cloudflare Workers). Retries once on transient network or 5xx errors.
- */
-async function createRazorpayOrder({ keyId, secret, payload }) {
-    const auth = Buffer.from(`${keyId}:${secret}`).toString('base64');
-    let lastError;
-
-    for (let attempt = 1; attempt <= 2; attempt++) {
-        try {
-            const response = await fetch('https://api.razorpay.com/v1/orders', {
-                method: 'POST',
-                headers: {
-                    Authorization: `Basic ${auth}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(payload),
-                signal: AbortSignal.timeout(10000),
-            });
-
-            const raw = await response.text();
-            let data = null;
-            try {
-                data = raw ? JSON.parse(raw) : null;
-            } catch {
-                data = null;
-            }
-
-            if (response.ok && data?.id) {
-                return data;
-            }
-
-            const err = new Error(data?.error?.description || raw.slice(0, 300) || `HTTP ${response.status}`);
-            err.statusCode = response.status;
-            err.code = data?.error?.code || null;
-
-            if (response.status >= 500 && attempt < 2) {
-                lastError = err;
-                await new Promise((resolve) => setTimeout(resolve, 200));
-                continue;
-            }
-            throw err;
-        } catch (err) {
-            lastError = err;
-            const status = err?.statusCode;
-            const retryable = !status || status >= 500;
-            if (!retryable || attempt >= 2) {
-                throw err;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 200));
-        }
-    }
-
-    throw lastError;
-}
-
 export async function POST(request) {
     const { keyId, secret } = resolveRazorpayKeys();
     if (!keyId || !secret) {
+        // In production this means every checkout is broken. Tell the owner
+        // (alerts are throttled to one per 10 minutes per title).
+        if (process.env.NODE_ENV === 'production') {
+            sendEmailAlert({
+                title: 'Checkout is offline: Razorpay keys missing',
+                message: 'POST /api/premium/order answered 503 testMode because RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set. No one can pay until they are.',
+                level: 'critical',
+            }).catch(() => { });
+        }
         return NextResponse.json(
             { success: false, testMode: true, error: 'Live payments are not connected yet (missing RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).' },
             { status: 503 }
@@ -127,23 +80,53 @@ export async function POST(request) {
     try {
         const body = await request.json().catch(() => ({}));
         const region = body?.region === 'INTL' ? 'INTL' : 'IN';
-        const tier = TIERS.has(body?.tier) ? body.tier : 'universe';
-        const pageId = typeof body?.pageId === 'string' && body.pageId.trim() ? body.pageId.trim().slice(0, 60) : null;
+        const tier = isTierId(body?.tier) ? body.tier : 'universe';
+        const pageId = cleanPageId(body?.pageId);
         const snapshotUrl = typeof body?.snapshotUrl === 'string' && body.snapshotUrl.trim() ? body.snapshotUrl.trim().slice(0, 2000) : null;
         const buyerContact = cleanBuyerContact(body?.buyerContact);
+        // Universe magic links are bound to the recipient they were bought for.
+        const boundTo = tier === 'universe' ? normalizeBoundTo(body?.boundTo) : null;
+        const cardTier = !!TIERS[tier].plan;
 
-        // A group card is always attached to a card; without one there is
-        // nothing to share with contributors.
-        if (tier === 'group_card' && !pageId) {
-            return NextResponse.json({ success: false, error: 'Create the card first, then turn it into a group card.' }, { status: 400 });
+        // Premiere and group upgrades are always attached to an existing card.
+        // card_vip without a pageId stays allowed (legacy flow).
+        if (TIERS[tier].requiresPage && !pageId) {
+            return NextResponse.json(
+                { success: false, error: REQUIRES_PAGE_COPY[tier] || 'Create the card first, then upgrade it.' },
+                { status: 400 }
+            );
         }
-
-        const { amount, currency } = (PRICES[tier] || PRICES.universe)[region];
 
         const ip = getClientIp(request);
         if (ip && throttled(ip)) {
             return NextResponse.json({ success: false, error: 'Slow down' }, { status: 429 });
         }
+
+        // Price: the full tier price, or the difference from the card's
+        // current plan (same region on both sides).
+        let fromPlan = null;
+        let quote;
+        if (cardTier && pageId) {
+            const page = await prisma.birthdayPage.findUnique({
+                where: { id: pageId },
+                select: { plan: true, isVip: true, isVipPro: true, isGroup: true },
+            });
+            if (!page) {
+                return NextResponse.json({ success: false, error: 'Card not found' }, { status: 404 });
+            }
+            const currentPlan = getPlan(page);
+            quote = serverAmount(tier, region, currentPlan);
+            if (quote.included) {
+                return NextResponse.json(
+                    { success: false, code: 'already_included', error: 'Already included in this card’s plan.' },
+                    { status: 400 }
+                );
+            }
+            fromPlan = PLAN_RANK[currentPlan] > 0 ? currentPlan : null;
+        } else {
+            quote = serverAmount(tier, region);
+        }
+        const { amount, currency } = quote;
 
         const order = await createRazorpayOrder({
             keyId,
@@ -153,19 +136,31 @@ export async function POST(request) {
                 currency,
                 receipt: `prem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
                 notes: {
-                    product: tier === 'card_vip'
-                        ? 'birthday-vip-card'
-                        : tier === 'group_card' ? 'birthday-group-card' : 'birthday-premium-universe',
+                    product: TIERS[tier].notesProduct,
                     region,
                     ...(pageId ? { pageId } : {}),
+                    ...(fromPlan ? { fromPlan } : {}),
                 },
             },
         });
 
-        // Best-effort receipt (never blocks checkout if the table is missing)
+        // Best-effort receipt (never blocks checkout if the table is missing).
+        // The amount stored is what Razorpay will charge: the difference for
+        // an upgrade. pageId binds the grant to this card (verify ignores any
+        // other pageId the client sends later).
         try {
             await prisma.premiumOrder.create({
-                data: { orderId: order.id, amount, currency, status: 'created', pageId, tier, snapshotUrl, buyerContact },
+                data: {
+                    orderId: order.id,
+                    amount,
+                    currency,
+                    status: 'created',
+                    pageId,
+                    tier,
+                    snapshotUrl,
+                    buyerContact,
+                    ...(boundTo ? { boundTo } : {}),
+                },
             });
         } catch (dbError) {
             console.error('PremiumOrder create failed (pending migration?):', dbError?.message || dbError);
@@ -176,8 +171,10 @@ export async function POST(request) {
             orderId: order.id,
             amount,
             currency,
-            keyId: keyId,
-            pollToken: pollTokenFor(order.id),
+            keyId,
+            pollToken: pollTokenFor(order.id, secret),
+            tier,
+            fromPlan,
         });
     } catch (error) {
         const desc = error?.error?.description || error?.message || String(error);
@@ -188,6 +185,11 @@ export async function POST(request) {
         // typo, or pasted with whitespace). Say so plainly — generic 502s
         // waste everyone's evening.
         if (status === 401 || /authentication|unauthori[sz]ed/i.test(String(desc))) {
+            sendEmailAlert({
+                title: 'Razorpay rejected our API keys',
+                message: `POST /api/premium/order got ${status} from Razorpay: ${String(desc).slice(0, 200)}. Check that RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are a matching live pair.`,
+                level: 'critical',
+            }).catch(() => { });
             return NextResponse.json(
                 { success: false, error: 'Payment gateway rejected our keys. The owner has been notified — please try again in a bit.' },
                 { status: 502 }

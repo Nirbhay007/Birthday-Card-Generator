@@ -13,6 +13,12 @@ import prisma from '@/lib/prisma';
  * 3. Per-IP rate limit (best-effort in-memory; mirrors the create route's
  *    budget approach for direct API spam).
  * 4. Fail-open: counter failures never break the celebration page.
+ *
+ * Open receipt (Premiere, owner-only via GET /api/birthday/[id]):
+ *   - the first counted view (not a duplicate, not a preview) stamps
+ *     firstViewedAt once;
+ *   - type 'candle' stamps candleBlownAt once, deduped per browser with the
+ *     cookie bgen-c-<id> → { success, duplicate }.
  */
 
 const WINDOW_MS = 60_000;
@@ -110,7 +116,8 @@ export async function POST(request, { params }) {
                 source: cleanSource(body.source),
                 sessionId: cleanSessionId(body.sessionId),
             };
-        } else {
+        } else if (type !== 'candle') {
+            // 'candle' carries no counter: it only stamps candleBlownAt below.
             return NextResponse.json({ success: false, error: 'Unknown reaction type' }, { status: 400 });
         }
 
@@ -127,10 +134,32 @@ export async function POST(request, { params }) {
         const jar = await cookies();
         // Views + loves: one per browser. Shares use the ShareEvent row +
         // session window below instead.
-        const cookieName = type === 'view' ? `bgen-v-${id}` : type === 'love' ? `bgen-l-${id}` : null;
+        const cookieName = type === 'view'
+            ? `bgen-v-${id}`
+            : type === 'love'
+                ? `bgen-l-${id}`
+                : type === 'candle' ? `bgen-c-${id}` : null;
         if (cookieName && jar.get(cookieName)) {
             // Cookie already set — return instantly, skip DB read
             return NextResponse.json({ success: true, duplicate: true });
+        }
+
+        // Candles: one timestamp per card, the first blow wins. Other
+        // browsers blowing later are recorded as duplicates.
+        if (type === 'candle') {
+            const existing = await prisma.birthdayPage.findUnique({ where: { id }, select: { candleBlownAt: true } });
+            if (!existing) return NextResponse.json({ success: false }, { status: 200 });
+            let duplicate = !!existing.candleBlownAt;
+            if (!duplicate) {
+                const stamped = await prisma.birthdayPage.updateMany({
+                    where: { id, candleBlownAt: null },
+                    data: { candleBlownAt: new Date() },
+                });
+                duplicate = stamped.count === 0;
+            }
+            const res = NextResponse.json({ success: true, duplicate });
+            res.cookies.set(cookieName, '1', { httpOnly: true, sameSite: 'lax', maxAge: 31536000, path: '/' });
+            return res;
         }
 
         // Share dedupe: same page + channel + browser session within 6h is
@@ -181,6 +210,13 @@ export async function POST(request, { params }) {
             }
         } else {
             page = await prisma.birthdayPage.update({ where: { id }, data, select: COUNTS });
+        }
+
+        // Open receipt: the first counted view stamps firstViewedAt (once).
+        if (type === 'view') {
+            await prisma.birthdayPage
+                .updateMany({ where: { id, firstViewedAt: null }, data: { firstViewedAt: new Date() } })
+                .catch((err) => console.error('firstViewedAt stamp failed:', err?.message || err));
         }
 
         const res = NextResponse.json({ success: true, ...page });

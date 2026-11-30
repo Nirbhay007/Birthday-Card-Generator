@@ -1,6 +1,8 @@
 import { after } from 'next/server';
+import prisma from '@/lib/prisma';
 import { uploadFileToR2 } from '@/lib/r2';
 import { buildOgPath, normalizeOgInput, ogStorageKey } from '@/lib/og';
+import { getEntitlements, resolveActiveTheme } from '@/lib/entitlements';
 
 /**
  * Pre-render a card's social preview and store it in R2.
@@ -23,11 +25,16 @@ import { buildOgPath, normalizeOgInput, ogStorageKey } from '@/lib/og';
  * imported by the edge-runtime OG route.
  */
 export function warmOgImage(request, page) {
+    // Exactly the path the card page emits (src/app/b/[id]/page.js): the
+    // look the card really opens in, plus the plan frame for paid cards.
+    // Anything else warms a key no unfurl ever asks for.
+    const ent = getEntitlements(page);
     const ogPath = buildOgPath({
         recipientName: page.recipientName,
         age: page.age,
-        theme: page.theme,
+        theme: resolveActiveTheme(page, ent),
         senderName: page.senderName,
+        plan: ent.paid ? ent.plan : undefined,
     });
 
     after(async () => {
@@ -53,4 +60,22 @@ export function warmOgImage(request, page) {
             console.warn('OG pre-render skipped:', error?.message || error);
         }
     });
+}
+
+/**
+ * After a plan change (upgrade grant), the card's preview gains the plan
+ * frame and may switch look. Loads the card and warms its new image.
+ * Never throws.
+ */
+export async function warmOgImageForPage(request, pageId) {
+    if (!pageId) return;
+    try {
+        const page = await prisma.birthdayPage.findUnique({
+            where: { id: String(pageId) },
+            select: { recipientName: true, age: true, theme: true, senderName: true, plan: true, isVip: true, isVipPro: true, isGroup: true },
+        });
+        if (page) warmOgImage(request, page);
+    } catch (error) {
+        console.warn('OG pre-render skipped:', error?.message || error);
+    }
 }

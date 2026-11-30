@@ -2,15 +2,9 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import dynamic from 'next/dynamic';
+import { Check, ChevronDown, FlaskConical, Mail, RotateCcw } from 'lucide-react';
 import {
-    Zap, Loader2, FlaskConical, Globe2, MapPin, Mail, Phone, Images, Film, Link2,
-    ShieldCheck, Check, Lock, Crown, Sparkles, RotateCcw,
-} from 'lucide-react';
-import {
-    detectRegion,
-    getPremiumPrice,
-    PREMIUM_PRICE_INR,
-    PREMIUM_PRICE_INTL,
     createPremiumOrder,
     openRazorpayCheckout,
     verifyPremiumPayment,
@@ -19,14 +13,27 @@ import {
     saveBuyerContact,
     formatBuyerContact,
 } from '@/lib/payments';
+import { TRUST, formatMoney } from '@/lib/pricing';
+import { usePrice } from '@/hooks/usePrice';
 import { track } from '@/lib/track';
-import Reveal from './Reveal';
-import Magnetic from './Magnetic';
+import Button from '@/components/ui/Button';
+import FlameSpinner from '@/components/ui/FlameSpinner';
+import { PriceToggle } from '@/components/ui/Price';
+import TrustRow from '@/components/pricing/TrustRow';
+import SupportCard from './SupportCard';
+
+// The real keepsake, watermarked: loaded on demand, never in the first paint.
+const KeepsakeCard = dynamic(() => import('./KeepsakeCard'), {
+    ssr: false,
+    loading: () => <div className="mx-auto aspect-[4/5] w-full max-w-[260px] rounded-[1.6rem] bg-velvet-3" aria-hidden="true" />,
+});
 
 /** localStorage key for surviving browser-kill during UPI app switch. */
 const PENDING_ORDER_KEY = 'bgen-premium-pending-v1';
+const VIEW_ONCE_KEY = 'bgen-viewonce:paywall_view';
 
-const emptySubscribe = () => () => {};
+const emptySubscribe = () => () => { };
+const I = { strokeWidth: 1.75, 'aria-hidden': true };
 
 function validEmail(value) {
     return !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -37,23 +44,41 @@ function validPhone(value) {
 }
 
 /**
- * One-button checkout. Server creates a tamper-proof order, Razorpay collects
- * UPI/cards/netbanking, server verifies the signature, universe unlocks.
+ * One-button checkout for the Love Letter Universe.
  *
- * The wall sells the outcome visually: free card vs premium card side by side,
- * a keepsake sample, and one honest price. Contact details are inline (not
- * hidden behind an "optional" link) because they are what lets us recover an
- * interrupted UPI checkout — the single biggest leak in the funnel.
+ * Server creates a tamper-proof order (price from pricing.js), Razorpay
+ * collects UPI / cards / netbanking, the server verifies the signature and
+ * mints a magic link bound to the recipient's name. The wall sells with the
+ * truth: their real keepsake (watermarked), what is inside, one price.
+ * No MRP, no "% OFF", no timers.
+ *
+ * UPI recovery is unchanged: pending entry, background poll, 15s grace after
+ * a dismissed modal, mount-time recovery, the ?resume&rt recovery email, and
+ * never inviting a retry when verification outcome is unknown.
  */
-export default function Paywall({ onUnlocked, recipientName = '' }) {
-    // Lazy init keeps SSR deterministic (server TZ → INTL, i.e. $1 for
-    // crawlers); suppressHydrationWarning below lets the client region win.
-    const [region, setRegion] = useState(() => detectRegion());
+export default function Paywall({
+    onUnlocked,
+    recipientName = '',
+    fromName = '',
+    getSnapshotUrl,
+    letterWritten = false,
+    reasonsCount = 0,
+    vowsCount = 0,
+    photosCount = 0,
+    photoUrl = null,
+    dedication = '',
+    occasionLabel = '',
+    keepsakeTheme = 'gold',
+}) {
+    const { region, price: priceFor } = usePrice();
+    const price = priceFor('universe');
     const [status, setStatus] = useState({ phase: 'idle', message: '' });
     const [testMode, setTestMode] = useState(false);
     const [showStickyCta, setShowStickyCta] = useState(false);
+    const [keyboardOpen, setKeyboardOpen] = useState(false);
     const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
     const [contact, setContact] = useState({ name: '', email: '', phone: '' });
+    const [contactOpen, setContactOpen] = useState(false);
     const [contactError, setContactError] = useState('');
     const [resume, setResume] = useState(null);
     const [resumeLoading, setResumeLoading] = useState(false);
@@ -61,11 +86,12 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
     const contactTracked = useRef(false);
     const sectionRef = useRef(null);
     const ctaRef = useRef(null);
-    const price = getPremiumPrice(region);
     const verifying = status.phase === 'verifying';
+    const unknown = status.phase === 'unknown';
+    const busy = verifying || unknown;
     const name = String(recipientName || '').trim();
-    const shortName = name && name.length > 12 ? `${name.slice(0, 10)}…` : name;
-    const who = shortName || 'them';
+    const who = name ? (name.length > 14 ? `${name.slice(0, 12)}…` : name) : 'them';
+    const ctaLabel = `Unlock everything for ${price.label}`;
 
     useEffect(() => {
         const saved = loadBuyerContact();
@@ -74,13 +100,43 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
         if (saved.email || saved.phone) setContact(saved);
     }, []);
 
+    // paywall_open: every mount (continuity with older dashboards).
     useEffect(() => {
         if (opened.current) return;
         opened.current = true;
         track('paywall_open');
     }, []);
 
-    // ---- SIGNED RECOVERY LINK ----
+    // paywall_view: once per session, when 40% of the wall is on screen. The
+    // wall is taller than a phone screen (about 1,800px at 360px wide), so
+    // "40% visible" also counts as the wall filling 40% of the viewport;
+    // a plain 0.4 ratio could never be reached on a 640px-tall phone.
+    useEffect(() => {
+        const el = sectionRef.current;
+        if (!el || typeof IntersectionObserver !== 'function') return undefined;
+        try {
+            if (sessionStorage.getItem(VIEW_ONCE_KEY)) return undefined;
+        } catch { }
+        const io = new IntersectionObserver(
+            ([entry]) => {
+                if (!entry?.isIntersecting) return;
+                const viewH = entry.rootBounds?.height || window.innerHeight || 0;
+                const seen = entry.intersectionRatio >= 0.4 || (viewH > 0 && entry.intersectionRect.height >= viewH * 0.4);
+                if (!seen) return;
+                io.disconnect();
+                try {
+                    if (sessionStorage.getItem(VIEW_ONCE_KEY)) return;
+                    sessionStorage.setItem(VIEW_ONCE_KEY, '1');
+                } catch { }
+                track('paywall_view');
+            },
+            { threshold: [0, 0.1, 0.2, 0.3, 0.4] }
+        );
+        io.observe(el);
+        return () => io.disconnect();
+    }, []);
+
+    // ---- SIGNED RECOVERY LINK (?resume=<orderId>&rt=<pollToken>) ----
     // The abandoned-checkout email links back here with the exact order id and
     // its poll token. We re-open that same order instead of creating a new one.
     const resumeCheckedRef = useRef(false);
@@ -106,10 +162,10 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
             .finally(() => setResumeLoading(false));
     }, []);
 
-    // ---- UPI RECOVERY ----
+    // ---- UPI RECOVERY (mount) ----
     // If the browser died during a UPI app switch, the pending order is still
-    // in localStorage. Poll the server to see if the webhook already confirmed
-    // payment, and auto-unlock if so. Runs only once on mount.
+    // in localStorage. Poll the server: if the webhook already confirmed the
+    // payment, unlock automatically. Runs once on mount.
     const recoveredRef = useRef(false);
     useEffect(() => {
         if (recoveredRef.current) return;
@@ -120,7 +176,7 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
             if (!raw) return;
             let pending;
             try { pending = JSON.parse(raw); } catch { try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { } return; }
-            const { orderId, pollToken, ts } = pending || {};
+            const { orderId, pollToken, ts, snap } = pending || {};
             if (!orderId || !pollToken || Date.now() - (ts || 0) > 10 * 60 * 1000) {
                 try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
                 return;
@@ -130,7 +186,10 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
             if (result?.unlockKey) {
                 try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
                 track('premium_unlock');
-                onUnlocked?.({ testMode: false, unlockKey: result.unlockKey, receiptKept: true });
+                // The page may have reloaded without the giver's edits (or
+                // with other names): hand back the universe as it was paid for,
+                // so the link matches the name the key is bound to.
+                onUnlocked?.({ testMode: false, unlockKey: result.unlockKey, receiptKept: true, snapshotUrl: typeof snap === 'string' ? snap : null });
             } else {
                 try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
                 setStatus({ phase: 'idle', message: '' });
@@ -140,12 +199,12 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
     }, []);
 
     // ---- Sticky mobile CTA ----
-    // The re-offer appears only between "wall is on screen" and "main button
-    // is on screen": never a duplicate button, never a nag after the wall.
+    // Appears only while the wall is on screen and the main button is not:
+    // never a duplicate button in view, never a nag after the wall.
     useEffect(() => {
         const cta = ctaRef.current;
         const section = sectionRef.current;
-        if (!cta || !section || typeof IntersectionObserver === 'undefined') return;
+        if (!cta || !section || typeof IntersectionObserver === 'undefined') return undefined;
         let ctaVisible = false;
         let sectionVisible = false;
         const update = () => setShowStickyCta(sectionVisible && !ctaVisible);
@@ -165,29 +224,56 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
         };
     }, []);
 
-    // Tell the rest of the page (PremiumExperience's floating Watch Cinema
-    // pill) when this bar is on screen, so two CTAs never stack in one corner.
+    // Hide the bottom bar while the on-screen keyboard is open.
+    useEffect(() => {
+        const vv = window.visualViewport;
+        if (!vv) return undefined;
+        const onResize = () => setKeyboardOpen(vv.height < window.innerHeight * 0.75);
+        vv.addEventListener('resize', onResize);
+        return () => vv.removeEventListener('resize', onResize);
+    }, []);
+
+    const stickyVisible = showStickyCta && !keyboardOpen;
+
+    // Tell the rest of the page (the floating film pill) when the bar is up,
+    // so two CTAs never stack in one corner.
     useEffect(() => {
         try {
-            window.dispatchEvent(new CustomEvent('bgen:paywall_sticky', { detail: { visible: showStickyCta } }));
+            window.dispatchEvent(new CustomEvent('bgen:paywall_sticky', { detail: { visible: stickyVisible } }));
         } catch { }
         return () => {
             try {
                 window.dispatchEvent(new CustomEvent('bgen:paywall_sticky', { detail: { visible: false } }));
             } catch { }
         };
-    }, [showStickyCta]);
+    }, [stickyVisible]);
 
     const fail = (message) => setStatus({ phase: 'error', message });
+
+    // Verification outcome unknown (network died after a possible payment):
+    // never invite a retry. Lock the button, point at a human, and keep
+    // polling quietly in case the webhook confirms it.
+    const verifyUnknown = (err, order) => {
+        setStatus({ phase: 'unknown', message: err?.message || 'We could not confirm your payment. Do not pay again.' });
+        if (order?.orderId && order?.pollToken) {
+            pollOrderStatus(order.orderId, { token: order.pollToken, maxAttempts: 20, intervalMs: 3000 })
+                .then((r) => {
+                    if (r?.unlockKey) finishUnlock(r);
+                })
+                .catch(() => { });
+        }
+    };
 
     const validateContact = () => {
         const email = contact.email.trim();
         const phone = contact.phone.trim();
         if (!validEmail(email)) {
+            setContactOpen(true);
             setContactError('That email looks incomplete. Fix it or leave it blank.');
             return null;
         }
         if (!validPhone(phone)) {
+            setContactOpen(true);
             setContactError('That phone number looks incomplete. Fix it or leave it blank.');
             return null;
         }
@@ -200,16 +286,29 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
         return saved;
     };
 
-    const finishUnlock = (receipt) => {
+    function finishUnlock(receipt, snapshotUrl = null) {
         try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
         track('premium_unlock');
-        onUnlocked?.({ testMode: false, unlockKey: receipt?.unlockKey || null, receiptKept: !!receipt?.unlockKey });
+        onUnlocked?.({
+            testMode: false,
+            unlockKey: receipt?.unlockKey || null,
+            receiptKept: !!receipt?.unlockKey,
+            snapshotUrl: typeof snapshotUrl === 'string' ? snapshotUrl : null,
+        });
+    }
+
+    const snapshot = () => {
+        try {
+            return (typeof getSnapshotUrl === 'function' && getSnapshotUrl()) || '';
+        } catch {
+            return '';
+        }
     };
 
     const checkout = async () => {
-        if (verifying) return;
+        if (busy) return;
 
-        // This counts every checkout attempt, including the sticky re-offer.
+        // Counts every checkout attempt, including the sticky re-offer.
         track('paywall_cta_click');
 
         const savedContact = validateContact();
@@ -217,17 +316,20 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
         const buyerContact = formatBuyerContact(savedContact);
 
         setStatus({ phase: 'verifying', message: 'Contacting secure checkout…' });
+        let order = null;
         try {
-            const snapshotUrl = typeof window !== 'undefined' ? window.location.href : '';
-            let order;
+            // The BUILT magic link (all current edits, no key) so the receipt
+            // email carries exactly what the giver made.
+            const snapshotUrl = snapshot() || null;
             try {
-                order = await createPremiumOrder(region, { snapshotUrl, buyerContact });
+                order = await createPremiumOrder(region, { tier: 'universe', snapshotUrl, buyerContact, boundTo: name || null });
             } catch (orderErr) {
                 if (orderErr?.code !== 'TEST_MODE') track('order_create_failed');
                 throw orderErr;
             }
-            // Persist order ID + poll token so we can recover if the browser dies during UPI app switch.
-            try { localStorage.setItem(PENDING_ORDER_KEY, JSON.stringify({ orderId: order.orderId, pollToken: order.pollToken, ts: Date.now() })); } catch { }
+            // Persist order ID + poll token (and the universe being paid for)
+            // so we can recover if the browser dies during the UPI app switch.
+            try { localStorage.setItem(PENDING_ORDER_KEY, JSON.stringify({ orderId: order.orderId, pollToken: order.pollToken, ts: Date.now(), snap: snapshotUrl })); } catch { }
             track('checkout_start', { amount: price.amount });
             setStatus({ phase: 'verifying', message: 'Opening secure checkout…' });
 
@@ -241,6 +343,7 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
                 const resp = await openRazorpayCheckout({
                     order,
                     keyId: order.keyId,
+                    tier: 'universe',
                     region,
                     buyerEmail: savedContact.email,
                     buyerPhone: savedContact.phone,
@@ -257,7 +360,11 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
                 });
                 finishUnlock(receipt);
             } catch (modalErr) {
-                if (callbackOk) { fail(modalErr?.message || 'Verification failed.'); return; }
+                if (callbackOk) {
+                    if (modalErr?.code === 'VERIFY_UNKNOWN') verifyUnknown(modalErr, order);
+                    else fail(modalErr?.message || 'Verification failed.');
+                    return;
+                }
 
                 // A concrete decline (card rejected, 3DS failed, …) means no
                 // money is pending. Show the real reason immediately instead
@@ -268,8 +375,8 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
                     return;
                 }
 
-                // Razorpay modal dismissed — the payment may still have gone through
-                // via UPI. Give the background poll a few more seconds to catch it.
+                // Modal dismissed: the payment may still have gone through
+                // via UPI. Give the background poll a few more seconds.
                 setStatus({ phase: 'verifying', message: 'Checking payment status…' });
                 const pollResult = await Promise.race([
                     poll,
@@ -287,6 +394,8 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
             if (e?.code === 'TEST_MODE') {
                 setTestMode(true);
                 setStatus({ phase: 'idle', message: '' });
+            } else if (e?.code === 'VERIFY_UNKNOWN') {
+                verifyUnknown(e, order);
             } else {
                 fail(e?.message || 'Checkout failed. No money moved.');
             }
@@ -294,9 +403,9 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
     };
 
     // Resume the exact unpaid order from the recovery email. Same Razorpay
-    // order id, same amount — no duplicate order, no double charge.
+    // order id, same amount: no duplicate order, no double charge.
     const resumeCheckout = async () => {
-        if (!resume || verifying) return;
+        if (!resume || busy) return;
         track('paywall_resume_click');
         const savedContact = validateContact();
         if (!savedContact) return;
@@ -309,6 +418,7 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
             const resp = await openRazorpayCheckout({
                 order: resume,
                 keyId: resume.keyId,
+                tier: 'universe',
                 region: resume.currency === 'INR' ? 'IN' : 'INTL',
                 buyerEmail: savedContact.email,
                 buyerPhone: savedContact.phone,
@@ -316,16 +426,23 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
             callbackOk = true;
             abort.abort();
             setStatus({ phase: 'verifying', message: 'Confirming your payment…' });
+            // No snapshotUrl here: the order already holds the universe it was
+            // created for (and the name its link is bound to). This page was
+            // opened from the recovery email without those edits, and sending
+            // it would overwrite the receipt's link with one that cannot open.
             const receipt = await verifyPremiumPayment({
                 provider: 'razorpay',
                 orderId: resp.razorpay_order_id,
                 paymentId: resp.razorpay_payment_id,
                 signature: resp.razorpay_signature,
-                snapshotUrl: typeof window !== 'undefined' ? window.location.href : '',
             });
-            finishUnlock(receipt);
+            finishUnlock(receipt, resume.snapshotUrl);
         } catch (modalErr) {
-            if (callbackOk) { fail(modalErr?.message || 'Verification failed.'); return; }
+            if (callbackOk) {
+                if (modalErr?.code === 'VERIFY_UNKNOWN') verifyUnknown(modalErr, resume);
+                else fail(modalErr?.message || 'Verification failed.');
+                return;
+            }
             if (modalErr?.code && modalErr.code !== 'DISMISSED') {
                 abort.abort();
                 fail(modalErr?.message || 'Payment failed. No money moved.');
@@ -337,8 +454,8 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
                 new Promise((r) => setTimeout(r, 15_000)),
             ]);
             abort.abort();
-            if (pollResult?.unlockKey) finishUnlock(pollResult);
-            else fail('Payment window closed. Your saved checkout is still here — try again anytime.');
+            if (pollResult?.unlockKey) finishUnlock(pollResult, resume.snapshotUrl);
+            else fail('Payment window closed. Your saved checkout is still here. Try again anytime.');
         }
     };
 
@@ -353,292 +470,242 @@ export default function Paywall({ onUnlocked, recipientName = '' }) {
         }
     };
 
-    // The value stack, stated once, plainly. No fake timers, no fake scarcity.
+    // What they get, stated once, plainly, and true (see entitlements).
     const inside = [
-        { icon: Mail, t: 'The letter, in your words', d: 'Plus 6 reasons and 3 promises. The part they screenshot.' },
-        { icon: Images, t: 'The memory album', d: 'Up to 12 photos as instant-film cards that open fullscreen.' },
-        { icon: Film, t: '4-scene cinema + credits', d: 'A film with their name in it, swipeable like a story.' },
-        { icon: Link2, t: 'Magic link + keepsake image', d: 'Opens on any device. A 1080×1350 card they can keep forever.' },
+        { t: 'Your letter, in your words', d: 'The centrepiece. Write it like you talk.', done: letterWritten ? 'Written' : '' },
+        { t: 'Up to 6 reasons and 3 promises', d: 'The part they screenshot.', done: reasonsCount + vowsCount ? `${reasonsCount + vowsCount} added` : '' },
+        { t: 'An album of up to 12 photos', d: 'Instant-film cards that open full screen.', done: photosCount ? `${photosCount} added` : '' },
+        { t: `A short film starring ${who}`, d: 'Four scenes and a candle wish, swipeable like a story.', done: '' },
+        { t: 'A keepsake image to save', d: '1080 × 1350, made for a wallpaper.', done: '' },
+        { t: 'One private link, theirs to keep', d: 'Opens on any phone. No app, no account, no expiry.', done: '' },
     ];
 
+    const contactSummary = [contact.email, contact.phone].filter(Boolean).join(' · ');
+
     return (
-        <section ref={sectionRef} id="prm-paywall" className="prm-act relative px-5 sm:px-8 py-24 sm:py-32" aria-label="Unlock premium">
-            <div className="max-w-xl mx-auto text-center">
-                <Reveal><p className="prm-eyebrow mb-6">✦ The version they screenshot ✦</p></Reveal>
-                <Reveal delay={120}>
-                    <h2 className="prm-serif prm-h-act mb-4">
-                        <span className="block">Make {who === 'them' ? 'their day' : `${name}'s day`}</span>
-                        <span className="block prm-gold-text">impossible to forget.</span>
+        <section ref={sectionRef} id="prm-paywall" className="relative scroll-mt-14 px-5 py-20 sm:px-8 sm:py-28" aria-labelledby="prm-paywall-title">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_40%_at_50%_0%,rgba(255,178,62,0.08),transparent_70%)]" aria-hidden="true" />
+            <div className="relative mx-auto max-w-5xl">
+                <div className="mx-auto max-w-2xl text-center lg:mx-0 lg:max-w-none lg:text-left">
+                    <p className="eyebrow-velvet">The Love Letter Universe</p>
+                    <h2 id="prm-paywall-title" className="mt-3 font-display text-display-l text-velvet-ink">
+                        Give {who} the whole universe
                     </h2>
-                </Reveal>
-                <Reveal delay={200}>
-                    <p className="prm-lead text-sm sm:text-base mb-8">
-                        The free card says happy birthday. The premium one makes them feel like the main
-                        character — a letter, a photo album, a little film, and a keepsake they can keep
-                        forever. One payment, no subscription.
+                    <p className="mx-auto mt-3 max-w-xl text-body-l text-velvet-muted lg:mx-0">
+                        Your letter, your reasons, your photos and a short film, sealed at one private link. Preview everything free. Pay only to unlock.
                     </p>
-                </Reveal>
+                </div>
 
-                {/* Before / after: show the gap, don't describe it. */}
-                <Reveal delay={240}>
-                    <div className="mx-auto mb-10 pt-4 grid max-w-sm grid-cols-2 items-end gap-5" aria-hidden="true">
-                        <div className="text-center flex flex-col items-center">
-                            <div className="vipmock vipmock-free scale-105 origin-bottom">
-                                <div className="vipmock-inner">
-                                    <span className="vipmock-initial">{(name || '♥').trim().charAt(0).toUpperCase() || '♥'}</span>
-                                    <span className="vipmock-chip">Free</span>
-                                </div>
-                            </div>
-                            <p className="vipmock-label mt-3.5">Today&apos;s card</p>
-                        </div>
-                        <div className="text-center flex flex-col items-center">
-                            <div className="vipmock vipmock-vip scale-125 origin-bottom">
-                                <div className="vipmock-aurora" />
-                                <div className="vipmock-inner">
-                                    <span className="vipmock-initial vipmock-initial-vip">{(name || '♥').trim().charAt(0).toUpperCase() || '♥'}</span>
-                                    <span className="vipmock-crown">👑</span>
-                                    <span className="vipmock-chip vipmock-chip-vip">Premium</span>
-                                </div>
-                            </div>
-                            <p className="vipmock-label vipmock-label-vip mt-3.5">With Premium · {price.label}</p>
-                        </div>
-                    </div>
-                </Reveal>
+                <div className="mt-10 grid items-start gap-10 lg:mt-12 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-14">
+                    {/* Their real keepsake, watermarked */}
+                    <figure className="mx-auto w-full max-w-[280px] lg:sticky lg:top-20 lg:max-w-[340px]">
+                        <KeepsakeCard
+                            to={name || 'You'}
+                            from={fromName}
+                            photoUrl={photoUrl}
+                            dedication={dedication}
+                            occasionLabel={occasionLabel}
+                            theme={keepsakeTheme}
+                            unlocked={false}
+                            hideActions
+                        />
+                        <figcaption className="mt-3 text-center text-sm text-velvet-muted">
+                            {name ? `${name}’s keepsake` : 'Their keepsake'}, made from what you wrote. Watermarked until you unlock.
+                        </figcaption>
+                    </figure>
 
-                <Reveal delay={260}>
-                    <div className="prm-locker-card rounded-[1.75rem] p-5 sm:p-9">
-                        {/* Region toggle */}
-                        <div className="inline-flex rounded-full border border-[rgba(242,193,78,0.3)] p-1 mb-7 text-sm font-bold" role="group" aria-label="Billing region">
-                            {[
-                                { id: 'IN', label: `India · ${PREMIUM_PRICE_INR.label}`, icon: MapPin },
-                                { id: 'INTL', label: `Worldwide · ${PREMIUM_PRICE_INTL.label}`, icon: Globe2 },
-                            ].map((r) => (
-                                <button
-                                    key={r.id}
-                                    type="button"
-                                    onClick={() => { setRegion(r.id); setStatus({ phase: 'idle', message: '' }); }}
-                                    aria-pressed={region === r.id}
-                                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full transition-all ${region === r.id ? 'bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031]' : 'text-[#b9aed4] hover:text-white'}`}
-                                >
-                                    <r.icon className="w-4 h-4" aria-hidden="true" /> {r.label}
-                                </button>
+                    <div>
+                        <ul className="divide-y divide-velvet-line rounded-card border border-velvet-line bg-velvet-2/60">
+                            {inside.map((r) => (
+                                <li key={r.t} className="flex items-start gap-3.5 px-4 py-3.5 sm:px-5">
+                                    <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border border-velvet-line bg-velvet-3">
+                                        <Check size={14} {...I} className="text-velvet-ink" />
+                                    </span>
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block text-[15px] font-semibold text-velvet-ink">{r.t}</span>
+                                        <span className="mt-0.5 block text-sm leading-snug text-velvet-muted">{r.d}</span>
+                                    </span>
+                                    {r.done ? (
+                                        <span className="mt-0.5 shrink-0 rounded-full border border-velvet-line px-2.5 py-1 text-xs font-medium text-velvet-muted">
+                                            {r.done}
+                                        </span>
+                                    ) : null}
+                                </li>
                             ))}
-                        </div>
+                        </ul>
 
-                        <p className="prm-offer-badge mb-5">🎉 Launch offer · {price.off} ends soon</p>
-
-                        <p className="text-lg sm:text-xl font-bold text-[#e9e2f5]">
-                            <span className="prm-strike" aria-label={`Regular price ${price.mrpLabel}`}>{price.mrpLabel}</span>{' '}
-                            <span className="prm-serif text-6xl sm:text-7xl font-extrabold prm-gold-text align-middle" suppressHydrationWarning>{price.label}</span>{' '}
-                            <span className="prm-off-pill">{price.off}</span>
-                        </p>
-                        <p className="text-xs font-bold uppercase tracking-[0.25em] text-[#b9aed4] mt-3 mb-1">one-time · theirs forever</p>
-                        <p className="text-sm font-bold text-[#7ee2a8] mb-6">{price.saveLabel} today · less than a pizza slice</p>
-
-                        {/* Keepsake sample: the physical-feeling artifact they get. */}
-                        <div className="mx-auto mb-6 w-full max-w-[230px] -rotate-2 rounded-2xl border border-[#f2c14e]/45 bg-gradient-to-b from-[#241540] to-[#0c0618] p-3 text-left shadow-[0_18px_50px_rgba(0,0,0,0.55)]">
-                            <p className="text-[8px] font-extrabold uppercase tracking-[0.22em] text-[#f7dc9a]">✦ A birthday keepsake ✦</p>
-                            <div className="mt-2 flex h-16 items-center justify-center rounded-lg bg-gradient-to-br from-[#3a1f5c] to-[#120a21] text-3xl">
-                                {(name || '♥').trim().charAt(0).toUpperCase() || '♥'}
-                            </div>
-                            <p className="prm-serif mt-2 text-sm font-extrabold text-[#f7dc9a]">Dear {name || 'You'},</p>
-                            <p className="mt-0.5 text-[9px] leading-relaxed text-[#c4b6db]">
-                                “You make ordinary days feel like celebrations.”
+                        <div className="mt-8">
+                            <p className="flex items-baseline gap-3">
+                                <span className="font-display text-price tabular-nums text-velvet-ink" data-price-tier="universe">{price.label}</span>
+                                <span className="text-[15px] text-velvet-muted">one-time, for everything above</span>
                             </p>
-                            <p className="mt-1.5 text-[8px] text-[#9f94b8]">with all my heart, someone who loves you</p>
+                            <p className="mt-1 text-sm text-velvet-muted">Less than a printed greeting card, and it plays their song.</p>
                         </div>
 
-                        {/* Resume the exact checkout from the recovery email. */}
-                        {resumeLoading && (
-                            <div className="mb-3 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs font-semibold text-[#b9aed4]">
-                                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Checking your saved checkout…
-                            </div>
-                        )}
-                        {resume && (
-                            <div className="mb-4 rounded-2xl border border-[#f2c14e]/45 bg-[rgba(242,193,78,0.09)] p-3.5 text-left">
-                                <p className="text-xs font-extrabold text-[#f7dc9a]">Your checkout is still saved</p>
-                                <p className="mt-1 text-[11px] leading-relaxed text-[#c4b6db]">
-                                    Nothing was charged. Pick up the same order — the card and your details are waiting.
+                        {resumeLoading ? (
+                            <p className="mt-5 flex items-center gap-2 text-sm text-velvet-muted" role="status">
+                                <FlameSpinner size={16} tone="gold" /> Checking your saved checkout…
+                            </p>
+                        ) : null}
+                        {resume ? (
+                            <div className="mt-5 rounded-2xl border border-gold-600/60 bg-velvet-2 p-4">
+                                <p className="text-[15px] font-semibold text-velvet-ink">Your checkout is still saved</p>
+                                <p className="mt-1 text-sm leading-relaxed text-velvet-muted">
+                                    Nothing was charged. Pick up the same order. Your card and details are waiting.
                                 </p>
-                                <button
-                                    type="button"
+                                <Button
+                                    variant="velvet"
+                                    fullWidth
+                                    className="mt-3"
                                     onClick={resumeCheckout}
-                                    disabled={verifying}
-                                    className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#f2c14e] to-[#fb7185] px-3 py-2.5 text-xs font-extrabold text-[#241031] disabled:opacity-60"
+                                    disabled={busy}
+                                    leading={<RotateCcw size={18} {...I} />}
                                 >
-                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Finish my saved checkout
-                                </button>
+                                    {`Finish my saved checkout · ${formatMoney(resume.amount, resume.currency)}`}
+                                </Button>
                             </div>
-                        )}
+                        ) : null}
 
-                        {/* Inline contact: optional, but visible. This is what
-                            makes receipt + abandoned-checkout recovery possible. */}
-                        <div className="mb-4 text-left">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                <label className="block">
-                                    <span className="mb-1 flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#b9aed4]">
-                                        <Mail className="w-3 h-3" aria-hidden="true" /> Email <span className="font-normal normal-case tracking-normal text-[#8f83a8]">(optional)</span>
-                                    </span>
-                                    <input
-                                        type="email"
-                                        value={contact.email}
-                                        onChange={(e) => setContact((c) => ({ ...c, email: e.target.value }))}
-                                        onFocus={() => track('paywall_contact_focus')}
-                                        placeholder="you@example.com"
-                                        autoComplete="email"
-                                        inputMode="email"
-                                        className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2.5 text-sm text-white placeholder:text-[#7f7597] focus:outline-none focus:ring-2 focus:ring-[#f2c14e]/60"
-                                    />
-                                </label>
-                                <label className="block">
-                                    <span className="mb-1 flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#b9aed4]">
-                                        <Phone className="w-3 h-3" aria-hidden="true" /> Phone <span className="font-normal normal-case tracking-normal text-[#8f83a8]">(optional)</span>
-                                    </span>
-                                    <input
-                                        type="tel"
-                                        value={contact.phone}
-                                        onChange={(e) => setContact((c) => ({ ...c, phone: e.target.value }))}
-                                        placeholder="+91…"
-                                        autoComplete="tel"
-                                        inputMode="tel"
-                                        className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2.5 text-sm text-white placeholder:text-[#7f7597] focus:outline-none focus:ring-2 focus:ring-[#f2c14e]/60"
-                                    />
-                                </label>
-                            </div>
-                            {contactError && (
-                                <p role="alert" className="mt-1.5 text-[11px] font-semibold text-[#fda4af]">{contactError}</p>
-                            )}
-                            <p className="mt-1.5 text-[10px] leading-relaxed text-[#9f94b8]">
-                                Only for your receipt and to recover this unlock. Never shown on the card.
-                            </p>
+                        <div ref={ctaRef} className="mt-5">
+                            <Button
+                                variant="vip"
+                                size="lg"
+                                fullWidth
+                                onClick={checkout}
+                                loading={verifying}
+                                disabled={unknown}
+                                aria-label={ctaLabel}
+                                className="!h-auto min-h-[56px] py-2.5"
+                            >
+                                <span className="flex flex-col items-center gap-1 leading-tight">
+                                    <span className="text-[17px] font-semibold">{ctaLabel}</span>
+                                    <span className="text-[13px] font-medium text-ink/70">Give {who} the full universe</span>
+                                </span>
+                            </Button>
                         </div>
 
-                        <div className="space-y-3">
-                            <Magnetic strength={26} className="block">
-                                <button
-                                    ref={ctaRef}
-                                    type="button"
-                                    onClick={checkout}
-                                    disabled={verifying}
-                                    className="prm-shimmer-btn w-full inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-8 py-3.5 sm:py-4 rounded-2xl bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] font-extrabold text-[13px] sm:text-base transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-60 whitespace-nowrap"
-                                >
-                                    {verifying ? (
-                                        <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin shrink-0" aria-hidden="true" />
-                                    ) : (
-                                        <Crown className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" aria-hidden="true" />
-                                    )}
-                                    <span>{`Give ${who} the full universe · ${price.label}`}</span>
-                                </button>
-                            </Magnetic>
-                            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#9f94b8]">
-                                Unlocks instantly · One-time · Refund promise
-                            </p>
+                        <p className="mt-3 text-sm text-velvet-muted">{TRUST.oneTime}</p>
 
-                            {testMode && (
-                                <button
-                                    type="button"
-                                    onClick={simulate}
-                                    disabled={verifying}
-                                    className="w-full inline-flex items-center justify-center gap-2 px-8 py-3 rounded-2xl text-xs font-bold text-[#b9aed4] hover:text-white transition-colors disabled:opacity-60"
-                                >
-                                    <FlaskConical className="w-4 h-4" aria-hidden="true" />
-                                    Live payments are not connected yet. Simulate success (test mode)
-                                </button>
-                            )}
+                        {testMode ? (
+                            <button
+                                type="button"
+                                onClick={simulate}
+                                disabled={busy}
+                                className="press mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-dashed border-velvet-line px-4 text-sm font-medium text-velvet-muted hover:text-velvet-ink disabled:opacity-60"
+                            >
+                                <FlaskConical size={16} {...I} />
+                                Live payments are not connected yet. Simulate success (test mode)
+                            </button>
+                        ) : null}
+
+                        <div aria-live="polite">
+                            {status.phase === 'verifying' && status.message ? (
+                                <p role="status" className="mt-4 flex items-center gap-2 text-sm font-medium text-velvet-ink">
+                                    <FlameSpinner size={16} tone="gold" /> {status.message}
+                                </p>
+                            ) : null}
                         </div>
-
-                        {status.phase === 'error' && (
-                            <p role="alert" className="mt-4 text-sm font-semibold text-[#fda4af] bg-[rgba(225,29,72,0.12)] border border-[rgba(225,29,72,0.35)] rounded-xl px-4 py-3">
+                        {status.phase === 'error' ? (
+                            <p role="alert" className="mt-4 rounded-xl border border-danger/50 bg-danger/10 px-4 py-3 text-sm font-medium text-[#fecaca]">
                                 {status.message}
                             </p>
-                        )}
-                        {status.phase === 'verifying' && status.message && (
-                            <p role="status" className="mt-4 text-sm font-semibold text-[#f7dc9a]">{status.message}</p>
-                        )}
-
-                        {/* Free vs premium: name exactly what changes */}
-                        <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-                            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                                <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#9f94b8] mb-2.5">Free card</p>
-                                <ul className="space-y-1.5 text-xs text-[#b9aed4]">
-                                    <li className="flex items-start gap-1.5"><Check className="w-3.5 h-3.5 text-[#7ee2a8] shrink-0 mt-0.5" aria-hidden="true" /> Birthday page + name</li>
-                                    <li className="flex items-start gap-1.5"><Check className="w-3.5 h-3.5 text-[#7ee2a8] shrink-0 mt-0.5" aria-hidden="true" /> Candle wish + confetti</li>
-                                    <li className="flex items-start gap-1.5"><Check className="w-3.5 h-3.5 text-[#7ee2a8] shrink-0 mt-0.5" aria-hidden="true" /> First 3 photos</li>
-                                </ul>
+                        ) : null}
+                        {unknown ? (
+                            <div role="alert" className="mt-4 space-y-3">
+                                <p className="rounded-xl border border-gold-600/60 bg-velvet-2 px-4 py-3 text-sm font-medium leading-relaxed text-velvet-ink">
+                                    {status.message} We are still checking in the background and will unlock this page by itself if it went through.
+                                </p>
+                                <SupportCard />
                             </div>
-                            <div className="rounded-2xl border border-[#f2c14e]/35 bg-[rgba(242,193,78,0.07)] p-4">
-                                <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#f7dc9a] mb-2.5">Premium universe · {price.label}</p>
-                                <ul className="space-y-1.5 text-xs text-[#fbf3e2]">
-                                    <li className="flex items-start gap-1.5"><Check className="w-3.5 h-3.5 text-[#f2c14e] shrink-0 mt-0.5" aria-hidden="true" /> Everything above, plus…</li>
-                                    <li className="flex items-start gap-1.5"><Check className="w-3.5 h-3.5 text-[#f2c14e] shrink-0 mt-0.5" aria-hidden="true" /> Letter, 6 reasons, 3 vows</li>
-                                    <li className="flex items-start gap-1.5"><Check className="w-3.5 h-3.5 text-[#f2c14e] shrink-0 mt-0.5" aria-hidden="true" /> Full photo album (12 memories)</li>
-                                    <li className="flex items-start gap-1.5"><Check className="w-3.5 h-3.5 text-[#f2c14e] shrink-0 mt-0.5" aria-hidden="true" /> Cinema film + keepsake image</li>
-                                </ul>
-                            </div>
-                        </div>
+                        ) : null}
 
-                        {/* Value stack, plain-spoken */}
-                        <div className="mt-5 space-y-3.5 text-left">
-                            {inside.map((r) => (
-                                <div key={r.t} className="flex items-start gap-3">
-                                    <div className="w-8 h-8 rounded-xl bg-[#f2c14e]/15 border border-[#f2c14e]/30 flex items-center justify-center shrink-0 mt-0.5">
-                                        <r.icon className="w-4 h-4 text-[#f2c14e]" aria-hidden="true" />
+                        <TrustRow tone="velvet" compact className="mt-6" />
+                        <PriceToggle tone="velvet" className="mt-1" />
+
+                        {/* Receipt details: optional, below the button, out of the way. */}
+                        <div className="mt-4 border-t border-velvet-line pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setContactOpen((v) => !v)}
+                                aria-expanded={contactOpen}
+                                aria-controls="prm-receipt-fields"
+                                className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left text-[15px] font-medium text-velvet-ink"
+                            >
+                                <span className="flex min-w-0 items-center gap-2">
+                                    <Mail size={18} {...I} className="shrink-0 text-velvet-muted" />
+                                    <span className="truncate">
+                                        Email my receipt <span className="text-velvet-muted">(optional)</span>
+                                    </span>
+                                </span>
+                                <ChevronDown size={18} {...I} className={`shrink-0 text-velvet-muted transition-transform duration-240 ${contactOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                            {!contactOpen && contactSummary ? (
+                                <p className="-mt-1 pb-2 pl-[26px] text-sm text-velvet-muted">Receipt goes to {contactSummary}</p>
+                            ) : null}
+                            <div id="prm-receipt-fields" hidden={!contactOpen} className="pb-2 pt-1">
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                    <div>
+                                        <label htmlFor="prm-buyer-email" className="prm-label text-velvet-ink">Email</label>
+                                        <input
+                                            id="prm-buyer-email"
+                                            type="email"
+                                            value={contact.email}
+                                            onChange={(e) => setContact((c) => ({ ...c, email: e.target.value }))}
+                                            onFocus={() => track('paywall_contact_focus')}
+                                            placeholder="you@example.com"
+                                            autoComplete="email"
+                                            inputMode="email"
+                                            className="prm-input"
+                                        />
                                     </div>
                                     <div>
-                                        <p className="text-sm font-bold text-[#f7dc9a]">{r.t}</p>
-                                        <p className="text-xs text-[#c4b6db] mt-0.5 leading-relaxed">{r.d}</p>
+                                        <label htmlFor="prm-buyer-phone" className="prm-label text-velvet-ink">Phone</label>
+                                        <input
+                                            id="prm-buyer-phone"
+                                            type="tel"
+                                            value={contact.phone}
+                                            onChange={(e) => setContact((c) => ({ ...c, phone: e.target.value }))}
+                                            onFocus={() => track('paywall_contact_focus')}
+                                            placeholder="+91…"
+                                            autoComplete="tel"
+                                            inputMode="tel"
+                                            className="prm-input"
+                                        />
                                     </div>
                                 </div>
-                            ))}
+                                {contactError ? (
+                                    <p role="alert" className="mt-2 text-sm font-medium text-[#fecaca]">{contactError}</p>
+                                ) : null}
+                                <p className="mt-2 text-sm leading-relaxed text-velvet-muted">
+                                    Only for your receipt, and to recover this unlock if checkout is interrupted. Never shown on the gift.
+                                </p>
+                            </div>
                         </div>
-
-                        {/* Trust row */}
-                        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-                            {[
-                                { icon: ShieldCheck, label: 'Razorpay secured' },
-                                { icon: Zap, label: 'Unlocks instantly' },
-                                { icon: Lock, label: 'No account, no app' },
-                                { icon: Link2, label: 'Link never expires' },
-                            ].map((c) => (
-                                <span key={c.label} className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] font-bold text-[#cfc4e8]">
-                                    <c.icon className="w-3.5 h-3.5 text-[#7ee2a8]" aria-hidden="true" /> {c.label}
-                                </span>
-                            ))}
-                        </div>
-
-                        <p className="mt-5 text-xs leading-relaxed text-[#b9aed4]">
-                            {region === 'IN' ? 'UPI, cards, netbanking via Razorpay' : 'Cards worldwide via Razorpay'}. One payment,
-                            no subscription. Love it or we refund you, no questions.
-                        </p>
                     </div>
-                </Reveal>
+                </div>
             </div>
 
-            {/* Sticky mobile re-offer: same checkout, reachable with a thumb.
-                Portaled to <body> so no ancestor container/content-visibility can trap or misplace it. */}
-            {mounted && showStickyCta && createPortal(
-                <div className="sm:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[rgba(242,193,78,0.35)] bg-[rgba(7,4,18,0.95)] backdrop-blur-md px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-12px_36px_rgba(0,0,0,0.8)]">
-                    <button
-                        type="button"
-                        onClick={resume ? resumeCheckout : checkout}
-                        disabled={verifying}
-                        className="w-full inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3.5 py-3.5 rounded-2xl bg-gradient-to-r from-[#f2c14e] to-[#fb7185] text-[#241031] font-extrabold text-xs sm:text-sm shadow-[0_-8px_30px_rgba(242,193,78,0.25)] disabled:opacity-60 transition-transform active:scale-95 whitespace-nowrap"
-                    >
-                        {verifying ? (
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                        ) : (
-                            <Sparkles className="w-4 h-4 shrink-0 text-[#241031]" aria-hidden="true" />
-                        )}
-                        <span>
-                            {resume ? `Finish saved checkout · ${price.label}` : `Give ${who} the full universe · ${price.label}`}
-                        </span>
-                    </button>
-                    <p className="mt-1.5 text-center text-[10px] font-bold uppercase tracking-[0.18em] text-[#b9aed4]">
-                        One-time · Magic link · Refund promise
-                    </p>
-                </div>,
-                document.body
-            )}
+            {/* Sticky mobile re-offer: same checkout, within thumb reach.
+                Portaled to <body> so no ancestor can trap or misplace it. */}
+            {mounted && stickyVisible
+                ? createPortal(
+                    <div className="prm-sticky fixed inset-x-0 bottom-0 z-40 sm:hidden">
+                        <Button
+                            variant="vip"
+                            size="lg"
+                            fullWidth
+                            onClick={resume ? resumeCheckout : checkout}
+                            loading={verifying}
+                            disabled={unknown}
+                            aria-label={resume ? `Finish my saved checkout · ${formatMoney(resume.amount, resume.currency)}` : ctaLabel}
+                        >
+                            {resume ? `Finish my saved checkout · ${formatMoney(resume.amount, resume.currency)}` : ctaLabel}
+                        </Button>
+                        <p className="mt-1.5 text-center text-xs text-velvet-muted">{TRUST.methods}</p>
+                    </div>,
+                    document.body
+                )
+                : null}
         </section>
     );
 }

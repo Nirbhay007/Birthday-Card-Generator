@@ -159,3 +159,27 @@ export function getRelationshipQuotes(relId) {
     );
 }
 
+// Curated human dedications tailored to relationships. Zero robotic phrasing.
+const HUMAN_DEDICATIONS = {
+    partner: 'To the person who makes ordinary days feel like poetry.',
+    husband: 'To my favorite teammate, my best friend, and the love of my life.',
+    wife: 'To the woman who holds my whole world together with grace and love.',
+    boyfriend: 'To the one who gives me butterflies, makes me laugh, and holds my heart.',
+    girlfriend: 'To the one who brings sunshine, laughter, and so much sweetness to my days.',
+    mom: 'To the woman whose love gave me roots and whose courage gave me wings.',
+    dad: 'For the quiet sacrifices, the steady hands, and the warmth that made home feel safe.',
+    sister: 'My first best friend, forever confidante, and the keeper of all our childhood secrets.',
+    brother: 'From fighting over the smallest things to having each other’s backs through life.',
+    bestfriend: 'For the one who knows all my messy stories and still answers on the first ring.',
+    friend: 'For someone whose loyalty, humor, and genuine presence make life so much better.',
+    son: 'Watching you grow into the person you are today is the greatest pride of my life.',
+    daughter: 'To my little star who brings more light into this world than words could ever say.',
+    grandma: 'For the softest hugs, the warmest stories, and a lifetime of unconditional love.',
+    grandpa: 'For the wisdom, the gentle smiles, and the lessons I will carry forever.',
+};
+
+export function getHumanDedication(rel) {
+    if (!rel) return 'For someone whose kindness makes the whole world a little softer.';
+    const key = rel.toLowerCase().replace(/\s+/g, '');
+    return HUMAN_DEDICATIONS[key] || 'For someone whose presence brings so much genuine warmth into the room.';
+}

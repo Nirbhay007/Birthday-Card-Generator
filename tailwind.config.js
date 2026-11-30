@@ -99,7 +99,7 @@ module.exports = {
                 price: ['clamp(2.5rem, 1.75rem + 3vw, 4rem)', { lineHeight: '1', fontWeight: '800' }],
                 'body-l': ['1.125rem', { lineHeight: '1.6' }],
                 micro: ['.75rem', { lineHeight: '1.4' }],
-                eyebrow: ['.72rem', { lineHeight: '1.4', letterSpacing: '.16em', fontWeight: '600' }],
+                eyebrow: ['.75rem', { lineHeight: '1.4', letterSpacing: '.16em', fontWeight: '600' }],
             },
             transitionTimingFunction: {
                 expo: 'cubic-bezier(0.16, 1, 0.3, 1)',

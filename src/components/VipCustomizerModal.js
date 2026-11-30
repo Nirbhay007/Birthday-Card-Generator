@@ -1,291 +1,385 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
-import { Crown, Sparkles, Music, Check, Play, Square, X, Loader2 } from 'lucide-react';
-import { VIP_TRACKS, PRO_TRACKS, playAudioPreview, stopAllAudioPreviews } from '@/lib/music';
-import { detectRegion, getVipCardPrice } from '@/lib/payments';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Crown, Music2, Palette, Play, Square } from 'lucide-react';
+import Sheet from '@/components/ui/Sheet';
+import Button from '@/components/ui/Button';
+import { toast } from '@/components/ui/toast';
+import CardPreview from '@/components/card-preview/CardPreview';
+import { FREE_TRACKS, VIP_TRACKS, PRO_TRACKS, playAudioPreview, stopAllAudioPreviews } from '@/lib/music';
+import { COUNTS } from '@/lib/pricing';
+import { getPlan } from '@/lib/entitlements';
+import { haptic } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
-const VIP_THEMES = [
-    { id: 'royal', name: 'Royal Gold', desc: 'Deep twilight & molten gold', color: '#f5c518', bg: '#120722', textColor: '#fff9e6' },
-    { id: 'neon', name: 'Cyber Neon', desc: 'Obsidian & electric cyan glow', color: '#00f2fe', bg: '#070814', textColor: '#ffffff' },
-    { id: 'midnight', name: 'Cosmic Galaxy', desc: 'Nebula indigo & starry cosmos', color: '#818cf8', bg: '#060919', textColor: '#f1f5f9' },
-    { id: 'princess', name: 'Fairy Princess', desc: 'Iridescent diamond pink', color: '#ec4899', bg: '#fff2f6', textColor: '#701a3c' },
-    { id: 'retro', name: 'Retro Arcade', desc: '80s phosphor CRT neon green', color: '#39ff14', bg: '#12131c', textColor: '#ffffff' },
-    { id: 'sunset', name: 'Sunset Luxe', desc: 'Warm coral, gold & dusk violet', color: '#ff9052', bg: '#1f0b24', textColor: '#fff5eb' },
-    { id: 'holo', name: 'Holographic Dream', desc: 'Holographic conic light field', color: '#7dd3fc', bg: '#0b1026', textColor: '#e0f2fe' },
-    { id: 'aurora', name: 'Arctic Aurora', desc: 'Luminous ice sky & emerald lights', color: '#059669', bg: '#f2f8ff', textColor: '#0c4a3e' },
+// VIP looks first (the reason they paid), then the two free looks.
+const LOOKS = [
+    { id: 'royal', name: 'Royal Gold', vip: true },
+    { id: 'midnight', name: 'Cosmic Galaxy', vip: true },
+    { id: 'aurora', name: 'Arctic Aurora', vip: true },
+    { id: 'sunset', name: 'Sunset Luxe', vip: true },
+    { id: 'neon', name: 'Cyber Neon', vip: true },
+    { id: 'princess', name: 'Fairy Princess', vip: true },
+    { id: 'holo', name: 'Holographic Dream', vip: true },
+    { id: 'retro', name: 'Retro Arcade', vip: true },
+    { id: 'fun', name: 'Fun & Colorful', vip: false },
+    { id: 'elegant', name: 'Classic Ivory', vip: false },
 ];
 
-export default function VipCustomizerModal({ isOpen, onClose, page, onUpdated }) {
-    const [selectedTheme, setSelectedTheme] = useState(page?.theme || 'royal');
-    const [selectedMusic, setSelectedMusic] = useState(page?.music || 'musicbox');
-    const [prevPage, setPrevPage] = useState(page);
-    const [saving, setSaving] = useState(false);
-    const [previewTrackId, setPreviewTrackId] = useState(null);
-    const [vipPrice, setVipPrice] = useState(() => (typeof window !== 'undefined' ? getVipCardPrice(detectRegion()) : { label: '₹49' }));
-    const audioControllerRef = useRef(null);
+const TRACKS = [
+    ...VIP_TRACKS,
+    ...PRO_TRACKS,
+    ...FREE_TRACKS,
+];
 
-    if (page !== prevPage) {
-        setPrevPage(page);
-        setSelectedTheme(page?.theme || 'royal');
-        setSelectedMusic(page?.music || 'musicbox');
+function photoUrl(p) {
+    if (!p) return '';
+    if (typeof p === 'string') return p;
+    return p.url || p.src || '';
+}
+
+function initialTheme(page) {
+    const t = page?.originalTheme || page?.theme;
+    return LOOKS.some((l) => l.id === t) ? t : 'royal';
+}
+
+function initialMusic(page) {
+    const m = page?.originalMusic || page?.music;
+    return TRACKS.some((t) => t.id === m) ? m : 'musicbox';
+}
+
+function CustomizerBody({ page, photos, theme, setTheme, music, setMusic, previewId, togglePreview, titleRef }) {
+    const railRef = useRef(null);
+    const list = (Array.isArray(photos) ? photos : page.photos || []).map(photoUrl).filter(Boolean);
+
+    const thumbRef = useRef(null);
+    const rafRef = useRef(0);
+
+    // Rail progress affordance: thumb width = visible share, offset = scroll.
+    const syncThumb = () => {
+        const rail = railRef.current;
+        const thumb = thumbRef.current;
+        if (!rail || !thumb) return;
+        const visible = rail.clientWidth / Math.max(1, rail.scrollWidth);
+        const max = Math.max(1, rail.scrollWidth - rail.clientWidth);
+        const progress = Math.min(1, Math.max(0, rail.scrollLeft / max));
+        const scale = Math.min(1, Math.max(0.15, visible));
+        // translate is in the unscaled box (100% = track width), then scale from the left.
+        thumb.style.transform = `translateX(${progress * (1 - scale) * 100}%) scaleX(${scale})`;
+    };
+    const onRailScroll = () => {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = requestAnimationFrame(syncThumb);
+    };
+
+    // Bring the current look into view in the rail.
+    useEffect(() => {
+        const rail = railRef.current;
+        const el = rail?.querySelector('[aria-pressed="true"]');
+        if (rail && el) {
+            const r = rail.getBoundingClientRect();
+            const e = el.getBoundingClientRect();
+            const target = rail.scrollLeft + (e.left - r.left) - (r.width - e.width) / 2;
+            rail.scrollLeft = Math.max(0, target);
+        }
+        syncThumb();
+        return () => cancelAnimationFrame(rafRef.current);
+    }, []);
+
+    const lookName = LOOKS.find((l) => l.id === theme)?.name || 'Royal Gold';
+
+    return (
+        <div className="flex flex-col gap-6 pb-2">
+            <header className="flex items-center gap-4 pt-2">
+                <div className="shrink-0 -rotate-2">
+                    <CardPreview
+                        theme={theme}
+                        variant="paid"
+                        size="tile"
+                        crown
+                        name={page.recipientName}
+                        message={page.message}
+                        photos={list}
+                    />
+                </div>
+                <div className="min-w-0">
+                    <p className="eyebrow-velvet flex items-center gap-1.5"><Crown size={13} strokeWidth={1.75} aria-hidden="true" />VIP</p>
+                    <h2 id="customizer-title" ref={titleRef} tabIndex={-1} className="mt-1 font-display text-display-m text-velvet-ink text-balance focus-visible:outline-0">
+                        Customize VIP Look &amp; Sound
+                    </h2>
+                    <p className="mt-1.5 text-sm leading-snug text-velvet-muted text-pretty" aria-live="polite">
+                        {lookName} on {page.recipientName ? `${page.recipientName}'s` : 'their'} card. Same link, it updates instantly.
+                    </p>
+                </div>
+            </header>
+
+            <section aria-labelledby="customizer-looks">
+                <div className="flex items-baseline justify-between gap-3">
+                    <h3 id="customizer-looks" className="flex items-center gap-2 text-[15px] font-semibold text-velvet-ink">
+                        <Palette size={16} strokeWidth={1.75} aria-hidden="true" className="text-velvet-muted" />
+                        Look
+                    </h3>
+                    <p className="text-sm text-velvet-muted">{COUNTS.vipLooks} VIP looks</p>
+                </div>
+                <div
+                    ref={railRef}
+                    onScroll={onRailScroll}
+                    className="snap-rail -mx-5 mt-3 px-5 pb-1 md:-mx-7 md:px-7"
+                    role="group"
+                    aria-label="Looks"
+                >
+                    {LOOKS.map((look) => {
+                        const on = theme === look.id;
+                        return (
+                            <button
+                                key={look.id}
+                                type="button"
+                                aria-pressed={on}
+                                aria-label={look.name}
+                                onClick={() => {
+                                    haptic('select');
+                                    setTheme(look.id);
+                                }}
+                                className="press snap-item flex w-[132px] flex-col items-center gap-2 rounded-[18px] text-center"
+                            >
+                                <span className={cn('relative block rounded-[16px] p-[3px] transition-colors duration-160 ease-std', on ? 'bg-gold-400' : 'bg-transparent')}>
+                                    <CardPreview theme={look.id} variant="paid" size="tile" name={page.recipientName} className="!w-[126px]" />
+                                    {on ? (
+                                        <span className="absolute right-2 top-2 z-[5] flex h-6 w-6 items-center justify-center rounded-full bg-gold-400 text-ink">
+                                            <Check size={14} strokeWidth={2} aria-hidden="true" />
+                                        </span>
+                                    ) : null}
+                                </span>
+                                <span className={cn('text-sm font-semibold leading-tight', on ? 'text-velvet-ink' : 'text-velvet-muted')} aria-hidden="true">
+                                    {look.name}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+                <div className="mx-auto mt-3 h-0.5 w-24 overflow-hidden rounded-full bg-velvet-ink/15" aria-hidden="true">
+                    <div ref={thumbRef} className="h-full w-full origin-left rounded-full bg-gold-300" style={{ transform: 'scaleX(0.3)' }} />
+                </div>
+            </section>
+
+            <section aria-labelledby="customizer-songs">
+                <div className="flex items-baseline justify-between gap-3">
+                    <h3 id="customizer-songs" className="flex items-center gap-2 text-[15px] font-semibold text-velvet-ink">
+                        <Music2 size={16} strokeWidth={1.75} aria-hidden="true" className="text-velvet-muted" />
+                        Song
+                    </h3>
+                    <p className="text-sm text-velvet-muted">{COUNTS.extraSongs} extra songs</p>
+                </div>
+                <ul className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+                    {TRACKS.map((trk) => {
+                        const on = music === trk.id;
+                        const playing = previewId === trk.id;
+                        return (
+                            <li
+                                key={trk.id}
+                                className={cn(
+                                    'flex min-h-[56px] items-center gap-1 rounded-full border pl-1.5 pr-2 transition-colors duration-160 ease-std',
+                                    on ? 'border-gold-400 bg-gold-400/10' : 'border-velvet-line bg-velvet-2',
+                                )}
+                            >
+                                {trk.id !== 'off' ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => togglePreview(trk.id)}
+                                        aria-label={playing ? `Stop ${trk.name}` : `Preview ${trk.name}`}
+                                        aria-pressed={playing}
+                                        className={cn(
+                                            'press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full',
+                                            playing ? 'bg-velvet-ink text-ink' : 'text-velvet-ink hover:bg-velvet-ink/10',
+                                        )}
+                                    >
+                                        {playing
+                                            ? <Square size={14} strokeWidth={1.75} fill="currentColor" aria-hidden="true" />
+                                            : <Play size={16} strokeWidth={1.75} aria-hidden="true" className="translate-x-px" />}
+                                    </button>
+                                ) : (
+                                    <span className="inline-flex h-11 w-11 shrink-0" aria-hidden="true" />
+                                )}
+                                <button
+                                    type="button"
+                                    aria-pressed={on}
+                                    onClick={() => {
+                                        haptic('select');
+                                        setMusic(trk.id);
+                                    }}
+                                    className="press flex min-h-[48px] min-w-0 flex-1 items-center justify-between gap-2 rounded-full pl-1 pr-1 text-left"
+                                >
+                                    <span className="min-w-0">
+                                        <span className="block truncate text-[15px] font-semibold text-velvet-ink">{trk.name}</span>
+                                    </span>
+                                    {on ? <Check size={18} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-gold-300" /> : null}
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            </section>
+
+        </div>
+    );
+}
+
+/**
+ * VipCustomizerModal({ isOpen, onClose, page, onUpdated, photos })
+ *
+ * Velvet Customize sheet for paid owners: a live CardPreview header, the looks
+ * as a snap carousel of real previews, songs as pills with preview. Save
+ * PATCHes theme + music, calls onUpdated(updatedPage), dispatches
+ * bgen:vip_activated { track, cardId, plan } and never reloads (the parent
+ * re-syncs data-theme). Reload only when onUpdated is absent. Errors toast.
+ */
+export default function VipCustomizerModal({ isOpen, onClose, page, onUpdated, photos }) {
+    const [wasOpen, setWasOpen] = useState(false);
+    const [theme, setTheme] = useState(() => initialTheme(page));
+    const [music, setMusic] = useState(() => initialMusic(page));
+    const [saving, setSaving] = useState(false);
+    const [previewId, setPreviewId] = useState(null);
+    // Initial focus on the title (not the panel, which would draw a ring).
+    const titleRef = useRef(null);
+
+    // Every open starts from the card as it is now (adjust state on prop change).
+    if (isOpen && !wasOpen) {
+        setWasOpen(true);
+        setTheme(initialTheme(page));
+        setMusic(initialMusic(page));
+        setPreviewId(null);
+    } else if (!isOpen && wasOpen) {
+        setWasOpen(false);
     }
 
-    const toggleAudioPreview = (e, trackId) => {
-        e.stopPropagation();
-        if (previewTrackId === trackId) {
-            stopAllAudioPreviews();
-            audioControllerRef.current = null;
-            setPreviewTrackId(null);
+    useEffect(() => () => stopAllAudioPreviews(), []);
+
+    const stopPreview = () => {
+        stopAllAudioPreviews();
+        setPreviewId(null);
+    };
+
+    const togglePreview = (trackId) => {
+        if (previewId === trackId) {
+            stopPreview();
             return;
         }
         stopAllAudioPreviews();
-        audioControllerRef.current = null;
-        const controller = playAudioPreview(trackId, () => {
-            setPreviewTrackId((curr) => (curr === trackId ? null : curr));
-        });
-        audioControllerRef.current = controller;
-        setPreviewTrackId(trackId);
+        if (trackId === 'off') {
+            setPreviewId(null);
+            return;
+        }
+        playAudioPreview(trackId, () => setPreviewId((curr) => (curr === trackId ? null : curr)));
+        setPreviewId(trackId);
     };
 
-    useEffect(() => {
-        return () => {
-            stopAllAudioPreviews();
-            audioControllerRef.current = null;
-        };
-    }, []);
-
-    if (!isOpen || !page) return null;
-
+    // Cancel, Escape, the X and drag-to-dismiss all stop preview audio.
     const handleClose = () => {
-        stopAllAudioPreviews();
-        audioControllerRef.current = null;
-        setPreviewTrackId(null);
-        onClose();
+        stopPreview();
+        onClose?.();
     };
+
+    if (!page) return null;
+    const paid = getPlan(page) !== 'free';
 
     const handleSave = async () => {
-        if (!page.isVip) {
+        if (!paid) {
             handleClose();
-            if (typeof window !== 'undefined') {
-                window.dispatchEvent(new CustomEvent('vip:open'));
-            }
+            try { window.dispatchEvent(new CustomEvent('vip:open', { detail: { plan: 'vip', source: 'customize' } })); } catch { }
             return;
         }
         setSaving(true);
-        stopAllAudioPreviews();
-        audioControllerRef.current = null;
-        setPreviewTrackId(null);
-        let editToken = null;
-        try {
-            editToken = localStorage.getItem(`bgen_edit_token_${page.id}`);
-        } catch { }
+        stopPreview();
+        let editToken = '';
+        try { editToken = localStorage.getItem(`bgen_edit_token_${page.id}`) || ''; } catch { }
         try {
             const res = await fetch(`/api/birthday/${page.id}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    theme: selectedTheme,
-                    music: selectedMusic,
-                    ...(editToken ? { editToken } : {}),
-                }),
+                body: JSON.stringify({ theme, music, ...(editToken ? { editToken } : {}) }),
             });
             const data = await res.json().catch(() => ({}));
-            if (data.success) {
-                if (onUpdated) onUpdated(data.page);
-                window.location.reload();
-            } else {
-                alert(
-                    data?.error ||
-                    'Could not save your changes. If you created this card on another device, customize it from that device.'
-                );
+            if (!res.ok || !data.success) {
+                toast({
+                    title: 'Not saved',
+                    description: data?.error || 'If you made this card on another device, customize it from that device.',
+                    tone: 'error',
+                });
+                return;
             }
-        } catch (e) {
-            console.error('Save customization error:', e);
-            alert('Could not save your changes. Please check your connection and try again.');
+            // Only the look and song change here. The PATCH response also echoes
+            // the owner's saved Premiere inputs (voiceUrl, revealAt, secretGift)
+            // and raw DB fields; merging those into the card page would switch
+            // Premiere-gated surfaces on in the owner's view of a VIP card.
+            const savedTheme = typeof data.page?.theme === 'string' ? data.page.theme : theme;
+            const savedMusic = typeof data.page?.music === 'string' ? data.page.music : music;
+            const updated = { id: page.id, theme: savedTheme, music: savedMusic, originalTheme: savedTheme, originalMusic: savedMusic };
+            try {
+                window.dispatchEvent(new CustomEvent('bgen:vip_activated', {
+                    detail: { track: savedMusic, cardId: page.id, plan: getPlan(page) },
+                }));
+            } catch { }
+            haptic('success');
+            toast({ title: 'Saved to the card', description: 'The new look and song are live on the same link.', tone: 'success' });
+            if (onUpdated) {
+                onUpdated(updated);
+                handleClose();
+            } else {
+                window.location.reload();
+            }
+        } catch {
+            toast({ title: 'Not saved', description: 'Please check your connection and try again.', tone: 'error' });
         } finally {
             setSaving(false);
         }
     };
 
-    return (
-        <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="customizer-title"
-        >
-            <div className="relative w-full max-w-lg bg-gradient-to-b from-[#190e2b] via-[#120a21] to-[#0a0514] text-white border border-amber-500/40 rounded-3xl p-5 sm:p-7 shadow-[0_25px_80px_rgba(0,0,0,0.85)] max-h-[90vh] overflow-y-auto">
-                <button
-                    type="button"
-                    onClick={handleClose}
-                    className="absolute top-4 right-4 p-2 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                    aria-label="Close customizer"
-                >
-                    <X className="w-5 h-5" />
-                </button>
-
-                <div className="text-center pb-4 pt-1">
-                    <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-pink-500 shadow-lg mb-2.5">
-                        <Crown className="w-6 h-6 text-gray-950" />
-                    </div>
-                    <h2 id="customizer-title" className="text-2xl font-black text-white">
-                        Customize VIP Look & Sound
-                    </h2>
-                    <p className="text-xs text-purple-200/80 mt-1">
-                        Tailor the atmosphere and soundtrack for {page.recipientName} anytime.
-                    </p>
-                </div>
-
-                {/* VIP Theme Selector */}
-                <div className="space-y-2 mb-5">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-amber-400" /> 1. Choose VIP Theme
-                        </span>
-                        <span className="text-[10px] text-amber-300/80 font-bold bg-amber-400/20 px-2 py-0.5 rounded-full">
-                            6 Luminous Themes
-                        </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        {VIP_THEMES.map((th) => {
-                            const isSelected = selectedTheme === th.id;
-                            const locked = false;
-                            return (
-                                <button
-                                    key={th.id}
-                                    type="button"
-                                    onClick={() => {
-                                        if (locked) {
-                                            window.dispatchEvent(new CustomEvent('vip:open'));
-                                            return;
-                                        }
-                                        setSelectedTheme(th.id);
-                                    }}
-                                    className={cn(
-                                        'p-3 rounded-2xl border-2 text-left transition-all cursor-pointer relative overflow-hidden flex flex-col justify-between min-h-[82px]',
-                                        isSelected
-                                            ? 'border-amber-400 ring-2 ring-amber-300/60 shadow-lg scale-[1.02]'
-                                            : 'border-white/10 hover:border-white/30',
-                                        locked && 'opacity-70'
-                                    )}
-                                    style={{ backgroundColor: th.bg }}
-                                >
-                                    <div>
-                                        <div className="flex items-center justify-between gap-1 mb-1.5">
-                                            <div
-                                                className="w-5 h-5 rounded-full border-2 border-white/60 shadow-xs flex items-center justify-center text-[8px]"
-                                                style={{ backgroundColor: th.color }}
-                                            >
-                                                {'👑'}
-                                            </div>
-                                            {isSelected && <Check className="w-4 h-4 text-amber-400 font-black" />}
-                                        </div>
-                                        <span className="text-xs font-bold block" style={{ color: th.textColor }}>
-                                            {th.name}
-                                        </span>
-                                        <span className="text-[9.5px] opacity-75 leading-tight block mt-0.5" style={{ color: th.textColor }}>
-                                            {th.desc}
-                                        </span>
-                                    </div>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* VIP Soundtrack Selector */}
-                <div className="space-y-2 mb-6">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
-                            <Music className="w-3.5 h-3.5 text-purple-400" /> 2. Choose VIP Soundtrack
-                        </span>
-                        <span className="text-[10px] text-purple-200/80 font-bold bg-purple-400/20 px-2 py-0.5 rounded-full">
-                            5 Studio Tracks
-                        </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {[...VIP_TRACKS, ...PRO_TRACKS].map((trk) => {
-                            const isSelected = selectedMusic === trk.id;
-                            const isPlayingThis = previewTrackId === trk.id;
-                            const locked = false;
-                            return (
-                                <div
-                                    key={trk.id}
-                                    onClick={() => {
-                                        if (locked) {
-                                            window.dispatchEvent(new CustomEvent('vip:open'));
-                                            return;
-                                        }
-                                        setSelectedMusic(trk.id);
-                                    }}
-                                    className={cn(
-                                        'p-2.5 rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-between gap-2',
-                                        isSelected
-                                            ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-300/40 shadow-sm'
-                                            : 'border-white/10 hover:border-white/20 bg-white/5',
-                                        locked && 'opacity-70'
-                                    )}
-                                >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <span className="text-xl shrink-0" aria-hidden="true">{trk.emoji}</span>
-                                        <div className="min-w-0">
-                                            <p className="text-xs font-bold text-white truncate">
-                                                {trk.name}
-                                            </p>
-                                            <p className="text-[10px] text-purple-200/70 truncate">{trk.desc}</p>
-                                        </div>
-                                    </div>
-
-                                    <button
-                                        type="button"
-                                        onClick={(e) => toggleAudioPreview(e, trk.id)}
-                                        className={cn(
-                                            'shrink-0 text-[10px] font-bold px-2 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition-all',
-                                            isPlayingThis
-                                                ? 'bg-amber-400 text-gray-950 ring-1 ring-amber-300 animate-pulse'
-                                                : 'bg-white/15 hover:bg-white/25 text-white'
-                                        )}
-                                        title={isPlayingThis ? 'Stop' : 'Preview'}
-                                    >
-                                        {isPlayingThis ? <Square className="w-2.5 h-2.5 fill-gray-950" /> : <Play className="w-2.5 h-2.5 fill-white" />}
-                                        <span>{isPlayingThis ? 'Stop' : 'Play'}</span>
-                                    </button>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* Save Button */}
-                <div className="pt-2 flex items-center gap-2.5">
-                    <button
-                        type="button"
-                        onClick={handleSave}
-                        disabled={saving}
-                        className="flex-1 py-3 rounded-xl bg-gradient-to-r from-amber-400 to-pink-500 text-gray-950 font-black text-sm shadow-lg hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                    >
-                        {saving ? (
-                            <Loader2 className="w-4 h-4 animate-spin text-gray-950" />
-                        ) : !page.isVip ? (
-                            <Crown className="w-4 h-4 text-gray-950" />
-                        ) : (
-                            <Check className="w-4 h-4 text-gray-950" />
-                        )}
-                        <span>{saving ? 'Saving...' : !page.isVip ? `Upgrade to VIP (${vipPrice.label}) to Save` : 'Apply & Save to Card'}</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white transition-colors cursor-pointer"
-                    >
-                        Cancel
-                    </button>
-                </div>
-            </div>
+    const footer = (
+        <div className="flex items-center gap-2">
+            <button
+                type="button"
+                onClick={handleClose}
+                className="press inline-flex h-14 shrink-0 items-center rounded-full px-3 text-base font-semibold text-velvet-muted hover:text-velvet-ink"
+            >
+                Cancel
+            </button>
+            <Button
+                variant="vip"
+                size="lg"
+                fullWidth
+                loading={saving}
+                onClick={handleSave}
+                className="min-w-0 flex-1"
+            >
+                {paid ? 'Apply & Save to Card' : 'Unlock these with VIP'}
+            </Button>
         </div>
     );
+
+    return (
+        <Sheet
+            open={!!isOpen}
+            onClose={handleClose}
+            labelledBy="customizer-title"
+            tone="velvet"
+            size="md"
+            closeLabel="Close customizer"
+            initialFocusRef={titleRef}
+            footer={footer}
+        >
+            <CustomizerBody
+                page={page}
+                photos={photos}
+                theme={theme}
+                setTheme={setTheme}
+                music={music}
+                setMusic={setMusic}
+                previewId={previewId}
+                togglePreview={togglePreview}
+                titleRef={titleRef}
+            />
+        </Sheet>
+    );
 }
+
+export { VipCustomizerModal };
