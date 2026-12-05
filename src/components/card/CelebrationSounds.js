@@ -8,10 +8,12 @@ import { useEffect, useRef } from 'react';
  * Contract:
  *   <CelebrationSounds enabled={clientPage.ent.soundscape} theme={clientPage.theme} />
  *   Renders nothing visible. While `enabled`, listens on window for
- *     'bgen:moment'  CustomEvent  detail: { kind: 'open' | 'candles' | 'gift' | 'love' }
- *   and plays a short Web Audio effect for each moment (lib/sfx.js: party
- *   poppers, a cheering crowd, chimes, plus a look-specific accent such as
- *   dhol for Diwali or sleigh bells for Christmas).
+ *     'bgen:moment'  CustomEvent  detail: { kind }
+ *   and plays a short Web Audio effect for each kind lib/sfx.js knows
+ *   (SFX_KINDS): 'open' | 'candles' | 'gift' | 'love', and the opening cues
+ *   'whoosh' | 'paper' | 'land' | 'heartbeat' (party poppers, a cheering crowd,
+ *   chimes, plus a look-specific accent such as dhol for Diwali or sleigh bells
+ *   for Christmas). Cue-only kinds ('message', 'signoff') are ignored here.
  *   Silent when the card's music is muted (window.__bgenAudio / the
  *   'bgen:audio_state' event), when the tab is hidden, or before any user
  *   gesture has unlocked audio.
@@ -33,7 +35,6 @@ import { useEffect, useRef } from 'react';
  * music at all ({ present: false } or no player) still gets the effects.
  */
 
-const KINDS = ['open', 'candles', 'gift', 'love'];
 const FIRST_OPEN_GRACE_MS = 700;
 const GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
 
@@ -77,7 +78,7 @@ export default function CelebrationSounds({ enabled = false, theme = 'royal' }) 
 
         const onMoment = (e) => {
             const kind = e?.detail?.kind;
-            if (!KINDS.includes(kind) || !sfx || document.hidden) return;
+            if (!sfx || !sfx.SFX_KINDS.includes(kind) || document.hidden) return;
             // The moment may be dispatched inside the tap that opens the card.
             if (!sfx.isSfxReady()) sfx.unlockSfx();
             if (!muted()) {

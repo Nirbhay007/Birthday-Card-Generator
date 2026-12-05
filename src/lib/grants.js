@@ -19,6 +19,12 @@
  * card through grantCardTier() below, the very same conditional plan write a
  * card_premiere payment uses.
  *
+ * "Their song" (tier 'song'): an add-on on any plan. Paying grants nothing on
+ * the card's plan; it unlocks the Song the order names and starts its first
+ * take (lib/songs/grant.js grantSongOrder, reached through applyOrderGrant).
+ * hasOrderGrant(tier) is what the grant sites ask, so a song order is applied
+ * exactly where a card plan is.
+ *
  * Also home to the validators for the Premiere card inputs (voice note,
  * midnight reveal, secret gift) shared by POST and PATCH /api/birthday.
  */
@@ -32,6 +38,7 @@ import { getEntitlements, getPlan } from '@/lib/entitlements';
 import { PASS_KEY_PREFIX } from '@/lib/passKey';
 import { cleanPageId, regionForCurrency } from '@/lib/razorpayOrders';
 import { sanitizeText } from '@/lib/utils';
+import { grantSongOrder } from '@/lib/songs/grant';
 
 const PAGE_SELECT = { id: true, plan: true, isVip: true, isVipPro: true, isGroup: true };
 const CARD_PLANS = ['vip', 'premiere', 'group'];
@@ -324,8 +331,20 @@ export async function recordPaidEvent({ orderId, tier, amount, currency, pageId 
 }
 
 /**
- * applyOrderGrant({ orderId, tier, pageId })
+ * Does paying for this tier switch anything on? A card plan raises the card; a
+ * song order unlocks its song. The universe and the pass grant nothing here
+ * (the pass is redeemed per card by lib/pass.js).
+ */
+export function hasOrderGrant(tier) {
+    return !!grantsFor(tier) || tier === 'song';
+}
+
+/**
+ * applyOrderGrant({ orderId, tier, pageId, songId? })
  *   → { granted, changed, alreadyGranted?, plan, paid, pageId, reason?, error? }
+ *
+ * A song order (tier 'song') is handed to grantSongOrder; `songId` is read from
+ * the order row, and only needed here when a caller has no row.
  *
  * 1. If the order's grantedAt is already set, nothing is granted again; the
  *    card's current plan is returned.
@@ -336,7 +355,8 @@ export async function recordPaidEvent({ orderId, tier, amount, currency, pageId 
  *    then runs the money checks after the response.
  * On a DB error: { granted:false, error } and the owner is alerted.
  */
-export async function applyOrderGrant({ orderId, tier, pageId }) {
+export async function applyOrderGrant({ orderId, tier, pageId, songId }) {
+    if (tier === 'song') return grantSongOrder({ orderId, songId, pageId });
     const id = cleanPageId(pageId);
     try {
         let order = null;

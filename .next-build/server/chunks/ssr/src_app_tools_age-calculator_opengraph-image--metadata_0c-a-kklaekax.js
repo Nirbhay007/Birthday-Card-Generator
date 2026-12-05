@@ -1,0 +1,3 @@
+module.exports=[41807,a=>{"use strict";var b=a.i(46007);let c=b.X,d=b.e;var e=a.i(86517);let f={alt:"Age Calculator on BirthdayGen",contentType:d,size:c};async function g(a){let{__metadata_id__:b,...c}=await a.params,d=(0,e.fillMetadataSegment)("/tools/age-calculator",c,"opengraph-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:d+"?27f1d5388e0d83a8"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(f)]}a.s(["default",0,g],41807)},55196,function(a){a.n(a.i(41807))}];
+
+//# sourceMappingURL=src_app_tools_age-calculator_opengraph-image--metadata_0c-a-kklaekax.js.map

@@ -1,0 +1,166 @@
+/* ==========================================================================
+   PAPER PLANE (live card and hero). The still frame is
+   public/editions/plane-poster.v1.css (the poster is the card under the map);
+   this lays the map, the route, the plane and the letter over it. Spans and
+   SVG only: the card sits inside the gate's <button>.
+   Layers, back to front: poster art (0) · map (1) · plane and trail (2) ·
+   poster stamp and text (3) · letter (4). The paper and ink colours are fixed
+   (airmail blue and red on cream); only the land follows the look (--accent-color).
+   ========================================================================== */
+
+.pl-card {
+    /* Same width as the poster's own (it is the same card): keep the two in step. */
+    --pl-w: var(--ed-plane-w, min(100vw - 56px, 20rem, 45dvh));
+    --pl-f: calc(var(--pl-w) * 0.034);
+    position: relative;
+    display: block;
+    isolation: isolate;
+    width: var(--pl-w);
+    height: calc(var(--pl-w) * 0.8);
+}
+/* No stacking context of its own, so the map layers can sit between the poster's art and its text. */
+.pl-card .ed-poster--plane { isolation: auto; }
+
+.pl-map,
+.pl-fly,
+.pl-letter {
+    position: absolute;
+    left: var(--pl-f);
+    top: var(--pl-f);
+    width: calc(100% - var(--pl-f) * 2);
+    height: calc(100% - var(--pl-f) * 2);
+    overflow: hidden;
+    pointer-events: none;
+}
+.pl-map { z-index: 1; }
+.pl-fly { z-index: 2; }
+.pl-letter { z-index: 4; visibility: hidden; border-radius: 2px; }
+
+/* The module arriving crossfades the poster's drawn route into the real map. */
+.pl-map,
+.pl-fly { animation: pl-in 300ms ease-out both; }
+.pl-card .ed-poster-art { animation: pl-out 300ms ease-out both; }
+@keyframes pl-in { from { opacity: 0; } }
+@keyframes pl-out { to { opacity: 0; } }
+
+/* Its own layer while it flies, so the plane never repaints the map. */
+.pl-card[data-quality='full'][data-phase='opening'] .pl-fly { will-change: transform; }
+
+/* The plane waits at the departure dot and bobs a little. */
+.pl-card[data-quality='full'][data-phase='idle'] .pl-bob { animation: pl-bob 2.4s ease-in-out infinite; }
+@keyframes pl-bob { 50% { transform: translate(0.3px, -0.9px) rotate(-3deg); } }
+.pl-card[data-quality='full'] .pl-clouds,
+.pl-hero[data-quality='full'] .pl-clouds { animation: pl-drift 16s ease-in-out infinite alternate; }
+@keyframes pl-drift { to { transform: translateX(5px); } }
+
+/* ── The map ──────────────────────────────────────────────────────────── */
+.pl-land {
+    fill: color-mix(in srgb, var(--accent-color, #d4af37) 22%, transparent);
+    stroke: color-mix(in srgb, var(--accent-color, #d4af37) 42%, transparent);
+    stroke-width: 0.3;
+    stroke-linejoin: round;
+}
+.pl-sky { fill: #d9e8f5; }
+.pl-cloud { fill: #fff; }
+.pl-cloud-shade { fill: rgba(36, 48, 94, 0.14); }
+.pl-route {
+    fill: none;
+    stroke: #24305e;
+    stroke-width: 0.6;
+    stroke-dasharray: 1.7 1.5;
+    stroke-linecap: round;
+    opacity: 0.75;
+}
+.pl-trail {
+    fill: none;
+    stroke: #24305e;
+    stroke-width: 0.95;
+    stroke-linecap: round;
+}
+.pl-dot-from { fill: #24305e; stroke: #fff8ea; stroke-width: 0.5; }
+.pl-dot-to { fill: #c8312b; stroke: #fff8ea; stroke-width: 0.5; }
+.pl-ping {
+    fill: none;
+    stroke: #c8312b;
+    stroke-width: 0.6;
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+}
+
+/* A perforated name tag: paper with a dashed edge of the same paper, so the gaps read as the stamp's teeth. */
+.pl-tag-paper {
+    fill: #fffaf0;
+    stroke: #fffaf0;
+    stroke-width: 1.2;
+    stroke-dasharray: 1 0.8;
+}
+.pl-tag-shade { fill: rgba(36, 48, 94, 0.16); }
+.pl-tag-text {
+    font: 700 4px/1 var(--font-body, system-ui, sans-serif);
+    fill: #24305e;
+}
+
+/* ── The plane ────────────────────────────────────────────────────────── */
+.pl-wing-a { fill: #fff; }
+.pl-wing-b { fill: #cbd5ee; }
+.pl-plane-edge {
+    fill: none;
+    stroke: #24305e;
+    stroke-width: 0.28;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.pl-plane-shadow { fill: #1c2540; opacity: 0.26; }
+
+/* ── The letter it unfolds into ───────────────────────────────────────── */
+.pl-sheet { fill: #fffaf0; }
+.pl-shade { fill: #4b3a14; opacity: 0.3; }
+.pl-ink { opacity: 0; }
+.pl-ink path { fill: none; stroke: rgba(36, 48, 94, 0.5); stroke-width: 0.9; stroke-linecap: round; stroke-linejoin: round; }
+.pl-ink .pl-crease { stroke: rgba(70, 50, 20, 0.25); stroke-width: 0.35; }
+.pl-ink .pl-heart { fill: #c8312b; stroke: none; }
+
+/* ── Hero: the route it flew, landed ──────────────────────────────────── */
+.pl-hero {
+    --pl-hw: min(18rem, 78vw);
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    max-width: 100%;
+}
+.pl-hero-card {
+    position: relative;
+    display: block;
+    box-sizing: border-box;
+    width: var(--pl-hw);
+    height: calc((var(--pl-hw) - 10px) * 0.4 + 10px);
+    border: 5px solid transparent;
+    border-radius: 6px;
+    background:
+        linear-gradient(160deg, #f8f1de, #efe4c6) padding-box,
+        repeating-linear-gradient(135deg, #c8312b 0 7px, #fff8ea 7px 10px, #2f56b8 10px 17px, #fff8ea 17px 20px) border-box;
+    box-shadow: 0 10px 18px -10px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(60, 40, 10, 0.2);
+    overflow: hidden;
+}
+.pl-hero-map {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.pl-hero-line {
+    margin: 0;
+    max-width: 40ch;
+    text-align: center;
+    font: 600 0.9375rem/1.4 var(--font-body, system-ui, sans-serif);
+    color: var(--text-secondary);
+    text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pl-map,
+    .pl-fly,
+    .pl-card .ed-poster-art { animation-duration: 1ms; }
+    .pl-bob,
+    .pl-clouds { animation: none !important; }
+}

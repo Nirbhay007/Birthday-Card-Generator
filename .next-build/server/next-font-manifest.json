@@ -1,0 +1,127 @@
+{
+  "app": {
+    "[project]/src/app/_not-found/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/ages/[age]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/ages/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/anniversary/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/b/[id]/add/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/b/[id]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/contact/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/demo/[plan]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/dev-kit/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/hi/occasions/[slug]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/hi/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/hi/wishes/[slug]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/hinglish/occasions/[slug]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/hinglish/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/hinglish/wishes/[slug]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/occasions/[slug]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/occasions/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/pass/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/premium/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/privacy/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/refund-policy/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/songs/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/songs/studio/[cardId]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/teams/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/terms/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/tools/age-calculator/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/tools/birthday-countdown/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/wishes/[slug]/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ],
+    "[project]/src/app/wishes/page": [
+      "static/media/8056169c9d560660-s.p.41rroleoq1br7.woff2",
+      "static/media/605ce01b664af129-s.p.0wgildi0cnwt9.woff2"
+    ]
+  },
+  "appUsingSizeAdjust": true,
+  "pages": {},
+  "pagesUsingSizeAdjust": false
+}

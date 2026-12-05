@@ -1,7 +1,10 @@
 import React from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowRight, ChevronDown, Film, Heart, Mail } from 'lucide-react';
-import { getBreadcrumbSchema, getFAQSchema, serializeJsonLd } from '@/lib/seo';
+import { ArrowDown, ArrowRight, Film, Heart, Mail } from 'lucide-react';
+import { getOccasionEntry } from '@/content/occasions/index';
+import { fillEntry } from '@/content/schema';
+import { hubCrumbs, hubMetadata, hubSchemas } from '@/lib/hubMeta';
+import { getFAQSchema } from '@/lib/seo';
 import { priceOf, REFUND_LIVE, REFUND_POLICY } from '@/lib/pricing';
 import SiteNav from '@/components/site/SiteNav';
 import SiteFooter from '@/components/site/SiteFooter';
@@ -12,9 +15,20 @@ import { Price } from '@/components/ui/Price';
 import PlanCard from '@/components/pricing/PlanCard';
 import TrustRow from '@/components/pricing/TrustRow';
 import TrackedLink from '@/components/site/TrackedLink';
-import { CopyTextButton } from '@/app/wishes/[slug]/WishCard';
+import HubFaq from '@/components/hubs/HubFaq';
+import HubSections from '@/components/hubs/HubSections';
+import HubTips from '@/components/hubs/HubTips';
+import JsonLd from '@/components/hubs/JsonLd';
+import LangSwitcher from '@/components/hubs/LangSwitcher';
+import RelatedLinks from '@/components/hubs/RelatedLinks';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+export const revalidate = 86400;
+
+// The anniversary hub is a registry entry like every other occasion (its words,
+// tips, FAQs and related links live in src/content/occasions/en/anniversary.js);
+// this page keeps its own hero and the Love Letter Universe section.
+const PATH = '/anniversary';
+const entry = getOccasionEntry('en', 'anniversary');
 
 // Every price on this page is derived from pricing.js (never typed by hand).
 const UNIVERSE_IN = priceOf('universe', 'IN').label;
@@ -24,86 +38,21 @@ const LETTER_URL = '/premium?occasion=anniversary&for=partner';
 const MAX_MSG = 300;
 const letterUrlWith = (text) => `${LETTER_URL}&msg=${encodeURIComponent(String(text || '').slice(0, MAX_MSG))}`;
 
-const TITLE = 'Anniversary Surprise Maker: Free Messages and a Cinematic Love Letter';
-const DESCRIPTION = `Free anniversary messages to copy, plus the Love Letter Universe: a cinematic love letter with your photos, reasons and promises. Preview it free, then unlock it for ${UNIVERSE_IN} once.`;
+export function generateMetadata() {
+    return hubMetadata({ type: 'occasions', lang: 'en', entry, path: PATH });
+}
 
-export const metadata = {
-    title: TITLE,
-    description: DESCRIPTION,
-    alternates: {
-        canonical: '/anniversary',
-    },
-    openGraph: {
-        title: `${TITLE} | BirthdayGen`,
-        description: DESCRIPTION,
-        url: `${baseUrl}/anniversary`,
-        siteName: 'BirthdayGen',
-        type: 'website',
-        images: [{ url: '/api/og?name=Our+Anniversary&theme=royal', width: 1200, height: 630, alt: 'Anniversary Surprise Maker' }],
-    },
-    twitter: {
-        card: 'summary_large_image',
-        title: `${TITLE} | BirthdayGen`,
-        description: DESCRIPTION,
-        images: ['/api/og?name=Our+Anniversary&theme=royal'],
-    },
-};
-
-const ANNIVERSARY_WISHES = [
+// Questions that name the price: kept on this page (derived from pricing.js),
+// never in the content file (the content validator forbids prices there).
+const PRICE_FAQS = [
     {
-        year: '1st Anniversary',
-        text: "One full year down, and I still look forward to coming home to you every day. Happy first anniversary. Let's keep building this life together.",
-        tag: 'Paper Anniversary',
-    },
-    {
-        year: '5th Anniversary',
-        text: 'Five years flew by so fast. Thank you for keeping me grounded, laughing with me through the chaos, and being my absolute favorite person. Happy anniversary.',
-        tag: 'Wood Anniversary',
-    },
-    {
-        year: '10th Anniversary',
-        text: 'Ten years together. We built a home, made a million memories, and got through every hard day together. I would choose you all over again. Happy tenth anniversary.',
-        tag: 'Tin Anniversary',
-    },
-    {
-        year: '25th Silver Anniversary',
-        text: 'Twenty-five years of showing up for each other every single day. Thank you for being my rock through everything. Happy 25th anniversary.',
-        tag: 'Silver Jubilee',
-    },
-    {
-        year: 'For Husband',
-        text: 'Happy anniversary to the man who still makes me laugh harder than anyone else. Thank you for your patience, your steady heart, and always being in my corner.',
-        tag: 'Husband',
-    },
-    {
-        year: 'For Wife',
-        text: 'Happy anniversary to the woman who makes our home feel like home. You do so much for us, and I appreciate you more than you know.',
-        tag: 'Wife',
-    },
-];
-
-// Visible FAQ text and the FAQPage JSON-LD come from this one array.
-const FAQS = [
-    {
-        question: 'How do I create a digital anniversary surprise?',
-        answer: 'Add your names, write your letter, and upload photos of your favourite memories together. You get a private link that opens like a sealed envelope, with your letter, reasons, promises, photos and music.',
-    },
-    {
-        question: 'Can I preview the anniversary experience before paying?',
-        answer: `Yes. You can write and preview the whole love letter free. When it looks right, unlock the permanent link for ${UNIVERSE_IN} (${UNIVERSE_INTL} outside India). It is a one-time payment, not a subscription.`,
-    },
-    {
-        question: 'Does the recipient need to download an app?',
-        answer: 'No app needed. It opens right inside WhatsApp, Safari or Chrome with music and animations ready to play.',
-    },
-    {
-        question: 'Are these anniversary messages free to use?',
-        answer: 'Yes. Copy any message for WhatsApp or a card, or put it straight into a love letter with one tap.',
+        q: 'Can I preview the anniversary experience before paying?',
+        a: `Yes. You can write and preview the whole love letter free. When it looks right, unlock the permanent link for ${UNIVERSE_IN} (${UNIVERSE_INTL} outside India). It is a one-time payment, not a subscription.`,
     },
     ...(REFUND_LIVE
         ? [{
-            question: 'What if the love letter is not right after I pay?',
-            answer: `Message us within ${REFUND_POLICY.days} days of paying and we will refund you in full. The refund policy page has the details.`,
+            q: 'What if the love letter is not right after I pay?',
+            a: `Message us within ${REFUND_POLICY.days} days of paying and we will refund you in full. The refund policy page has the details.`,
         }]
         : []),
 ];
@@ -136,11 +85,6 @@ const STEPS = [
     'Write your letter and add your photos',
     'Watch the whole thing play, free',
     'Unlock once and send the link',
-];
-
-const CRUMBS = [
-    { name: 'Home', url: '/' },
-    { name: 'Anniversary Surprise', url: '/anniversary' },
 ];
 
 /** The hero illustration: a sealed letter on an envelope, lit by one candle. Decorative. */
@@ -183,13 +127,16 @@ function LoveLetterArt() {
 const LAZY = '[content-visibility:auto] [contain-intrinsic-size:auto_800px]';
 
 export default function AnniversaryPage() {
-    const breadcrumbs = getBreadcrumbSchema(baseUrl, CRUMBS);
-    const faqSchema = getFAQSchema(FAQS);
+    const e = fillEntry(entry);
+    const faqs = [...e.faqs, ...PRICE_FAQS];
+    const crumbs = hubCrumbs({ type: 'occasions', lang: 'en', entry: e });
+    // hubSchemas builds the FAQPage from the entry alone; this page shows more
+    // questions than the entry holds, so its FAQPage is built from the shown list.
+    const schemas = [...hubSchemas({ type: 'occasions', lang: 'en', entry: { ...entry, faqs: [] }, path: PATH }), getFAQSchema(faqs)];
 
     return (
         <>
-            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }} />
-            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }} />
+            <JsonLd schemas={schemas} />
 
             <div className="min-h-screen text-ink">
                 <SiteNav current="anniversary" />
@@ -199,9 +146,9 @@ export default function AnniversaryPage() {
                         <VelvetHero
                             headingId="anniversary-title"
                             glow="rose"
-                            breadcrumbs={<Breadcrumbs items={CRUMBS} tone="velvet" />}
+                            breadcrumbs={<Breadcrumbs items={crumbs} tone="velvet" />}
                             eyebrow="Love Letter Universe"
-                            title="An Anniversary Surprise They Will Actually Keep"
+                            title={e.h1}
                             lede="A text gets lost in the chat. Send a letter they open, read and keep: your words, your photos and real promises."
                             actions={
                                 <>
@@ -264,59 +211,29 @@ export default function AnniversaryPage() {
                                 </ol>
                             </section>
 
-                            {/* Messages */}
-                            <section id="messages" aria-labelledby="messages-title" className="scroll-mt-24 border-t border-line py-12 sm:py-16">
-                                <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
-                                    <div className="max-w-2xl">
-                                        <h2 id="messages-title" className="font-display text-display-m text-ink text-balance">
-                                            Real Anniversary Messages
-                                        </h2>
-                                        <p className="mt-2 text-[15px] text-muted text-pretty">
-                                            Copy one for WhatsApp, or put it in a love letter they can keep.
-                                        </p>
+                            {/* Messages (the registry entry's wishes, sent into a love letter) */}
+                            <section id="messages" aria-labelledby="messages-title" className="scroll-mt-24 border-t border-line pt-12 sm:pt-16">
+                                <div className="max-w-2xl">
+                                    <h2 id="messages-title" className="font-display text-display-m text-ink text-balance">
+                                        Real Anniversary Messages
+                                    </h2>
+                                    <div className="mt-3 space-y-3 text-[15px] leading-relaxed text-muted text-pretty">
+                                        {e.intro.map((p) => <p key={p.slice(0, 40)}>{p}</p>)}
                                     </div>
                                 </div>
-                                <div className="mt-8 md:columns-2 md:gap-5">
-                                    {ANNIVERSARY_WISHES.map((w, i) => {
-                                        const href = letterUrlWith(w.text);
-                                        return (
-                                            <div
-                                                key={w.year}
-                                                data-reveal=""
-                                                style={{ '--i': i < 3 ? 0 : 1 }}
-                                                className="hover-lift mb-4 break-inside-avoid rounded-card sm:mb-5"
-                                            >
-                                                <article className="flex flex-col rounded-card border border-line bg-surface px-5 pb-4 pt-5 shadow-soft transition-[scale] duration-90 ease-expo active:[scale:0.99] motion-reduce:active:[scale:1] sm:px-6 sm:pt-6">
-                                                    <div className="flex items-center justify-between gap-3">
-                                                        <h3 className="font-display text-lg font-bold tracking-[-0.01em] text-ink">{w.year}</h3>
-                                                        <span className="rounded-full bg-paper-2 px-2.5 py-1 text-xs font-medium leading-none text-muted">{w.tag}</span>
-                                                    </div>
-                                                    <blockquote className="mt-3 text-[1.0625rem] leading-[1.6] text-ink text-pretty">
-                                                        {w.text}
-                                                    </blockquote>
-                                                    <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
-                                                        <CopyTextButton
-                                                            text={w.text}
-                                                            ariaLabel={`Copy the ${w.year.toLowerCase()} message`}
-                                                            action={{ label: 'Put it in a love letter', href }}
-                                                        />
-                                                        <TrackedLink
-                                                            href={href}
-                                                            event="cta_click"
-                                                            eventData={{ label: 'anniv_use_message' }}
-                                                            prefetch={false}
-                                                            className="press group/use inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-brand-50 px-4 text-sm font-semibold text-brand-700 hover:bg-brand-100"
-                                                        >
-                                                            Use in a love letter
-                                                            <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" className="transition-transform duration-160 ease-expo fine:group-hover/use:translate-x-0.5" />
-                                                        </TrackedLink>
-                                                    </div>
-                                                </article>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
+                                <LangSwitcher lang="en" path={PATH} className="mt-5" />
                             </section>
+                            <HubSections
+                                lang="en"
+                                sections={e.sections}
+                                source="occasions/anniversary"
+                                hrefFor={(wish) => letterUrlWith(wish.text)}
+                                trackEvent="cta_click"
+                                trackLabel="anniv_use_message"
+                                labelOverrides={{ use: 'Use in a love letter', turnIntoCard: 'Put it in a love letter' }}
+                                help="Copy one for WhatsApp, or put it in a love letter they can keep."
+                                className="scroll-mt-24 pb-4"
+                            />
 
                             {/* Pricing strip (derived from pricing.js) */}
                             <section aria-labelledby="price-title" className="border-t border-line py-12 sm:py-16">
@@ -369,30 +286,12 @@ export default function AnniversaryPage() {
                                 </div>
                             </section>
 
+                            <HubTips lang="en" tips={e.tips} />
+
                             {/* FAQ (visible text === FAQPage JSON-LD text) */}
-                            <section aria-labelledby="faq-title" className={`border-t border-line py-12 sm:py-16 ${LAZY}`}>
-                                <div className="grid gap-8 lg:grid-cols-12">
-                                    <h2 id="faq-title" className="font-display text-display-m text-ink lg:col-span-4">
-                                        Frequently Asked Questions
-                                    </h2>
-                                    <div className="divide-y divide-line rounded-card border border-line bg-surface lg:col-span-8">
-                                        {FAQS.map((faq, idx) => (
-                                            <details key={faq.question} open={idx === 0} className="group/faq [&_summary::-webkit-details-marker]:hidden">
-                                                <summary className="flex min-h-[56px] cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 text-left text-base font-semibold text-ink sm:px-6">
-                                                    <span className="text-pretty">{faq.question}</span>
-                                                    <ChevronDown
-                                                        size={20}
-                                                        strokeWidth={1.75}
-                                                        aria-hidden="true"
-                                                        className="shrink-0 text-muted transition-transform duration-240 ease-expo group-open/faq:rotate-180"
-                                                    />
-                                                </summary>
-                                                <p className="px-5 pb-5 text-[15px] leading-relaxed text-muted text-pretty sm:px-6">{faq.answer}</p>
-                                            </details>
-                                        ))}
-                                    </div>
-                                </div>
-                            </section>
+                            <HubFaq lang="en" faqs={faqs} />
+
+                            <RelatedLinks lang="en" related={e.related} />
                         </div>
                     </main>
                 </PageTransition>

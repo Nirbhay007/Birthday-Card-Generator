@@ -3,6 +3,8 @@ import prisma from '@/lib/prisma';
 import { deleteFilesFromR2, listR2Page, getR2KeyFromUrl } from '@/lib/r2';
 import { voiceKeyFromUrl } from '@/lib/grants';
 import { cronAuthResponse } from '@/lib/secretCompare';
+import { sweepReactions } from '@/lib/reactionCleanup';
+import { runSongRetention } from '@/lib/songs/retention';
 
 /**
  * GET /api/cron/cleanup — daily storage purge (04:00 UTC).
@@ -36,6 +38,19 @@ import { cronAuthResponse } from '@/lib/secretCompare';
  *    referenced majority. `?lookbackDays=N` (1-400) widens window (a) for a
  *    manual backfill; `?dryRun=1` reports what would go and changes nothing.
  *
+ * 3. Birth details (night sky): an expired free card's six born* columns are
+ *    cleared with its photos, under the same free-card guard. Paid cards keep
+ *    them for the card's life. Photo captions go with their Photo rows.
+ * 4. Reaction clips (src/lib/reactionCleanup.js): 30-day expiry, the day-23
+ *    reminder, unfinished uploads, orphaned objects, old records.
+ * 5. "Their song" retention (src/lib/songs/retention.js, also run every five
+ *    minutes by /api/cron/songs; every step is idempotent): unpaid drafts, the
+ *    brief facts, unpublished takes and everything past 730 days, with each
+ *    take's frozen provider input (SongTake.spec, which embeds the lyric text)
+ *    wiped with its take, and the orphan sweep of the songs/ files. A card with
+ *    a published song is never an expired free card (FREE_CARD.songUrl).
+ *    Skipped on ?dryRun=1, which the song sweeps have no mode for.
+ *
  * Paid cards (isVip, isVipPro, isGroup, or any plan) are never touched, and an
  * object another card still references is never deleted. A photo URL can only
  * ever delete a photos/ key, a voice URL only a voice/ key.
@@ -49,6 +64,8 @@ const FREE_CARD = {
     isVipPro: false,
     isGroup: false,
     plan: null,
+    // A card carrying a purchased song keeps its photos and details.
+    songUrl: null,
 };
 
 const SWEEPS = [
@@ -138,12 +155,14 @@ async function usedKeys(keys) {
 async function purgeExpiredBatch(pages, { dryRun }) {
     const photoPages = pages.filter((p) => p.photos.length > 0);
     const voicePages = pages.filter((p) => p.voiceUrl);
+    const bornPages = pages.filter((p) => p.bornOn);
     const photoKeys = [...new Set(photoPages.flatMap((p) => p.photos.map((ph) => photoKeyFromUrl(ph.url))).filter(Boolean))];
     const voiceKeys = [...new Set(voicePages.map((p) => voiceKeyFromUrl(p.voiceUrl)).filter(Boolean))];
-    const result = { photoPages: photoPages.length, voiceNotes: 0, blobs: 0 };
+    const result = { photoPages: photoPages.length, voiceNotes: 0, birthDetails: 0, blobs: 0 };
 
     if (dryRun) {
         result.voiceNotes = voicePages.length;
+        result.birthDetails = bornPages.length;
         result.blobs = photoKeys.length + voiceKeys.length;
         return result;
     }
@@ -164,6 +183,13 @@ async function purgeExpiredBatch(pages, { dryRun }) {
             data: { voiceUrl: null },
         });
         result.voiceNotes = cleared.count;
+    }
+    if (bornPages.length > 0) {
+        const cleared = await prisma.birthdayPage.updateMany({
+            where: { id: { in: bornPages.map((p) => p.id) }, reminderEmail: null, ...FREE_CARD },
+            data: { bornOn: null, bornTime: null, bornPlace: null, bornLat: null, bornLon: null, bornTz: null },
+        });
+        result.birthDetails = cleared.count;
     }
 
     // Then storage, only for keys nothing references any more (another card
@@ -235,11 +261,25 @@ export async function GET(request) {
         const deadline = now + TIME_BUDGET_MS;
         const sevenDaysAgo = new Date(now - 7 * DAY_MS);
 
+        // 0. Retention of personal media comes first and has its own time
+        // slice, so a long storage sweep below can never starve it. Neither
+        // can fail the rest of the run.
+        const reactions = await sweepReactions({ deadline: Math.min(deadline, now + 15_000), dryRun, now });
+        let songs = { skipped: 'dryRun' };
+        if (!dryRun) {
+            try {
+                songs = await runSongRetention({ now: new Date(now), budgetMs: 10_000 });
+            } catch (songErr) {
+                console.error('[SongCleanup] failed:', songErr?.message || songErr);
+                songs = { errors: ['retention'] };
+            }
+        }
+
         // 1. Expired free cards that still hold media. Belated cards created
         // recently are protected for at least 7 days from creation. The
         // BirthdayPage rows stay for marketing/retargeting data. Worked in
         // batches so a backlog never loads thousands of cards at once.
-        const totals = { photoPages: 0, voiceNotes: 0, blobs: 0 };
+        const totals = { photoPages: 0, voiceNotes: 0, birthDetails: 0, blobs: 0 };
         const seen = [];
         for (let round = 0; round < MAX_EXPIRED_ROUNDS && Date.now() < deadline; round++) {
             const expiredPages = await prisma.birthdayPage.findMany({
@@ -250,7 +290,7 @@ export async function GET(request) {
                     ...(seen.length ? { id: { notIn: seen } } : {}),
                     AND: [
                         { OR: [{ birthdayDate: { lt: sevenDaysAgo } }, { birthdayDate: null }] },
-                        { OR: [{ photos: { some: {} } }, { voiceUrl: { not: null } }] },
+                        { OR: [{ photos: { some: {} } }, { voiceUrl: { not: null } }, { bornOn: { not: null } }] },
                     ],
                 },
                 orderBy: { createdAt: 'asc' },
@@ -258,6 +298,7 @@ export async function GET(request) {
                 select: {
                     id: true,
                     voiceUrl: true,
+                    bornOn: true,
                     photos: { select: { url: true } },
                 },
             });
@@ -267,6 +308,7 @@ export async function GET(request) {
             const batch = await purgeExpiredBatch(expiredPages, { dryRun });
             totals.photoPages += batch.photoPages;
             totals.voiceNotes += batch.voiceNotes;
+            totals.birthDetails += batch.birthDetails;
             totals.blobs += batch.blobs;
             if (expiredPages.length < EXPIRED_BATCH) break;
         }
@@ -316,9 +358,12 @@ export async function GET(request) {
             deletedExpiredPhotoPages: totals.photoPages,
             deletedExpiredBlobs: totals.blobs,
             deletedExpiredVoiceNotes: totals.voiceNotes,
+            clearedExpiredBirthDetails: totals.birthDetails,
             deletedOrphanedBlobs,
             orphans,
             keptReminderPagesWithPhotos: keptReminderPages,
+            reactions,
+            songs,
             durationMs: Date.now() - now,
         });
     } catch (error) {

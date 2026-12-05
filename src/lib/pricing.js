@@ -13,9 +13,16 @@
  *   Love Letter Universe ₹99/$3.99 (its own /premium product)
  *   Birthday Pass ₹299/$9.99 (its own /pass product: Premiere on up to 5
  *   cards for a year; delivered as a magic key, no account)
+ *   Their song ₹199/$5.99 per card (an add-on on any plan, not a plan: it
+ *   grants no flags, it unlocks the Song its order names)
  */
 
 import { PLAN_IDS, PLAN_RANK } from './planRank';
+import { SONGS_LIVE } from './features';
+
+// Feature flags live in features.js; the song flag is re-exported here for the
+// pricing and checkout code that already imports from this module.
+export { SONGS_LIVE };
 
 // Flip to false to hide Premiere everywhere (QA guardrail: voice/midnight/film
 // must work on iOS Safari and Android Chrome before Premiere is sold).
@@ -62,14 +69,35 @@ export const TIERS = {
         grants: null,
         razorpay: { name: 'BirthdayGen Birthday Pass', description: 'Premiere on every card for a year · one-time' },
     },
+    // An add-on for one card on any plan. It grants nothing by itself: the order
+    // names a Song (PremiumOrder.songId) and paying starts its first take.
+    song: {
+        id: 'song', plan: null, notesProduct: 'birthday-song', requiresPage: true,
+        prices: { IN: { minor: 19900, currency: 'INR' }, INTL: { minor: 599, currency: 'USD' } },
+        grants: null,
+        razorpay: { name: 'BirthdayGen Song', description: 'A birthday song with their name · 2 takes' },
+    },
+};
+
+// "Their song": about 90 seconds, sung with their name, two takes. Limits are
+// enforced server-side (src/lib/songs). Retention is in days.
+export const SONG = {
+    lengthSec: 90,
+    takes: 2,
+    freeDrafts: 3,
+    paidDrafts: 3,
+    maxSlots: 5,
+    retentionDays: 730,
+    draftDays: 30,
+    refundLine: 'If it does not record, or neither take works for you, message us within 7 days for a full refund. A refunded song comes off the card.',
 };
 
 export const CARD_TIER_IDS = ['card_vip', 'card_premiere', 'group_card'];
 // Every tier the order route sells. CARD_TIER_IDS stays the three card plans
-// (the ones with a plan and grants); 'universe' and 'pass' are standalone.
-export const TIER_IDS = [...CARD_TIER_IDS, 'universe', 'pass'];
+// (the ones with a plan and grants); 'universe', 'pass' and 'song' are standalone.
+export const TIER_IDS = [...CARD_TIER_IDS, 'universe', 'pass', 'song'];
 export const PLAN_TO_TIER = { vip: 'card_vip', premiere: 'card_premiere', group: 'group_card' };
-export const TIER_TO_PLAN = { card_vip: 'vip', card_premiere: 'premiere', group_card: 'group', universe: null, pass: null };
+export const TIER_TO_PLAN = { card_vip: 'vip', card_premiere: 'premiere', group_card: 'group', universe: null, pass: null, song: null };
 
 const hasOwn = (obj, key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key);
 const normRegion = (region) => (region === 'INTL' ? 'INTL' : 'IN');
@@ -100,7 +128,7 @@ export function midnightAvailable(birthdayDate, now = new Date()) {
     return isFutureBirthday(birthdayDate, now);
 }
 
-/** True for 'card_vip' | 'card_premiere' | 'group_card' | 'universe' | 'pass'. */
+/** True for 'card_vip' | 'card_premiere' | 'group_card' | 'universe' | 'pass' | 'song'. */
 export function isTierId(id) {
     return hasOwn(TIERS, id);
 }
@@ -183,7 +211,7 @@ export function serverAmount(tierId, region, currentPlan = 'free') {
     return { amount: q.minor, currency: q.currency, included: q.included };
 }
 
-/** Card flags a paid tier grants, or null (universe / pass / unknown). */
+/** Card flags a paid tier grants, or null (universe / pass / song / unknown). */
 export function grantsFor(tierId) {
     return isTierId(tierId) ? TIERS[tierId].grants : null;
 }
@@ -220,10 +248,10 @@ export function groupSplit(friends = 6, region = 'IN') {
 // midnight, so the copy says "your time" (never implies the recipient's zone).
 export const PREMIERE_MIDNIGHT_LINE = 'Opens at exactly 12:00 AM, your time, on their birthday';
 const PREMIERE_OTHER_LINES = [
-    'Your voice plays when they open it',
-    'A birthday film from your photos and words',
-    'A secret gift they scratch to reveal',
-    'See when they open it and blow the candles',
+    'Flies in as a paper plane from your city, or their photo turns to stardust',
+    'Your voice when they open it, and a film from your photos',
+    'A secret gift they scratch to reveal, and the sky the night they were born',
+    'See when they open it, and their reaction if they record one',
 ];
 // What "Everything in …" refers to: Group sits on Premiere unless it is off.
 const GROUP_BASE = PREMIERE_ENABLED ? 'Premiere' : 'VIP';
@@ -258,13 +286,14 @@ export const PLANS = {
         flames: 3,
         includesPrevious: null,
         icon: 'flame',
-        // Five lines (PlanCard shows five). The looks line counts the festival
-        // and kids looks; the sounds and the handwritten letter are VIP perks
-        // (entitlements soundscape / handwriting).
+        // Five lines (PlanCard shows five). "Background songs" are the card's
+        // music tracks; "song" on its own always means the Their song add-on.
+        // The sounds and the handwritten letter are VIP perks (entitlements
+        // soundscape / handwriting).
         outcomes: [
-            `All ${COUNTS.looks} looks, with festival and kids looks`,
-            `${COUNTS.songs} songs, plus party sounds when the candles go out`,
-            `All ${COUNTS.maxPhotos} photos, kept forever`,
+            'Opens as a pop-up card or a holo foil they tilt',
+            `All ${COUNTS.looks} looks and ${COUNTS.songs} background songs, with party sounds`,
+            `${COUNTS.maxPhotos} photos as a dated memory lane, kept forever`,
             'Your message handwritten in ink on parchment',
             'A keepsake image they can save, with no BirthdayGen promos',
         ],
@@ -291,7 +320,7 @@ export const PLANS = {
             'One link the whole gang can sign',
             'Their wishes on a wall inside the card',
             `Everything in ${GROUP_BASE}`,
-            'Hide any wish with one tap',
+            'A live party room: friends open it together',
             groupSplit(6, 'IN').label,
         ],
         ctaLabel: 'Make it a group card',
@@ -334,7 +363,7 @@ export const PLANS = {
 
 // One-line "what you get" for compact rows and the post-create teaser.
 const PLAN_HIGHLIGHTS = {
-    vip: `All ${COUNTS.looks} looks, ${COUNTS.songs} songs and every photo, kept forever.`,
+    vip: `All ${COUNTS.looks} looks, ${COUNTS.songs} background songs and every photo, kept forever.`,
     premiere: 'Opens at 12:00 AM, plays your voice, and comes with a birthday film.',
     // Not a repeat of the tagline ('Everyone signs one card').
     group: `A contributor link and a wishes wall, plus everything in ${GROUP_BASE}.`,
@@ -374,12 +403,14 @@ export function planCopy(plan, { midnight = true } = {}) {
  */
 export const FEATURE_MATRIX = [
     { id: 'reveal', label: 'Gift reveal, candles, confetti, hearts', free: true, vip: true, premiere: true, group: true, isNew: false },
+    { id: 'openings', label: 'How it opens', free: 'Gift box', vip: '+ Pop-up card, Holo foil', premiere: 'All 5', group: 'All 5', isNew: true },
     { id: 'looks', label: 'Looks', free: String(COUNTS.freeLooks), vip: String(COUNTS.looks), premiere: String(COUNTS.looks), group: String(COUNTS.looks), isNew: false },
-    { id: 'songs', label: 'Songs', free: 'Classic', vip: String(COUNTS.songs), premiere: String(COUNTS.songs), group: String(COUNTS.songs), isNew: false },
+    { id: 'songs', label: 'Background songs', free: 'Classic', vip: String(COUNTS.songs), premiere: String(COUNTS.songs), group: String(COUNTS.songs), isNew: false },
     { id: 'photos', label: 'Photos shown', free: String(COUNTS.freePhotos), vip: String(COUNTS.maxPhotos), premiere: String(COUNTS.maxPhotos), group: String(COUNTS.maxPhotos), isNew: false },
     { id: 'photosKept', label: 'Photos kept', free: '7 days after birthday', vip: 'Forever', premiere: 'Forever', group: 'Forever', isNew: false },
+    { id: 'memoryLane', label: 'Photos as a dated memory lane', free: false, vip: true, premiere: true, group: true, isNew: true },
     { id: 'keepsake', label: 'Keepsake image', free: false, vip: true, premiere: true, group: true, isNew: false },
-    { id: 'customize', label: 'Change look and song anytime', free: false, vip: true, premiere: true, group: true, isNew: false },
+    { id: 'customize', label: 'Change look and background song anytime', free: false, vip: true, premiere: true, group: true, isNew: false },
     { id: 'soundscape', label: 'Party sounds when the candles go out', free: false, vip: true, premiere: true, group: true, isNew: true },
     { id: 'handwriting', label: 'Message handwritten in ink', free: false, vip: true, premiere: true, group: true, isNew: true },
     { id: 'noPromo', label: 'No BirthdayGen promos on their card', free: false, vip: true, premiere: true, group: true, isNew: true },
@@ -387,11 +418,27 @@ export const FEATURE_MATRIX = [
     { id: 'voice', label: 'Your voice note', free: false, vip: false, premiere: true, group: true, isNew: true },
     { id: 'film', label: 'Birthday film', free: false, vip: false, premiere: true, group: true, isNew: true },
     { id: 'secretGift', label: 'Secret gift scratch card', free: false, vip: false, premiere: true, group: true, isNew: true },
+    { id: 'nightSky', label: 'The sky the night they were born', free: false, vip: false, premiere: true, group: true, isNew: true },
+    { id: 'reaction', label: 'Their reaction video, if they record one', free: false, vip: false, premiere: true, group: true, isNew: true },
     { id: 'receipt', label: 'Open receipt', free: false, vip: false, premiere: true, group: true, isNew: true },
     { id: 'delivery', label: 'Scheduled delivery', free: false, vip: false, premiere: true, group: true, isNew: false },
     { id: 'groupWall', label: 'Contributor link and wishes wall', free: false, vip: false, premiere: false, group: true, isNew: false },
+    { id: 'party', label: 'Live party room', free: false, vip: false, premiere: false, group: true, isNew: true },
     { id: 'hideWishes', label: 'Hide wishes', free: false, vip: false, premiere: false, group: true, isNew: true },
 ];
+
+/**
+ * The "Their song" note shown beside the plan matrix (never a row in it: it is
+ * not part of any plan). The AI is named, as it is everywhere the song is sold.
+ * → { title: 'Add-on: Their song', line }
+ */
+export function songAddonNote(region = 'IN') {
+    const price = priceOf('song', region).label;
+    return {
+        title: 'Add-on: Their song',
+        line: `An AI-written, AI-sung birthday song with their name, ${price} per card on any plan.`,
+    };
+}
 
 // The 7-day refund ships behind this flag. The owner must confirm it before
 // deploy (ownerConfirmed), or set enabled:false to hide every refund line.
@@ -473,8 +520,8 @@ export function explainRecommendation({
     if (hasOwn(PLAN_TO_TIER, intent) && PLAN_RANK[intent] > PLAN_RANK[current]) {
         // 2. A plan intent from this session (bgen-intent-plan) above the current plan.
         plan = intent; reason = 'intent';
-    } else if (s.voice || s.secretGift || (s.reveal && midnight)) {
-        // 3. Premiere inputs already saved on the card.
+    } else if (s.voice || s.secretGift || (s.reveal && midnight) || s.editionPlan === 'premiere') {
+        // 3. Premiere inputs (or a Premiere opening) already saved on the card.
         plan = 'premiere'; reason = 'saved';
     } else if (inList(GROUP_RELATIONSHIPS, relationship)) {
         // 4. Colleague / Boss / Teacher.
@@ -482,8 +529,8 @@ export function explainRecommendation({
     } else if (midnight && inList(PREMIERE_RELATIONSHIPS, relationship)) {
         // 5. Close family, partners and best friends (their midnight is ahead).
         plan = 'premiere'; reason = 'relationship';
-    } else if ((Number(lockedPhotosCount) || 0) > 0 || pickedVipTheme || pickedVipTrack) {
-        // 6. Locked photos or a VIP look/track picked.
+    } else if ((Number(lockedPhotosCount) || 0) > 0 || pickedVipTheme || pickedVipTrack || s.editionPlan === 'vip') {
+        // 6. Locked photos, or a VIP look/track/opening picked.
         plan = 'vip'; reason = 'locked';
     } else {
         // 7. Default.

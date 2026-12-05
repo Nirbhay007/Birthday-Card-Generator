@@ -30,16 +30,20 @@ function signal(name, on) {
 }
 
 /**
- * FilmLauncher({ page, photoUrl })
+ * FilmLauncher({ page, photoUrl, quiet, deck })
  * Premiere: "Watch your birthday film" opens the InstantCinemaPlayer, fed
- * with this card's names, first photo, message and age. The ambience canvas
- * pauses while it plays. The card music is NOT ducked: the film has no sound
- * of its own, the card's song is its soundtrack (on iOS a duck is a pause,
- * which made the film silent). Its mute button follows the music player, and
- * the mic in the last scene still ducks the song while it listens.
+ * with this card's names, first photo, message and age. `deck` is the film's
+ * occasion deck (premium/occasions.js): 'birthday' by default; an occasion card
+ * passes its own (anniversary, valentine, friendship) and the words drop
+ * "birthday". The ambience canvas pauses while it plays. The card music is NOT
+ * ducked: the film has no sound of its own, the card's song is its soundtrack
+ * (on iOS a duck is a pause, which made the film silent). Its mute button
+ * follows the music player, and the mic in the last scene still ducks the song
+ * while it listens.
  */
-export default function FilmLauncher({ page, photoUrl = null, quiet = false }) {
+export default function FilmLauncher({ page, photoUrl = null, quiet = false, deck = 'birthday' }) {
     const [open, setOpen] = useState(false);
+    const noun = deck === 'birthday' ? 'birthday film' : 'film';
 
     const close = useCallback(() => setOpen(false), []);
 
@@ -58,7 +62,7 @@ export default function FilmLauncher({ page, photoUrl = null, quiet = false }) {
     const from = page?.senderName || 'Someone who loves you';
 
     return (
-        <section aria-label="Your birthday film" className="bgc-panel overflow-hidden rounded-3xl">
+        <section aria-label={`Your ${noun}`} className="bgc-panel overflow-hidden rounded-3xl">
             <div className="p-4 sm:p-5">
                 <div className="flex items-center gap-4">
                     <div
@@ -78,14 +82,14 @@ export default function FilmLauncher({ page, photoUrl = null, quiet = false }) {
                             <Clapperboard size={14} strokeWidth={1.75} aria-hidden="true" /> A film for you
                         </p>
                         <p className="bgc-heading m-0 mt-1 text-lg font-bold leading-snug">
-                            {page?.senderName ? `${from} made you a birthday film` : 'A birthday film, made from your photos and words'}
+                            {page?.senderName ? `${from} made you a ${noun}` : `A ${noun}, made from your photos and words`}
                         </p>
                         <p className="bgc-muted m-0 mt-1 text-sm">Under a minute. Sound on.</p>
                     </div>
                 </div>
                 <button type="button" onClick={launch} className="bgc-btn bgc-btn-accent mt-4 h-14 w-full px-5 text-base">
                     <Play size={18} strokeWidth={2} aria-hidden="true" />
-                    Watch your birthday film
+                    Watch your {noun}
                 </button>
             </div>
 
@@ -99,7 +103,7 @@ export default function FilmLauncher({ page, photoUrl = null, quiet = false }) {
                         photoUrl={photoUrl}
                         letter={page?.message || ''}
                         age={page?.age ?? null}
-                        occasion="birthday"
+                        occasion={deck}
                         onClose={close}
                         onCloseToScroll={close}
                     />,

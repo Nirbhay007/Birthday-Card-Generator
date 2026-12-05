@@ -4,6 +4,14 @@ import {
     Sparkles, Heart, Laugh, Users, Award, MessageCircle, ArrowRight, HeartHandshake, Glasses, Flower2, Gamepad2,
     Crown, Gem, Flame, Smile, Rocket, Rainbow, Cake, Coffee, Briefcase, GraduationCap, Clock, Languages, Camera, Quote,
 } from 'lucide-react';
+import { isLive } from '@/content/schema';
+import { getLanding } from '@/content/landing/index';
+import { listOccasionEntries } from '@/content/occasions/index';
+import { LOCALES, OCCASIONS_INDEX_PATH, landingPath, occasionPath } from '@/lib/i18n/locales';
+import { alternatesFor } from '@/lib/seoRoutes';
+import { SITE_NAME, SITE_URL, absoluteUrl } from '@/lib/site';
+import { TOOL_LABELS } from '@/components/hubs/hubCopy';
+import { CHIP } from '@/components/hubs/wishStyles';
 import { getAllCategories, getGroupedCategories, getTotalWishCount, WISH_CATEGORIES } from '@/lib/wishesData';
 import { getAgePagesSorted, ordinal } from '@/lib/ageWishesData';
 import { getBreadcrumbSchema, getCollectionSchema, getItemListSchema, serializeJsonLd } from '@/lib/seo';
@@ -15,7 +23,7 @@ import PageTransition from '@/components/ui/PageTransition';
 import CardPreview from '@/components/card-preview/CardPreview';
 import WishCard from './[slug]/WishCard';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 
 export const revalidate = 86400;
 
@@ -66,33 +74,31 @@ const FEATURED_WISHES = [
 // 768px); the 7/5 asymmetry starts at lg.
 const FEATURED_SPANS = ['md:col-span-6 lg:col-span-7', 'md:col-span-6 lg:col-span-5', 'md:col-span-6 lg:col-span-5', 'md:col-span-6 lg:col-span-7'];
 
-const JUMP_TO = ['best-friend', 'mom', 'romantic', 'funny', 'hindi', 'dad', 'husband', 'wife'];
+const JUMP_TO = ['best-friend', 'mom', 'romantic', 'funny', 'dad', 'husband', 'wife', 'sister'];
 
 const DESCRIPTION = `Explore ${TOTAL_WISHES} curated birthday wishes in ${TOTAL_COLLECTIONS} collections for best friends, partners, family, regional languages and milestones. Copy a quote or turn it into an interactive birthday card with candles.`;
 
-// openGraph without `images` drops the root image, and summary_large_image
-// needs one.
-const OG_IMAGE = '/api/og?name=Friend&theme=fun';
+// The share image is wishes/opengraph-image.js (built once, static); no image
+// fields here, so the file convention applies. hreflang lists /hi and
+// /hinglish once they are approved.
+const { canonical: CANONICAL, languages: LANGUAGES } = alternatesFor('/wishes');
 
 export const metadata = {
     title: 'Birthday Wishes, Quotes & Greetings Library',
     description: DESCRIPTION,
-    alternates: {
-        canonical: '/wishes',
-    },
+    alternates: LANGUAGES ? { canonical: CANONICAL, languages: LANGUAGES } : { canonical: CANONICAL },
     openGraph: {
-        title: 'Birthday Wishes & Message Library | BirthdayGen',
+        title: `Birthday Wishes & Message Library | ${SITE_NAME}`,
         description: 'Find the perfect birthday message and turn it into a personalized birthday page with candles they blow out and music.',
-        url: `${baseUrl}/wishes`,
-        siteName: 'BirthdayGen',
+        url: absoluteUrl(CANONICAL),
+        siteName: SITE_NAME,
         type: 'website',
-        images: [{ url: OG_IMAGE, width: 1200, height: 630, alt: 'Birthday wishes library on BirthdayGen' }],
+        locale: LOCALES.en.ogLocale,
     },
     twitter: {
         card: 'summary_large_image',
-        title: 'Birthday Wishes & Message Library | BirthdayGen',
+        title: `Birthday Wishes & Message Library | ${SITE_NAME}`,
         description: 'Find the perfect birthday message and turn it into a personalized birthday page.',
-        images: [OG_IMAGE],
     },
 };
 
@@ -118,12 +124,23 @@ const CATEGORY_ICONS = {
     'coworker': Briefcase,
     'teacher': GraduationCap,
     'belated': Clock,
-    'hindi': Languages,
     'marathi': Languages,
     'tamil': Languages,
     'telugu': Languages,
     'bengali': Languages,
     'punjabi': Languages,
+    'kannada': Languages,
+    'bhabhi': Flower2,
+    'jiju': Gamepad2,
+    'sister-in-law': Flower2,
+    'brother-in-law': Gamepad2,
+    'mother-in-law': HeartHandshake,
+    'father-in-law': Glasses,
+    'daughter-in-law': Rainbow,
+    'employee': Briefcase,
+    'kids': Rocket,
+    'myself': Smile,
+    'with-name': Quote,
     'uncle': Users,
     'aunt': Heart,
     'cousin': Sparkles,
@@ -154,7 +171,7 @@ const TIPS = [
 
 const CRUMBS = [
     { name: 'Home', url: '/' },
-    { name: 'Birthday Wishes Library', url: '/wishes' },
+    { name: 'Wishes', url: '/wishes' },
 ];
 
 // Content-heavy sections below the fold render lazily (DESIGN.md §9).
@@ -168,6 +185,26 @@ export default function WishesIndexPage() {
     const jumpTo = JUMP_TO.map((slug) => bySlug.get(slug)).filter(Boolean);
 
     const breadcrumbs = getBreadcrumbSchema(baseUrl, CRUMBS);
+
+    // Ways in beside the relationship collections: occasions, other languages, free tools.
+    // Only approved hubs are linked (drafts stay unlinked).
+    const occasionLinks = listOccasionEntries('en', { live: true }).map((e) => ({
+        key: e.slug, href: occasionPath('en', e.slug), label: e.nav, lang: undefined,
+    }));
+    const languageLinks = ['hi', 'hinglish']
+        .filter((lang) => isLive(getLanding(lang)))
+        .map((lang) => ({
+            key: lang,
+            href: landingPath(lang),
+            label: lang === 'hi' ? 'हिन्दी शुभकामनाएं' : 'Hinglish wishes',
+            lang: LOCALES[lang].htmlLang,
+        }));
+    const toolLinks = Object.entries(TOOL_LABELS).map(([slug, label]) => ({ key: slug, href: `/tools/${slug}`, label, lang: undefined }));
+    const strips = [
+        { id: 'strip-occasions', title: 'Festivals and occasions', links: occasionLinks, all: { href: OCCASIONS_INDEX_PATH, label: 'All occasions' } },
+        { id: 'strip-languages', title: 'In Hindi and Hinglish', links: languageLinks, all: null },
+        { id: 'strip-tools', title: 'Free tools', links: toolLinks, all: null },
+    ].filter((strip) => strip.links.length > 0);
 
     const collectionSchema = getCollectionSchema(baseUrl, {
         title: 'Birthday Wishes, Quotes & Greetings Library',
@@ -269,7 +306,7 @@ export default function WishesIndexPage() {
                                     Start with one of these
                                 </h2>
                                 <p className="mt-2 text-[15px] text-muted text-pretty">
-                                    Copy it, or tap Use In Card to drop it straight into a new card.
+                                    Copy it, or tap Use in card to drop it straight into a new card.
                                 </p>
                             </div>
                             <div className="mt-8 grid grid-cols-1 gap-x-5 md:grid-cols-12">
@@ -280,6 +317,37 @@ export default function WishesIndexPage() {
                                 ))}
                             </div>
                         </section>
+
+                        {/* Ways in beyond a person: occasions, languages, tools */}
+                        {strips.length > 0 ? (
+                            <section aria-labelledby="strips-title" className="border-t border-line py-12 sm:py-16">
+                                <h2 id="strips-title" className="font-display text-display-m text-ink text-balance">
+                                    Looking for something else?
+                                </h2>
+                                <div className="mt-6 space-y-6">
+                                    {strips.map((strip) => (
+                                        <div key={strip.id} role="group" aria-labelledby={strip.id}>
+                                            <p id={strip.id} className="text-sm font-medium text-muted">{strip.title}</p>
+                                            <ul className="mt-3 flex flex-wrap gap-2">
+                                                {strip.links.map((link) => (
+                                                    <li key={link.key}>
+                                                        <Link href={link.href} lang={link.lang} className={CHIP}>{link.label}</Link>
+                                                    </li>
+                                                ))}
+                                                {strip.all ? (
+                                                    <li>
+                                                        <Link href={strip.all.href} className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-[15px] font-semibold text-brand-700 underline-offset-4 hover:underline">
+                                                            {strip.all.label}
+                                                            <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                                                        </Link>
+                                                    </li>
+                                                ) : null}
+                                            </ul>
+                                        </div>
+                                    ))}
+                                </div>
+                            </section>
+                        ) : null}
 
                         {/* Every collection, grouped */}
                         <section aria-labelledby="collections-title" className={`border-t border-line py-12 sm:py-16 ${LAZY_SECTION}`}>

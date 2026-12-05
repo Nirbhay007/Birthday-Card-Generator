@@ -6,6 +6,7 @@ import ShareButtons from '@/components/ShareButtons';
 import MonetizationSlot from '@/components/MonetizationSlot';
 import TrackedLink from '@/components/site/TrackedLink';
 import { track } from '@/lib/track';
+import { getCardCopy } from '@/lib/occasionCopy';
 
 const FOOTER_CTA_HREF = '/?utm_source=recipient&utm_medium=card&utm_campaign=post_card_cta#create';
 
@@ -19,6 +20,8 @@ export default function CardFooter({ page, ent }) {
     const noPromo = !!(ent?.noPromo ?? page?.ent?.noPromo);
     const name = page?.recipientName || 'you';
     const sender = typeof page?.senderName === 'string' ? page.senderName.trim() : '';
+    const copy = getCardCopy(page?.occasion, page?.cardLang);
+    const birthday = copy.id === 'birthday';
 
     return (
         <footer className="mx-auto w-full max-w-xl pb-8 pt-4 text-center">
@@ -41,8 +44,8 @@ export default function CardFooter({ page, ent }) {
 
             <ShareButtons
                 pageId={page?.id}
-                title={`Happy Birthday ${page?.recipientName || ''}! 🎂`}
-                text="Open this on your phone and blow out the candles! ✨"
+                title={copy.shareTitle(page?.recipientName)}
+                text={copy.shareText}
             />
 
             {!noPromo ? (
@@ -50,7 +53,7 @@ export default function CardFooter({ page, ent }) {
                     <div className="bgc-panel mt-8 rounded-3xl p-5 sm:p-6">
                         <p className="bgc-heading m-0 text-xl font-bold leading-snug">Loved this surprise? Make one free</p>
                         <p className="bgc-muted m-0 mx-auto mt-1.5 max-w-xs text-[15px]">
-                            Photos, music and candles they can blow out. No signup.
+                            {copy.moment === 'candles' ? 'Photos, music and candles they can blow out. No signup.' : 'Photos, music and a moment to celebrate. No signup.'}
                         </p>
                         <TrackedLink
                             href={FOOTER_CTA_HREF}
@@ -59,7 +62,7 @@ export default function CardFooter({ page, ent }) {
                             onClick={() => track('recipient_footer_click', { path: '/b/[id]' })}
                             className="bgc-btn bgc-btn-accent mt-4 h-12 px-6 text-[15px]"
                         >
-                            Create a free birthday card
+                            {birthday ? 'Create a free birthday card' : 'Create a free card'}
                             <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />
                         </TrackedLink>
                     </div>

@@ -1,0 +1,3 @@
+module.exports=[65582,a=>{"use strict";var b=a.i(92462);a.i(5314);var c=a.i(86517);let d={contentType:"image/png",dynamicParams:!1,generateStaticParams:()=>(0,b.d)("en").filter(a=>"anniversary"!==a.slug).map(a=>({slug:a.slug})),size:{width:1200,height:630}};async function e(a){let{__metadata_id__:b,...e}=await a.params,f=(0,c.fillMetadataSegment)("/occasions/[slug]",e,"opengraph-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:f+"?ac5448a087157803"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(d)]}a.s(["default",0,e],65582)},19455,function(a){a.n(a.i(65582))}];
+
+//# sourceMappingURL=src_app_occasions_%5Bslug%5D_opengraph-image--metadata_01q5urqd4wq9b.js.map

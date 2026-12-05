@@ -1,0 +1,3 @@
+module.exports=[10406,a=>{a.v(b=>Promise.all(["server/chunks/ssr/1-2u_canvas-confetti_dist_confetti_module_mjs_04s0bdo7fenjl._.js"].map(b=>a.l(b))).then(()=>b(84874)))},87247,a=>{"use strict";var b=a.i(86320);Math.random().toString(36).slice(2,8),a.s(["f",0,function(a,c,d="overlay"){let e=(0,b.useRef)(c);(0,b.useRef)(null),(0,b.useEffect)(()=>{e.current=c}),(0,b.useEffect)(()=>{},[a,d])}])}];
+
+//# sourceMappingURL=_1g4e_pgkdgwmp._.js.map

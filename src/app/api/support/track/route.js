@@ -159,6 +159,43 @@ const EVENTS = new Set([
     'inapp_hint_shown',
     'inapp_open_browser_click',
     'demo_card_open',
+    // ── v3 (owner and creator surfaces only: recipients send nothing new) ──
+    // Openings. Labels carry an opening id or a role, never a city.
+    'create_edition_pick',
+    'edition_preview',
+    'edition_keep_click',
+    'place_pick',
+    // Their song. song_take_ready / song_take_failed are written by the server
+    // itself and are deliberately not accepted from browsers.
+    'song_studio_open',
+    'song_lyrics_written',
+    'song_lyrics_edited',
+    'song_checkout_start',
+    'song_take_started',
+    'song_take_published',
+    'song_downloaded',
+    'song_video_made',
+    'song_deleted',
+    // Memory lane and night sky
+    'lane_editor_open',
+    'lane_dates_saved',
+    'sky_birth_added',
+    'sky_teaser_view',
+    // Reaction replay and live party (owner side)
+    'reaction_setting_on',
+    'reaction_setting_off',
+    'reaction_watch',
+    'reaction_download',
+    'reaction_delete',
+    'party_link_copy',
+    'party_host_join',
+    'party_host_end',
+    // Occasions, tools and languages (never names, dates or ages)
+    'occasion_switch_open',
+    'occasion_pick',
+    'tool_result',
+    'tool_share',
+    'lang_switch',
 ]);
 
 // Money events: `amount` is MINOR units (paise / cents). Everything else
@@ -178,6 +215,7 @@ const MINOR_AMOUNT_EVENTS = new Set([
     'pass_success',
     'topup_click',
     'partner_gift_click',
+    'song_checkout_start',
 ]);
 // Donations: whole rupees, as they always were.
 const RUPEE_AMOUNT_EVENTS = new Set(['pay_click']);

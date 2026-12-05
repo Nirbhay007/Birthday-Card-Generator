@@ -1,0 +1,162 @@
+/* ==========================================================================
+   POP-UP CARD (live). The still frame is public/editions/popup-poster.v1.css
+   (the poster is the cover); this adds the kraft inside, the five paper
+   layers, the hinge and the shadows. Spans only: the card sits inside the
+   gate's <button>.
+   Reads --ed-tx / --ed-ty (the light, unitless -1..1, written by EditionHost)
+   and the look's --confetti-*, --cake-*, --candle-*. One SVG unit is --u.
+   Light comes from the top left: deeper layers cast longer shadows to the
+   bottom right (--sd). Parallax is 2D translate per layer, never preserve-3d,
+   so paint order stays the DOM order on every browser.
+   ========================================================================== */
+
+.pu-card {
+    --pu-h: var(--ed-card-h, min(42dvh, 22rem));
+    --u: calc(var(--pu-h) / 250);
+    --tx: var(--ed-tx, 0);
+    --ty: var(--ed-ty, 0);
+    position: relative;
+    display: block;
+    flex: none;
+    width: calc(var(--pu-h) * 0.8);
+    height: var(--pu-h);
+    perspective: 1200px;
+}
+.pu-card--sm {
+    --ed-card-h: 10.5rem;
+    perspective: 800px;
+}
+
+.pu-inside {
+    position: absolute;
+    inset: 0;
+    display: block;
+    overflow: hidden;
+    border-radius: calc(var(--pu-h) * 0.035);
+    background-color: #c9a778;
+    background-image:
+        radial-gradient(110% 80% at 15% 6%, rgba(255, 246, 224, 0.55), transparent 62%),
+        repeating-linear-gradient(96deg, rgba(86, 56, 26, 0.05) 0 1px, transparent 1px 3px),
+        linear-gradient(#d3b48a, #bd966a);
+    box-shadow: calc(var(--tx) * -8px) calc(14px - var(--ty) * 4px) 28px -10px rgba(0, 0, 0, 0.5);
+}
+.pu-card--sm .pu-inside { box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.5); }
+
+/* The floor the layers stand on: a lighter band with the card's crease along its top. */
+.pu-floor {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 78%;
+    bottom: 0;
+    display: block;
+    background: linear-gradient(rgba(70, 44, 18, 0.22), rgba(255, 240, 210, 0.1) 16%, rgba(70, 44, 18, 0.12));
+    box-shadow: 0 -1px 0 rgba(70, 45, 20, 0.3), inset 0 1px 0 rgba(255, 246, 224, 0.5);
+}
+
+.pu-layer {
+    position: absolute;
+    inset: 0;
+    display: block;
+    transform: translate3d(calc(var(--tx) * var(--pz, 0) * -8px), calc(var(--ty) * var(--pz, 0) * -6px), 0);
+}
+.pu-card[data-quality='full'] .pu-layer { will-change: transform; }
+.pu-rise {
+    position: absolute;
+    inset: 0;
+    display: block;
+    transform-origin: 50% var(--oy, 92%);
+    filter: drop-shadow(calc(var(--u) * var(--sd, 3) * 0.6) calc(var(--u) * var(--sd, 3)) calc(var(--u) * var(--sd, 3) * 1.1) rgba(48, 28, 8, 0.42));
+}
+.pu-card[data-pu='closed'] .pu-rise { opacity: 0; }
+.pu-svg {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* Cast by the cover while it hangs over the page; the gate fades it as the cover swings clear. */
+.pu-shade {
+    position: absolute;
+    inset: 0;
+    display: block;
+    pointer-events: none;
+    background: linear-gradient(90deg, rgba(45, 25, 8, 0.55), rgba(45, 25, 8, 0.12) 72%);
+}
+.pu-card[data-pu='open'] .pu-shade { opacity: 0; }
+
+/* The cover hangs on its left edge; the tilt flexes it a few degrees. */
+.pu-cover {
+    position: absolute;
+    inset: 0;
+    display: block;
+    transform-style: preserve-3d;
+    transform-origin: 0 50%;
+    rotate: 0 1 0 calc(var(--tx) * -3deg);
+}
+.pu-face {
+    position: absolute;
+    inset: 0;
+    display: block;
+    overflow: hidden;
+    border-radius: calc(var(--pu-h) * 0.035);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+}
+.pu-front .ed-poster {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    box-shadow: none;
+}
+/* The inside of the cover, seen once it has swung over to the left (its hinge is now on the right). */
+.pu-back {
+    transform: rotateY(180deg);
+    background: linear-gradient(270deg, rgba(60, 40, 15, 0.22), rgba(60, 40, 15, 0) 7%), radial-gradient(120% 90% at 80% 10%, #fff8e8, #f1e1bd);
+    outline: 1.5px dashed rgba(120, 84, 40, 0.4);
+    outline-offset: calc(var(--pu-h) * -0.03);
+}
+
+/* Paper cut-outs: a cream edge, the look's colours. */
+.pu-p { stroke: #fff8ea; stroke-width: 2; stroke-linejoin: round; paint-order: stroke; }
+.pu-n { stroke: none; }
+.pu-str { fill: none; stroke: #6b4a28; stroke-width: 0.9; stroke-linecap: round; }
+.pu-hl { fill: #fff; opacity: 0.38; }
+.pu-wt { fill: #8a5a2b; }
+.pu-plate { fill: #fff6e3; }
+.pu-flag { fill: #fff0cf; }
+.pu-bl { fill: #3b2a1a; font-family: var(--font-heading), Georgia, serif; font-weight: 700; text-anchor: middle; }
+.pu-1 { fill: var(--confetti-1, #e6495e); }
+.pu-2 { fill: var(--confetti-2, #f2a93b); }
+.pu-3 { fill: var(--confetti-3, #4fb3a5); }
+.pu-4 { fill: var(--confetti-4, #fff); }
+.pu-5 { fill: var(--confetti-5, #7c5cd6); }
+.pu-cb { fill: var(--cake-base, #ead7b0); }
+.pu-cf { fill: var(--cake-frost, #fffdf7); }
+.pu-cd { fill: var(--cake-drip, #c9a227); }
+.pu-ca { fill: var(--candle-a, #fff); }
+.pu-cc { fill: var(--candle-b, #d4af37); }
+
+/* Lite: no blurred silhouettes; a soft ellipse under what stands on the floor. */
+.pu-card[data-quality='lite'] .pu-rise { filter: none; }
+.pu-card[data-quality='lite'] .pu-stand .pu-rise::before {
+    content: '';
+    position: absolute;
+    left: 14%;
+    right: 14%;
+    top: calc(var(--oy, 88%) - 3%);
+    height: 8%;
+    background: radial-gradient(closest-side, rgba(48, 28, 8, 0.4), transparent);
+}
+
+/* Still: the diorama stands level. */
+.pu-card[data-quality='still'] .pu-layer,
+.pu-card[data-quality='still'] .pu-cover { transform: none; rotate: none; }
+@media (prefers-reduced-motion: reduce) {
+    .pu-layer { transform: none; }
+    .pu-cover { rotate: none; }
+}

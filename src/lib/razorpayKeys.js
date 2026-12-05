@@ -29,11 +29,26 @@ export function readServerEnv(name) {
 
 // The live site. A deployed build that calls itself this host reads and
 // writes the production database (Hyperdrive), whatever its worker name.
-const PRODUCTION_SITE = 'https://birthday.nirbhay.online';
+export const PRODUCTION_SITES = ['https://birthday.nirbhay.online'];
+
+function normalizeSite(value) {
+    return typeof value === 'string' ? value.trim().replace(/\/+$/, '').toLowerCase() : '';
+}
+
+/**
+ * Every host that counts as the live site: PRODUCTION_SITES plus the
+ * comma-separated NEXT_PUBLIC_EXTRA_PRODUCTION_SITES (set it to the new
+ * domain before moving, so the test-keys-on-production guard keeps working
+ * while both hosts are live).
+ */
+export function productionSites() {
+    const extra = readServerEnv('NEXT_PUBLIC_EXTRA_PRODUCTION_SITES').split(',');
+    return [...PRODUCTION_SITES, ...extra].map(normalizeSite).filter(Boolean);
+}
 
 function isProductionSite() {
-    const site = readServerEnv('NEXT_PUBLIC_SITE_URL').replace(/\/+$/, '').toLowerCase();
-    return process.env.NODE_ENV === 'production' && (!site || site === PRODUCTION_SITE);
+    const site = normalizeSite(readServerEnv('NEXT_PUBLIC_SITE_URL'));
+    return process.env.NODE_ENV === 'production' && (!site || productionSites().includes(site));
 }
 
 export function resolveRazorpayKeys() {

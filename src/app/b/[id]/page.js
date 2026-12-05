@@ -6,12 +6,15 @@ import BirthdayExperience from '@/components/BirthdayExperience';
 import ClientOnly from '@/components/ClientOnly';
 import GiftGateStatic from '@/components/card/GiftGateStatic';
 import CardFooter from '@/components/card/CardFooter';
-import { getBreadcrumbSchema, getGreetingCardSchema, serializeJsonLd } from '@/lib/seo';
-import { buildOgPath, THEME_BG } from '@/lib/og';
+import { EditionPoster, firstPhotoUrl } from '@/components/editions/posters';
+import { EDITION_HINTS, editionId } from '@/components/editions/registry';
+import { buildOgPath, ogOccasion, OG_OCCASION_HEADING, THEME_BG } from '@/lib/og';
 import { buildClientPage, getEntitlements, resolveActiveTheme } from '@/lib/entitlements';
 import { getLook } from '@/lib/cardLooks';
+import { OCCASIONS } from '@/lib/occasions';
 // The card experience styles (.bgc-*): only routes that render a card load them.
 import '@/components/card/card-experience.css';
+import { SITE_URL } from '@/lib/site';
 
 // ISR: cache each card page for 1 hour at the CDN.
 // Card views are the bulk of traffic, and page content only changes through
@@ -29,7 +32,7 @@ export async function generateStaticParams() {
     return [];
 }
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 
 /**
  * Cached per-request fetcher to prevent duplicate Prisma roundtrips
@@ -101,11 +104,18 @@ export async function generateMetadata({ params }) {
         theme: resolveActiveTheme(page, ent),
         senderName: page.senderName,
         plan: ent.paid ? ent.plan : undefined,
+        occasion: page.occasion,
     });
     const absoluteOgImage = `${baseUrl}${ogImage}`;
 
-    const title = `Happy Birthday ${page.recipientName}! 🎂`;
-    const description = `A special birthday surprise for ${page.recipientName} - open on your phone to blow out the candles! ✨`;
+    // Birthday cards keep their wording. An occasion card says its own line
+    // (the same one its preview image prints) and never mentions candles.
+    const occasion = ogOccasion(page.occasion);
+    const heading = occasion ? OG_OCCASION_HEADING[occasion] : 'Happy Birthday';
+    const title = `${heading} ${page.recipientName}! ${occasion ? OCCASIONS[occasion].emoji : '🎂'}`;
+    const description = occasion
+        ? `A special surprise for ${page.recipientName} - open it on your phone! ✨`
+        : `A special birthday surprise for ${page.recipientName} - open on your phone to blow out the candles! ✨`;
 
     return {
         title,
@@ -124,7 +134,7 @@ export async function generateMetadata({ params }) {
                     url: absoluteOgImage,
                     width: 1200,
                     height: 630,
-                    alt: `Happy Birthday ${page.recipientName} - tap to open surprise`,
+                    alt: `${heading} ${page.recipientName} - tap to open surprise`,
                 },
             ],
         },
@@ -151,48 +161,53 @@ export default async function BirthdayPage({ params }) {
         notFound();
     }
 
-    const breadcrumbs = getBreadcrumbSchema(baseUrl, [
-        { name: 'Home', url: '/' },
-        { name: `Birthday Page for ${page.recipientName}`, url: `/b/${id}` },
-    ]);
-
     // The single gating rule set (src/lib/entitlements.js). clientPage is an
     // explicit allowlist: editToken, reminder fields, ipAddress, source,
     // firstViewedAt and candleBlownAt never reach the browser. A Premiere
     // card before its midnight reveal is `sealed`: message, photos, voice
     // note and secret gift stay on the server (the client fetches them when
     // the countdown ends), so view-source spoils nothing.
-    const { clientPage, visiblePhotos, ent } = buildClientPage(page);
+    const { clientPage, clientPhotos, ent } = buildClientPage(page);
 
-    const greetingCardSchema = getGreetingCardSchema(baseUrl, clientPage.sealed ? { ...page, message: '' } : page);
+    // No JSON-LD on a personal card: the page is noindex, and the usual
+    // CreativeWork markup would print the message and the view count in the HTML.
     const activeTheme = clientPage.theme;
     const activeMusic = clientPage.music;
-    // Only render what the browser needs from each photo row.
-    const photos = visiblePhotos.map((p) => ({ id: p.id, url: p.url }));
+    // What the browser needs from each photo: { id, url }, plus the memory-lane
+    // year, month and caption on VIP and up (never on a free card).
+    const photos = clientPhotos;
     // Server-side guess for the first paint only; the client decides with its own clock.
     const sealed = isStillSealed(clientPage.revealAt);
 
-    return (
-        <>
-            <script
-                type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbs) }}
-            />
-            <script
-                type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: serializeJsonLd(greetingCardSchema) }}
-            />
+    // How it opens: the server paints the opening's poster at the gate (a tap
+    // before hydration plays it once it is ready). The Gift box has no poster,
+    // and a sealed card shows the countdown, never a poster.
+    const openingId = sealed ? null : editionId(clientPage.edition);
+    const opening = openingId
+        ? {
+            id: openingId,
+            art: <EditionPoster id={openingId} page={clientPage} photoUrl={openingId === 'stardust' ? firstPhotoUrl(photos) : ''} />,
+            hint: EDITION_HINTS[openingId],
+        }
+        : null;
 
-            <main className="bgc-main" data-theme={activeTheme}>
-                <ClientOnly fallback={<GiftGateStatic page={clientPage} sealed={sealed} />}>
-                    <BirthdayExperience
-                        page={clientPage}
-                        photos={photos}
-                        audioSlot={activeMusic !== 'off' ? <AudioPlayer track={activeMusic} placement="top-right" /> : null}
-                        shareSlot={<CardFooter page={clientPage} ent={ent} />}
-                    />
-                </ClientOnly>
-            </main>
-        </>
+    // "Their song" replaces the background track, even when the card's own
+    // music is off (the chip still mutes it).
+    const song = clientPage.song;
+    const audioSlot = song?.url
+        ? <AudioPlayer track="custom" src={song.url} customName={song.title || null} placement="top-right" />
+        : activeMusic !== 'off' ? <AudioPlayer track={activeMusic} placement="top-right" /> : null;
+
+    return (
+        <main className="bgc-main" data-theme={activeTheme}>
+            <ClientOnly fallback={<GiftGateStatic page={clientPage} sealed={sealed} opening={opening} />}>
+                <BirthdayExperience
+                    page={clientPage}
+                    photos={photos}
+                    audioSlot={audioSlot}
+                    shareSlot={<CardFooter page={clientPage} ent={ent} />}
+                />
+            </ClientOnly>
+        </main>
     );
 }

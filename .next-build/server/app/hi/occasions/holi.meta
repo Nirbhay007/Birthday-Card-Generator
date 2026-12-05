@@ -1,0 +1,44 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/hi/layout,_N_T_/hi/occasions/layout,_N_T_/hi/occasions/[slug]/layout,_N_T_/hi/occasions/[slug]/page,_N_T_/hi/occasions/holi"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/hi/occasions/$d$slug/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 160,
+                    "slots": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/da78799541d4a84d0f97f1bc63bcc7d7d1303c56ff7b7dc71e1e5ba1681d1934/$/hi/occasions/holi",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/hi/occasions/[slug]/page"
+    },
+    "isFallback": false
+  }
+}

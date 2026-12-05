@@ -6,15 +6,22 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-    ArrowLeft, ArrowRight, Cake, Camera, Crown, Gift, Heart, Laugh, Link2, Lock, Mic, MoonStar,
-    Music2, Palette, Quote, Scissors, Sparkles, Undo2, X,
+    ArrowLeft, ArrowRight, Cake, Camera, ChevronDown, Crown, Gift, Heart, Laugh, Link2, Lock, Mic, MoonStar,
+    Music2, PackageOpen, Palette, Quote, Scissors, Sparkles, Stars, Undo2, X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getAttributionSource } from '@/lib/attribution';
 import { track } from '@/lib/track';
 import { haptic, stepVariants } from '@/lib/motion';
-import { FREE_PHOTO_LIMIT, MAX_PHOTOS, PICKER_THEMES } from '@/lib/entitlements';
+import { FREE_PHOTO_LIMIT, MAX_PHOTOS, PICKER_THEMES, isFreeLook } from '@/lib/entitlements';
 import { COUNTS, PREMIERE_ENABLED } from '@/lib/pricing';
+import { OCCASION_CARDS_ENABLED, SONGS_LIVE } from '@/lib/features';
+import { CARD_OCCASIONS, OCCASIONS, nextOccurrence } from '@/lib/occasions';
+import { CARD_SOURCE_RE } from '@/lib/sources';
+import { getHubPrefill } from '@/lib/hubPrefill';
+import { parsePlace, placeSnapshot } from '@/lib/places';
+import { cleanBornDraft, toBornPayload } from '@/lib/birthData';
+import { toPhotoEntries } from '@/lib/memoryLane';
 import {
     consumePrefill, getPlanIntent, markCreateStarted, PREFILL_EVENT, readPrefill, scrollToCreate, setPlanIntent,
 } from '@/lib/prefill';
@@ -26,16 +33,20 @@ import FlameSpinner from './ui/FlameSpinner';
 import { toast } from './ui/toast';
 import { Price } from './ui/Price';
 import RelationshipPicker, { RELATIONSHIPS } from './create/RelationshipPicker';
-import ThemeCarousel, { freeThemeFor, isVipTheme, normalizeTheme, themeName } from './create/ThemeCarousel';
+import ThemeCarousel, { freeThemeFor, isVipTheme, normalizeTheme, radioArrowKeys, themeName } from './create/ThemeCarousel';
 import MusicRail, { isVipTrack } from './create/MusicRail';
+import EditionPicker, { OPENINGS, offeredEdition, openingPlan } from './create/EditionPicker';
 import PremiereExtras, { formatBirthday, isFutureBirthday } from './create/PremiereExtras';
 import VipExplainerSheet from './create/VipExplainerSheet';
 import WrapOverlay from './create/WrapOverlay';
 import { StepRibbon, STEP_TITLES } from './create/StepStrip';
 import useUndoStack from './create/useUndoStack';
-import { DRAFT_KEY, EMPTY_FORM } from './create/formState';
+import { DRAFT_KEY, EMPTY_FORM, SONG_INTENT_KEY } from './create/formState';
 
 const WishInspirationModal = dynamic(() => import('./WishInspirationModal'), { ssr: false });
+const OpeningPreview = dynamic(() => import('./create/OpeningPreview'), { ssr: false });
+// Only rendered from the second photo on, so the lane's editor stays out of the create bundle until then.
+const PhotoYearsRow = dynamic(() => import('./scenes/lane/PhotoYearsRow'), { ssr: false });
 
 // Older drafts are dropped: by then the birthday has usually passed, and an
 // old message must never ride along on a card for someone else.
@@ -58,29 +69,6 @@ const FUNNY_LINES = [
     'P.S. Cake calories don\'t count on birthdays. Science(ish). Enjoy! 🍰',
 ];
 
-// Wish/age hubs → relationship + look. Only picker themes.
-const FROM_MAP = {
-    'wishes/best-friend': { relationship: 'Best Friend', theme: 'fun' },
-    'wishes/mom': { relationship: 'Mom', theme: 'princess' },
-    'wishes/dad': { relationship: 'Dad', theme: 'elegant' },
-    'wishes/sister': { relationship: 'Sister', theme: 'princess' },
-    'wishes/brother': { relationship: 'Brother', theme: 'retro' },
-    'wishes/romantic': { relationship: 'Partner', theme: 'royal' },
-    'wishes/husband': { relationship: 'Husband', theme: 'royal' },
-    'wishes/wife': { relationship: 'Wife', theme: 'royal' },
-    'wishes/boyfriend': { relationship: 'Boyfriend', theme: 'midnight' },
-    'wishes/girlfriend': { relationship: 'Girlfriend', theme: 'princess' },
-    'wishes/son': { relationship: 'Son', theme: 'retro' },
-    'wishes/daughter': { relationship: 'Daughter', theme: 'princess' },
-    'wishes/grandma': { relationship: 'Grandma', theme: 'elegant' },
-    'wishes/grandpa': { relationship: 'Grandpa', theme: 'elegant' },
-    'wishes/coworker': { relationship: 'Colleague', theme: 'elegant' },
-    'wishes/teacher': { relationship: 'Teacher', theme: 'elegant' },
-    'wishes/funny': { relationship: 'Friend', theme: 'fun' },
-    'wishes/short-sweet': { relationship: 'Friend', theme: 'fun' },
-};
-
-const SOURCE_RE = /^(wishes|ages)\/[a-z0-9-]+$/;
 const PLAN_PARAMS = ['vip', 'premiere', 'group'];
 
 const inputCls = 'h-[52px] w-full rounded-xl border bg-surface px-4 text-base text-ink placeholder:text-subtle transition-[border-color,box-shadow] duration-160 focus:outline-none focus:ring-4';
@@ -91,6 +79,60 @@ const optionalCls = 'font-normal text-muted';
 const primaryCta = 'press inline-flex h-14 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-brand-600 px-5 text-base font-semibold text-white fine:hover:bg-brand-700 fine:hover:shadow-glow-flame disabled:cursor-not-allowed';
 
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const DEVANAGARI_RE = /[\u0900-\u097F]/;
+const GREETINGS = [
+    { value: '', label: 'English', lang: 'en' },
+    { value: 'hi', label: 'हिंदी', lang: 'hi' },
+];
+// The occasion chip's choices after Birthday: A to Z.
+const OCCASION_OPTIONS = Object.values(OCCASIONS).sort((a, b) => a.name.localeCompare(b.name));
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** An occasion id the card may use, or null (a birthday). Occasion cards are behind a flag. */
+function cleanOccasion(value) {
+    return OCCASION_CARDS_ENABLED && typeof value === 'string' && value !== 'birthday' && CARD_OCCASIONS.includes(value) ? value : null;
+}
+
+/** The next date an occasion falls on, when the card has no date yet and it fits the date field; '' otherwise. */
+function occasionDateFor(occasion, currentDate, { minDate, maxDate }) {
+    if (!occasion || currentDate) return '';
+    const next = nextOccurrence(occasion);
+    return next && next.date >= minDate && next.date <= maxDate ? next.date : '';
+}
+
+/** "Years together" asks for the age of an anniversary; other occasions have no age. */
+function agePrompt(occasion) {
+    if (!occasion) return { show: true, label: 'Turning', placeholder: 'e.g. 21', chips: true };
+    if (occasion === 'anniversary') return { show: true, label: 'Years together', placeholder: 'e.g. 5', chips: false };
+    return { show: false, label: '', placeholder: '', chips: false };
+}
+
+/** The date field's label: only a birthday is "Their birthday". */
+function dateLabel(occasion) {
+    if (!occasion) return 'Their birthday';
+    return occasion === 'anniversary' ? 'Anniversary date' : 'The date';
+}
+
+/** The song studio is next once this card exists: the "Their own song" tile's flag, or ?song=1. */
+function wantsSong() {
+    if (!SONGS_LIVE || typeof window === 'undefined') return false;
+    try {
+        if (new URLSearchParams(window.location.search).get('song') === '1') return true;
+        const flag = window.sessionStorage.getItem(SONG_INTENT_KEY);
+        return !!flag && flag !== '0' && flag !== 'false';
+    } catch {
+        return false;
+    }
+}
+
+/** Remember the plan an opening needs for the post-create sheet; never lowers an existing intent. */
+function noteOpeningIntent(plan) {
+    if (plan !== 'vip' && plan !== 'premiere') return;
+    const current = getPlanIntent();
+    if (current === 'premiere' || current === 'group' || (current === 'vip' && plan === 'vip')) return;
+    setPlanIntent(plan);
+}
 
 /** Lower-case the first letter of a sentence we prefix, unless it is "I", an acronym or a name. */
 function lowerLead(text, name) {
@@ -202,8 +244,17 @@ export function loadDraft() {
             music: ALL_TRACKS.some((t) => t.id === d.music) ? d.music : 'classic',
             secretGift: str(d.secretGift, 140),
             revealAtMidnight: d.revealAtMidnight === true,
+            born: cleanBornDraft(d.born),
+            edition: offeredEdition(d.edition),
+            occasion: cleanOccasion(d.occasion),
+            cardLang: OCCASION_CARDS_ENABLED && d.cardLang === 'hi' ? 'hi' : null,
         };
-        if (typeof d.source === 'string' && SOURCE_RE.test(d.source)) fields.source = d.source;
+        // Cities belong to the Paper plane only, and are never trusted from storage as they are.
+        if (fields.edition === 'plane') {
+            fields.fromPlace = parsePlace(d.fromPlace);
+            fields.toPlace = parsePlace(d.toPlace);
+        }
+        if (typeof d.source === 'string' && CARD_SOURCE_RE.test(d.source)) fields.source = d.source;
         const step = [1, 2, 3].includes(d.savedStep) ? d.savedStep : 1;
         const legacyPhotos = Array.isArray(d.photos) ? d.photos.length : 0;
         const photosCount = Math.max(0, Number(d.photosCount) || 0, legacyPhotos);
@@ -226,6 +277,12 @@ function draftOf(formData, step) {
         source: formData.source || undefined,
         secretGift: formData.secretGift || '',
         revealAtMidnight: !!formData.revealAtMidnight,
+        born: formData.born || null,
+        edition: formData.edition || 'classic',
+        fromPlace: formData.edition === 'plane' && formData.fromPlace ? placeSnapshot(formData.fromPlace) : null,
+        toPlace: formData.edition === 'plane' && formData.toPlace ? placeSnapshot(formData.toPlace) : null,
+        occasion: formData.occasion || null,
+        cardLang: formData.cardLang || null,
         photosCount: (formData.photos || []).length,
         savedStep: step,
         savedAt: Date.now(),
@@ -349,6 +406,10 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
     const [extrasOpen, setExtrasOpen] = useState(() => getPlanIntent() === 'premiere' || searchParams.get('plan') === 'premiere');
     const [wrap, setWrap] = useState({ open: false, phase: 'ribbon', uploaded: 0, total: 0, error: null });
     const [{ minDate, maxDate }] = useState(dateBounds);
+    // The opening being played full screen ('classic' | 'popup' | ... | null).
+    const [openingPlay, setOpeningPlay] = useState(null);
+    // The song studio is next (the "Their own song" tile, or ?song=1).
+    const [songNext, setSongNext] = useState(false);
 
     const topRef = useRef(null);
     const messageRef = useRef(null);
@@ -554,11 +615,23 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         const prev = latestRef.current.formData;
         const incoming = typeof p.recipientName === 'string' ? p.recipientName.trim().slice(0, 80) : '';
         const current = (prev.recipientName || '').trim();
+        const differentPerson = !!incoming && !!current && incoming.toLowerCase() !== current.toLowerCase();
         const patch = {};
         if ((p.source === 'remix' || p.source === 'reply') && typeof p.senderName === 'string' && p.senderName.trim()) patch.senderName = p.senderName.trim().slice(0, 80);
         if (RELATIONSHIPS.includes(p.relationship)) patch.relationship = p.relationship;
+        const occasion = cleanOccasion(p.occasion);
+        if (occasion) patch.occasion = occasion;
+        if (OCCASION_CARDS_ENABLED && p.cardLang === 'hi') patch.cardLang = 'hi';
         if (PICKER_THEMES.includes(p.theme)) patch.theme = p.theme;
-        if (incoming && current && incoming.toLowerCase() !== current.toLowerCase()) {
+        const age = Number.isInteger(p.age) && p.age >= 1 && p.age <= 120 ? p.age : null;
+        if (age) patch.age = age;
+        const date = typeof p.date === 'string' && ISO_DATE_RE.test(p.date) && p.date >= minDate && p.date <= maxDate ? p.date : '';
+        if (date) patch.birthdayDate = date;
+        else if (occasion) {
+            const auto = occasionDateFor(occasion, differentPerson ? '' : prev.birthdayDate, { minDate, maxDate });
+            if (auto) patch.birthdayDate = auto;
+        }
+        if (differentPerson) {
             // A different person: never hand them the old card's message,
             // date and secret gift. Start fresh, with Undo.
             startNewCard({
@@ -585,7 +658,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         }
         consumePrefill();
         return true;
-    }, [setFormData, startNewCard]);
+    }, [setFormData, startNewCard, minDate, maxDate]);
 
     useEffect(() => {
         const onPrefill = (event) => applyPrefill(event.detail || readPrefill());
@@ -608,20 +681,28 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         if (wishParam) {
             patch.message = wishParam.slice(0, MESSAGE_MAX);
             wishTextRef.current = patch.message;
-            if (fromParam && FROM_MAP[fromParam]) {
-                patch.relationship = FROM_MAP[fromParam].relationship;
-                // Never pre-pick a paid look the creator did not choose: the
-                // look picker still suggests it ("For Mom"), unselected.
-                if (!isVipTheme(FROM_MAP[fromParam].theme)) patch.theme = FROM_MAP[fromParam].theme;
-            } else if (fromParam) {
-                const ageMatch = fromParam.match(/^ages\/(\d+)$/);
-                if (ageMatch) patch.age = parseInt(ageMatch[1], 10);
+            // What the hub the wish came from hands over (src/lib/hubPrefill.js).
+            const hub = fromParam ? getHubPrefill(fromParam) : null;
+            if (hub) {
+                if (RELATIONSHIPS.includes(hub.relationship)) patch.relationship = hub.relationship;
+                const occasion = cleanOccasion(hub.occasion);
+                if (occasion) {
+                    patch.occasion = occasion;
+                    const auto = occasionDateFor(occasion, latestRef.current.formData.birthdayDate, { minDate, maxDate });
+                    if (auto) patch.birthdayDate = auto;
+                }
+                if (OCCASION_CARDS_ENABLED && hub.cardLang === 'hi') patch.cardLang = 'hi';
+                if (Number.isInteger(hub.age)) patch.age = hub.age;
+                // Never pre-pick a paid look the creator did not choose (a
+                // festival's own look is free on its own card): the look
+                // picker still suggests it ("For Mom"), unselected.
+                if (PICKER_THEMES.includes(hub.theme) && isFreeLook(hub.theme, occasion)) patch.theme = hub.theme;
             }
             setNotice({ kind: 'wish', text: 'Selected wish loaded into your card. Enter their name below to begin.' });
             arrived = true;
         }
         // An explicit ?from= always beats first-touch UTM data.
-        if (fromParam && SOURCE_RE.test(fromParam)) patch.source = fromParam;
+        if (fromParam && CARD_SOURCE_RE.test(fromParam)) patch.source = fromParam;
 
         if (sp.get('remix')) {
             entryRef.current = 'remix';
@@ -662,7 +743,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                 }
             }, 120);
         }
-    }, [paramsKey, setFormData, applyPrefill]);
+    }, [paramsKey, setFormData, applyPrefill, minDate, maxDate]);
 
     // Draft restored at boot, but its photos could not be.
     useEffect(() => {
@@ -722,6 +803,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
             }
             prevStepRef.current = step;
         }
+        if (step === 3) setSongNext(wantsSong());
         if (step === 3 && !step3ViewedRef.current) {
             step3ViewedRef.current = true;
             track('create_step_3_view');
@@ -813,6 +895,8 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         if (!t || t.tagName !== 'INPUT') return;
         if (['checkbox', 'radio', 'file', 'button', 'submit'].includes(t.type)) return;
         event.preventDefault();
+        // A city search uses Enter to choose a city (and never to move on).
+        if (t.getAttribute('role') === 'combobox') return;
         if (step < 3) goNext();
     };
 
@@ -868,6 +952,30 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
     }, [set]);
 
     const onRelationshipChange = useCallback((rel) => set({ relationship: rel }), [set]);
+
+    // How it opens. Cities belong to the Paper plane only: leaving it clears them.
+    const onEditionChange = useCallback((id) => {
+        set({ edition: id, ...(id === 'plane' ? null : { fromPlace: null, toPlace: null }) });
+        track('create_edition_pick', { label: id });
+    }, [set]);
+    const onFromPlaceChange = useCallback((place) => set({ fromPlace: place }), [set]);
+    const onToPlaceChange = useCallback((place) => set({ toPlace: place }), [set]);
+    const playOpening = useCallback((id) => {
+        stopAllAudioPreviews();
+        track('edition_preview', { label: `create:${id}` });
+        setOpeningPlay(id);
+    }, []);
+    const preloadOpening = useCallback(() => {
+        import('./create/OpeningPreview').catch(() => { });
+    }, []);
+
+    // Occasion cards (flag): the chip switches occasion; a dated occasion fills the date if it is empty.
+    const onOccasionChange = (value) => {
+        const occasion = cleanOccasion(value);
+        const auto = occasionDateFor(occasion, formData.birthdayDate, { minDate, maxDate });
+        set({ occasion, ...(auto ? { birthdayDate: auto } : null) });
+        if (dateError) setDateError('');
+    };
 
     // ── Photos & extras ───────────────────────────────────────────────────
     const setPhotos = useCallback((next) => {
@@ -999,6 +1107,11 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                 ? new Date(`${fd.birthdayDate}T00:00:00`).toISOString()
                 : null;
             const secretGift = PREMIERE_ENABLED ? (fd.secretGift || '').trim().slice(0, 140) : '';
+            const born = PREMIERE_ENABLED && fd.born ? toBornPayload(fd.born) : undefined;
+            // Paid openings are saved on a free card too (it goes live as the Gift box, as with looks).
+            const openingId = offeredEdition(fd.edition);
+            const cardOccasion = cleanOccasion(fd.occasion);
+            const ageShown = agePrompt(cardOccasion).show;
 
             // First-touch campaign/referrer attribution when no internal
             // wish/age page already claimed the source. Server allowlists it.
@@ -1008,16 +1121,23 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                 recipientName: fd.recipientName.trim(),
                 relationship: fd.relationship || '',
                 birthdayDate: fd.birthdayDate || '',
-                age: fd.age === '' || fd.age == null ? '' : fd.age,
+                age: !ageShown || fd.age === '' || fd.age == null ? '' : fd.age,
                 senderName: (fd.senderName || '').trim(),
                 message: fd.message || '',
                 theme: normalizeTheme(fd.theme),
                 music: fd.music || 'classic',
-                photos: photoUrls,
+                // A URL, or { url, year?, month?, caption? } when the photo has a date or caption.
+                photos: toPhotoEntries(raw.map((item, i) => (typeof item === 'string' ? item : { url: finalPhotos[i], meta: item?.meta }))),
                 ...(source ? { source } : {}),
                 ...(voiceUrl ? { voiceUrl } : {}),
                 ...(revealAt ? { revealAt } : {}),
                 ...(secretGift ? { secretGift } : {}),
+                ...(born ? { born } : {}),
+                ...(openingId !== 'classic' ? { edition: openingId } : {}),
+                ...(openingId === 'plane' && fd.fromPlace?.id ? { fromPlaceId: fd.fromPlace.id } : {}),
+                ...(openingId === 'plane' && fd.toPlace?.id ? { toPlaceId: fd.toPlace.id } : {}),
+                ...(cardOccasion ? { occasion: cardOccasion } : {}),
+                ...(OCCASION_CARDS_ENABLED && fd.cardLang === 'hi' ? { cardLang: 'hi' } : {}),
             };
 
             const res = await fetch('/api/birthday', {
@@ -1035,10 +1155,17 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                     if (data.editToken) window.localStorage.setItem(`bgen_edit_token_${data.id}`, data.editToken);
                 } catch { }
                 track('card_created', { cardId: data.id, label: entryRef.current || fd.source || undefined });
+                noteOpeningIntent(openingPlan(openingId));
                 haptic('success');
                 setWrap((w) => ({ ...w, phase: 'lights' }));
-                const warning = failedCount > 0 ? `&uploadWarning=${failedCount}` : '';
-                router.push(`/b/${data.id}?created=1${warning}`);
+                if (wantsSong()) {
+                    // They asked for a song: the studio is next (the card page is one tap from there).
+                    try { window.sessionStorage.removeItem(SONG_INTENT_KEY); } catch { }
+                    router.push(`/songs/studio/${data.id}?from=create`);
+                } else {
+                    const warning = failedCount > 0 ? `&uploadWarning=${failedCount}` : '';
+                    router.push(`/b/${data.id}?created=1${warning}`);
+                }
                 // Local previews are no longer needed once the card page takes over.
                 const previews = raw.filter((p) => p && typeof p === 'object' && p.preview).map((p) => p.preview);
                 setTimeout(() => previews.forEach((u) => { try { URL.revokeObjectURL(u); } catch { } }), 4000);
@@ -1078,9 +1205,16 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
     const lockedCount = Math.max(0, photos.length - FREE_PHOTO_LIMIT);
     const messageLength = (formData.message || '').length;
     const hasOwnText = !!(formData.message || '').trim() && formData.message !== wishTextRef.current;
-    const vipLook = isVipTheme(formData.theme);
+    const occasion = cleanOccasion(formData.occasion);
+    const vipLook = isVipTheme(formData.theme) && !isFreeLook(formData.theme, occasion);
     const vipSong = isVipTrack(formData.music);
     const future = isFutureBirthday(formData.birthdayDate);
+    const ageField = agePrompt(occasion);
+    const edition = offeredEdition(formData.edition);
+    const editionPlan = openingPlan(edition);
+    const openingEntry = OPENINGS.find((o) => o.id === edition) || OPENINGS[0];
+    const routeText = edition === 'plane' && formData.fromPlace && formData.toPlace ? `${formData.fromPlace.n} to ${formData.toPlace.n}` : '';
+    const showGreeting = OCCASION_CARDS_ENABLED && (formData.cardLang === 'hi' || DEVANAGARI_RE.test(formData.message || ''));
 
     // Function variants resolved with AnimatePresence's `custom`, so the step
     // that is leaving uses the CURRENT direction (on Back it exits to the
@@ -1096,7 +1230,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                 clear the nav (+ the step strip below 1024px) here. */}
             <div ref={topRef} className="scroll-mt-2 md:scroll-mt-[136px] lg:scroll-mt-[88px]" aria-hidden="true" />
             <form
-                inert={wrap.open || undefined}
+                inert={wrap.open || openingPlay !== null || undefined}
                 onSubmit={handleSubmit}
                 onKeyDown={onFormKeyDown}
                 noValidate
@@ -1162,6 +1296,27 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                 <div className="flex flex-col gap-6">
                                     {notice ? <Notice onDismiss={() => setNotice(null)}>{notice.text}</Notice> : null}
 
+                                    {OCCASION_CARDS_ENABLED && occasion ? (
+                                        <div>
+                                            <label htmlFor="occasion" className={labelCls}>Celebrating</label>
+                                            <div className="relative mt-2">
+                                                <select
+                                                    id="occasion"
+                                                    name="occasion"
+                                                    className={cn(inputCls, 'appearance-none pr-11', inputOk)}
+                                                    value={occasion}
+                                                    onChange={(e) => onOccasionChange(e.target.value)}
+                                                >
+                                                    <option value="birthday">Birthday</option>
+                                                    {OCCASION_OPTIONS.map((o) => (
+                                                        <option key={o.id} value={o.id}>{o.name}</option>
+                                                    ))}
+                                                </select>
+                                                <ChevronDown size={18} strokeWidth={1.75} aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-muted" />
+                                            </div>
+                                        </div>
+                                    ) : null}
+
                                     <div>
                                         <label htmlFor="recipientName" className={labelCls}>Their name</label>
                                         <input
@@ -1215,10 +1370,10 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                     </div>
 
                                     <div>
-                                        <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                                        <div className={cn('grid gap-3', ageField.show ? 'grid-cols-[minmax(0,1fr)_7rem] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]' : 'grid-cols-1')}>
                                             <div className="flex flex-col">
                                                 <label htmlFor="birthdayDate" className={labelCls}>
-                                                    Their birthday <span className={cn(optionalCls, 'text-sm')}>(optional)</span>
+                                                    {dateLabel(occasion)} <span className={cn(optionalCls, 'text-sm')}>(optional)</span>
                                                 </label>
                                                 <input
                                                     id="birthdayDate"
@@ -1236,9 +1391,10 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                                     }}
                                                 />
                                             </div>
+                                            {ageField.show ? (
                                             <div className="flex flex-col">
                                                 <label htmlFor="age" className={labelCls}>
-                                                    Turning<span className="sr-only"> (optional)</span>
+                                                    {ageField.label}<span className="sr-only"> (optional)</span>
                                                 </label>
                                                 <input
                                                     id="age"
@@ -1249,7 +1405,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                                     min="1"
                                                     max="120"
                                                     enterKeyHint="next"
-                                                    placeholder="e.g. 21"
+                                                    placeholder={ageField.placeholder}
                                                     className={cn(inputCls, 'mt-2', inputOk)}
                                                     value={formData.age || ''}
                                                     onWheel={(e) => e.currentTarget.blur()}
@@ -1259,11 +1415,12 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                                     }}
                                                 />
                                             </div>
+                                            ) : null}
                                         </div>
                                         <p id="birthdayDate-help" role={dateError ? 'alert' : undefined} className={cn('mt-2 text-sm', dateError ? 'font-medium text-danger' : 'text-muted')}>
                                             {dateError || 'Add it to schedule a midnight surprise.'}
                                         </p>
-                                        {!formData.age ? (
+                                        {ageField.chips && !formData.age ? (
                                             <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Quick age">
                                                 {AGE_CHIPS.map((n) => (
                                                     <button
@@ -1384,6 +1541,35 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                                 ) : null}
                                             </div>
                                         </div>
+                                        {showGreeting ? (
+                                            <div role="radiogroup" aria-label="Greeting on the card" className="mt-1 flex flex-wrap items-center gap-2">
+                                                <span aria-hidden="true" className="mr-1 text-sm font-medium text-muted">Greeting</span>
+                                                {GREETINGS.map((g, index) => {
+                                                    const checked = (formData.cardLang || '') === g.value;
+                                                    return (
+                                                        <button
+                                                            key={g.value || 'en'}
+                                                            type="button"
+                                                            role="radio"
+                                                            lang={g.lang}
+                                                            aria-checked={checked}
+                                                            tabIndex={checked ? 0 : -1}
+                                                            onClick={() => set({ cardLang: g.value || null })}
+                                                            onKeyDown={(event) => radioArrowKeys(event, index, GREETINGS.length, (i) => {
+                                                                set({ cardLang: GREETINGS[i].value || null });
+                                                                event.currentTarget.parentElement?.querySelectorAll('[role="radio"]')[i]?.focus();
+                                                            })}
+                                                            className={cn(
+                                                                'press inline-flex h-11 items-center rounded-full px-4 text-[15px] font-medium',
+                                                                checked ? 'bg-ink text-white' : 'border border-line-strong bg-surface text-ink fine:hover:border-ink/30',
+                                                            )}
+                                                        >
+                                                            {g.label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        ) : null}
                                     </div>
 
                                     <ThemeCarousel
@@ -1392,6 +1578,18 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                         name={name}
                                         relationship={formData.relationship}
                                         sheenId={sheenId}
+                                    />
+
+                                    <EditionPicker
+                                        value={edition}
+                                        onChange={onEditionChange}
+                                        onPlay={playOpening}
+                                        onPlayIntent={preloadOpening}
+                                        name={name}
+                                        fromPlace={formData.fromPlace}
+                                        toPlace={formData.toPlace}
+                                        onFromChange={onFromPlaceChange}
+                                        onToChange={onToPlaceChange}
                                     />
 
                                     <MusicRail value={formData.music || 'classic'} onChange={onMusicChange} />
@@ -1441,6 +1639,15 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                         ) : null}
                                     </div>
 
+                                    {photos.length >= 2 ? (
+                                        <PhotoYearsRow
+                                            photos={photos}
+                                            setPhotos={setPhotos}
+                                            birthdayDate={formData.birthdayDate}
+                                            age={ageField.show ? formData.age : ''}
+                                        />
+                                    ) : null}
+
                                     <PremiereExtras
                                         open={extrasOpen}
                                         onOpenChange={toggleExtras}
@@ -1451,8 +1658,11 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                         onVoiceChange={(v) => set({ voice: v })}
                                         secretGift={formData.secretGift || ''}
                                         onSecretGiftChange={(v) => set({ secretGift: v })}
+                                        born={formData.born || null}
+                                        onBornChange={(v) => set({ born: v })}
+                                        age={(ageField.show && parseInt(formData.age, 10)) || null}
                                         onGoToDate={goToDate}
-                                        onEvent={(event) => track(event)}
+                                        onEvent={(e, x) => track(e, x)}
                                     />
 
                                     <section aria-labelledby="gets-title" className="rounded-card border border-line bg-surface px-4 pt-4 sm:px-5">
@@ -1460,7 +1670,9 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                             What {name || 'they'} get{name ? 's' : ''}
                                         </h4>
                                         <ul className="mt-1 divide-y divide-line">
-                                            <GetsRow icon={Cake} kind="free">Gift reveal, real candles and confetti</GetsRow>
+                                            <GetsRow icon={Cake} kind="free">
+                                                {occasion ? 'Gift reveal, a celebration moment and confetti' : 'Gift reveal, real candles and confetti'}
+                                            </GetsRow>
                                             <GetsRow icon={Palette} kind={vipLook ? 'vip' : 'free'}>
                                                 {vipLook
                                                     ? <>{themeName(freeThemeFor(formData.theme))} now · <strong className="font-semibold">{themeName(formData.theme)}</strong> with VIP</>
@@ -1471,6 +1683,12 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                                     ? <>Classic now · <strong className="font-semibold">{getTrackName(formData.music)}</strong> with VIP</>
                                                     : formData.music === 'off' ? 'No music' : getTrackName('classic')}
                                             </GetsRow>
+                                            {editionPlan !== 'free' ? (
+                                                <GetsRow icon={PackageOpen} kind={editionPlan}>
+                                                    Gift box now · <strong className="font-semibold">{openingEntry.name}</strong>
+                                                    {routeText ? ` (${routeText})` : ''} with {editionPlan === 'premiere' ? 'Premiere' : 'VIP'}
+                                                </GetsRow>
+                                            ) : null}
                                             <GetsRow icon={Camera} kind={lockedCount ? 'vip' : 'free'}>
                                                 {photos.length === 0
                                                     ? 'No photos yet'
@@ -1486,6 +1704,9 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                             ) : null}
                                             {PREMIERE_ENABLED && (formData.secretGift || '').trim() ? (
                                                 <GetsRow icon={Gift} kind="premiere">Secret gift saved · revealed with Premiere</GetsRow>
+                                            ) : null}
+                                            {PREMIERE_ENABLED && formData.born ? (
+                                                <GetsRow icon={Stars} kind="premiere">The sky they were born under saved · shown with Premiere</GetsRow>
                                             ) : null}
                                             <GetsRow icon={Link2} kind="free">A WhatsApp-ready link, no signup</GetsRow>
                                         </ul>
@@ -1529,7 +1750,11 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                 <p className="text-center text-xs leading-4 text-muted lg:mt-2 lg:text-sm" aria-live="polite">
                                     {photoJob
                                         ? 'Getting your photos ready. Generate unlocks in a moment.'
-                                        : (
+                                        : songNext ? (
+                                            <>
+                                                Next: write {name ? `${name}’s` : 'their'} song · <Price tier="song" /> only when you record it
+                                            </>
+                                        ) : (
                                             <>
                                                 Free · no signup · VIP <Price tier="card_vip" />
                                                 {PREMIERE_ENABLED ? <> or Premiere <Price tier="card_premiere" /></> : null} if you upgrade
@@ -1552,6 +1777,17 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                         undo.clear();
                         set({ message: text });
                     }}
+                />
+            ) : null}
+
+            {openingPlay ? (
+                <OpeningPreview
+                    open
+                    edition={openingPlay}
+                    form={formData}
+                    selected={edition}
+                    onUse={onEditionChange}
+                    onClose={() => setOpeningPlay(null)}
                 />
             ) : null}
 

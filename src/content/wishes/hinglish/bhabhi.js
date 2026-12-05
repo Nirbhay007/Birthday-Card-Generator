@@ -1,0 +1,123 @@
+const hub = {
+    slug: 'bhabhi',
+    lang: 'hinglish',
+    kind: 'relationship',
+    review: { status: 'draft', by: '', on: '' },
+    updated: '2026-12-05',
+    nav: 'Bhabhi',
+    h1: 'Bhabhi ke liye Birthday Wishes, Shayari aur Messages',
+    title: 'Bhabhi ke liye Birthday Wishes in English Text: {n} Shayari',
+    description: 'Bhabhi ke liye birthday wishes in English text: izzat aur apnapan wale messages, devar-bhabhi wali masti, shayari aur dua. Copy karke seedha bhej dein.',
+    short: 'Bhabhi ke liye izzat, masti aur apnapan bhare birthday wishes aur shayari, Roman script mein copy-paste ke liye.',
+    intro: [
+        'Bhabhi ka rishta thoda khaas hota hai: wo bhaiya ki patni bhi hain, ghar ki badi behan bhi, aur kabhi kabhi doosri Maa bhi. Unhe wish karte waqt izzat aur apnapan dono chahiye. Yahan wo lines milengi jo devar ya nanad apni bhabhi ko bhej sakte hain: hanste hue nok-jhok wale messages, shukriya bhare emotional notes aur kuch shayari. Bhaiya ke saath mil kar bhejna chahein to wo bhi aasaan hai, bas message ke aakhir mein dono ke naam likh dijiye.',
+    ],
+    generator: { relationship: null, theme: 'princess', occasion: null },
+    preview: { name: 'Bhabhi', theme: 'princess' },
+    sections: [
+        {
+            id: 'short',
+            title: 'Chhote aur pyaare messages',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-bhabhi-short-01', text: 'Happy Birthday bhabhi! Aap is ghar ki raunak ho.', tags: ['Short', 'Pyaar'] },
+                { id: 'hl-bhabhi-short-02', text: 'Bhabhi, aap bhaiya ki hi nahi, meri bhi sabse achhi dost ho. Janamdin mubarak!', tags: ['Short', 'Dost'] },
+                { id: 'hl-bhabhi-short-03', text: 'Meri pyaari bhabhi ko dher saari badhai aur ek bada sa hug!', tags: ['Short', 'Sweet'] },
+                { id: 'hl-bhabhi-short-04', text: 'Aapke aane se ghar mein roshni aayi hai. Happy Birthday bhabhi!', tags: ['Short', 'Ghar'] },
+                { id: 'hl-bhabhi-short-05', text: 'Maa jaisi bhabhi ko janamdin mubarak ho.', tags: ['Short', 'Respect'] },
+                { id: 'hl-bhabhi-short-06', text: 'Aapki muskaan hi hamari family ka sabse bada tohfa hai. Happy Birthday!', tags: ['Short', 'Family'] },
+                { id: 'hl-bhabhi-short-07', text: 'Aap jaisi bhabhi Bhagwan sabko de. Happy Birthday!', tags: ['Short', 'Dua'] },
+            ],
+        },
+        {
+            id: 'heartfelt',
+            title: 'Dil se, emotional wishes',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-bhabhi-heartfelt-01', text: 'Bhabhi, aapke haath ka khaana, aapki baatein, aapka sabko saath le kar chalna, sab kuch bahut apna sa lagta hai. Aap hamare ghar ka sukoon ho. Happy Birthday bhabhi.', tags: ['Ghar', 'Emotional'] },
+                { id: 'hl-bhabhi-heartfelt-02', text: 'Aapne mujhe kabhi nanad ya devar jaisa nahi, ek dost jaisa samjha. Meri har baat aapse share karna aasan lagta hai. Happy Birthday bhabhi, aap sabse khaas ho.', tags: ['Dost', 'Grateful'] },
+                { id: 'hl-bhabhi-heartfelt-03', text: 'Bhaiya se jo baat kehna mushkil lagta hai, wo aapse kehna aasan lagta hai. Meri har chhoti-badi baat mein aap saath hoti hain. Janamdin mubarak ho bhabhi.', tags: ['Bharosa', 'Emotional'] },
+                { id: 'hl-bhabhi-heartfelt-04', text: 'Is ghar ko ghar aapne banaya hai, bhabhi. Subah ki chai se lekar raat ke khaane tak, aapki mehnat har jagah dikhti hai. Thank you sab kuch ke liye. Happy Birthday.', tags: ['Grateful', 'Mehnat'] },
+                { id: 'hl-bhabhi-heartfelt-05', text: 'Bhabhi, aap sirf bhaiya ki patni nahi, hum sabke liye ek khaas rishta ho. Aapke saath har tyohaar double khushi wala lagta hai. Janamdin mubarak ho.', tags: ['Rishta', 'Tyohaar'] },
+                { id: 'hl-bhabhi-heartfelt-06', text: 'Aapne jis pyaar se hum sabko jod kar rakha, wo har kisi ke bas ki baat nahi. Aap kamaal ho bhabhi. Happy Birthday.', tags: ['Respect', 'Parivaar'] },
+                { id: 'hl-bhabhi-heartfelt-07', text: 'Mujhe aapki sabse achhi baat ye lagti hai ki aap kisi ko chhota mehsoos nahi hone deti. Aise insaan kam milte hain. Happy Birthday meri pyaari bhabhi.', tags: ['Respect', 'Emotional'] },
+            ],
+        },
+        {
+            id: 'funny',
+            title: 'Thodi masti, thoda nok-jhok',
+            register: 'tum',
+            wishes: [
+                { id: 'hl-bhabhi-funny-01', text: 'Bhabhi, tum bhaiya ko kitna pyaar karti ho ye mujhe pata hai, kyunki mere hisse ka khaana bhi unhi ko milta hai. Happy Birthday! Aaj poora cake mere liye.', tags: ['Funny', 'Devar-Bhabhi'] },
+                { id: 'hl-bhabhi-funny-02', text: 'Tumhare haath ke pakode itne tasty hain ki roz baarish ki dua karne ka mann karta hai. Happy Birthday bhabhi!', tags: ['Funny', 'Khana'] },
+                { id: 'hl-bhabhi-funny-03', text: 'Bhabhi, tum bhaiya ko "sunte ho" keh kar bula leti ho aur hum sab hans padte hain. Happy Birthday! Tum hi ghar ki asli boss ho.', tags: ['Funny', 'Boss'] },
+                { id: 'hl-bhabhi-funny-04', text: 'Tumne meri har galti Mummy se chhupai aur har achhi baat sabko bata di. Bhabhi, tumhari is policy ke liye full marks. Happy Birthday!', tags: ['Funny', 'Raaz'] },
+                { id: 'hl-bhabhi-funny-05', text: 'Bhabhi, tum itni sundar ho ki bhaiya ko roz kehna padta hai "tum sabse sundar ho", warna dinner nahi milta. Happy Birthday!', tags: ['Funny', 'Bhaiya'] },
+                { id: 'hl-bhabhi-funny-06', text: 'Har function mein sabse zordaar dance tumhara hona chahiye, ye maine pehle se tay kar liya hai. Happy Birthday bhabhi, aaj se practice shuru!', tags: ['Funny', 'Dance'] },
+            ],
+        },
+        {
+            id: 'shayari',
+            title: 'Bhabhi ke liye shayari',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-bhabhi-shayari-01', text: 'Aapki muskaan se ghar mein bahaar hai, bhabhi aap hi to hamare ghar ka pyaar hai.', tags: ['Shayari', 'Ghar'] },
+                { id: 'hl-bhabhi-shayari-02', text: 'Maa jaisa pyaar, saheli jaisi baat, bhabhi aap ho meri zindagi ki sabse haseen saugaat.', tags: ['Shayari', 'Pyaar'] },
+                { id: 'hl-bhabhi-shayari-03', text: 'Aap hain to ghar mein har din tyohaar hai, aapke dum se hi roshan hamara sansaar hai.', tags: ['Shayari', 'Tyohaar'] },
+                { id: 'hl-bhabhi-shayari-04', text: 'Rishte to bahut mile, par aap jaisa koi nahi, aapke bina hamare ghar ki kahani poori nahi.', tags: ['Shayari', 'Rishta'] },
+                { id: 'hl-bhabhi-shayari-05', text: 'Aapki hansi mein jo ghar ka sukoon hai, wahi to hamari khushiyon ka junoon hai.', tags: ['Shayari', 'Sukoon'] },
+                { id: 'hl-bhabhi-shayari-06', text: 'Aapke dum se ye ghar ek khoobsurat gulshan hai, aur aap is gulshan ka sabse haseen chaman hain.', tags: ['Shayari', 'Respect'] },
+            ],
+        },
+        {
+            id: 'blessings',
+            title: 'Dua aur shubhkamnayein',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-bhabhi-blessings-01', text: 'Bhagwan aapko aur bhaiya ko hamesha khush rakhe. Aapka ghar pyaar se bhara rahe, aapki sehat hamesha achhi rahe. Happy Birthday bhabhi.', tags: ['Dua', 'Parivaar'] },
+                { id: 'hl-bhabhi-blessings-02', text: 'Is naye saal mein aapko wo sab mile jiski aapne kabhi dua ki ho. Aap hamesha muskuraati rahein. Janamdin ki dher saari shubhkamnayein bhabhi.', tags: ['Dua', 'Naya Saal'] },
+                { id: 'hl-bhabhi-blessings-03', text: 'Aap hamesha swasth rahein aur apne liye bhi thoda waqt nikaalein. Aaj aap aaram kijiye, kaam hum sab sambhal lenge. Happy Birthday bhabhi.', tags: ['Dua', 'Aaram'] },
+                { id: 'hl-bhabhi-blessings-04', text: 'Aapka parivaar sukh se bhara rahe, aapka naam roshan ho aur aapko jeevan mein koi kami na ho. Janamdin mubarak ho bhabhi.', tags: ['Dua', 'Khushi'] },
+                { id: 'hl-bhabhi-blessings-05', text: 'Aapki har mehnat ka phal aapko mile aur aapki har ichha poori ho. Bhagwan aapko hamesha khush rakhe. Happy Birthday bhabhi.', tags: ['Dua', 'Mehnat'] },
+                { id: 'hl-bhabhi-blessings-06', text: 'Mere liye aap hamesha ek badi behan jaisi rahengi. Bhagwan aapko lambi umar de, taaki hum sab aapke saath aise hi khushi manate rahein. Happy Birthday.', tags: ['Dua', 'Lambi Umar'] },
+            ],
+        },
+        {
+            id: 'long',
+            title: 'Lambe, dil chhoo lene wale messages',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-bhabhi-long-01', text: 'Bhabhi, jab aap is ghar mein pehli baar aayi thi, tab sabko laga tha ki ek nayi mehmaan aayi hai. Aaj lagta hai ki aap hi is ghar ki jaan ho. Aapne ghar ko apna banaya aur hum sabko apna maana. Aapki chai, aapke kisse aur aapki hansi ke bina ab ghar adhura lagta hai. Bhaiya bahut khushnaseeb hain, aur hum sab bhi. Aapko janamdin ki dher saari shubhkamnayein bhabhi, aap hamesha khush rahein.', tags: ['Ghar', 'Emotional'] },
+                { id: 'hl-bhabhi-long-02', text: 'Bhabhi, aapne mujhe kabhi bhaiya ki patni jaisa nahi, ek dost jaisa maana. Jab bhi Mummy ya Papa se kuch kehna mushkil lagta hai, sabse pehle aapke paas bhaagna hota hai. Aapki salaah hamesha seedhi aur sachchi hoti hai. Aapne mujhe sikhaya ki rishte nibhana kaisa hota hai. Aap meri bhabhi se zyada meri badi behan ho. Is janamdin par aapko pyaar bhari dher saari shubhkamnayein. Happy Birthday bhabhi!', tags: ['Dost', 'Grateful'] },
+                { id: 'hl-bhabhi-long-03', text: 'Subah ki pehli chai se raat ke aakhri bartan tak, aap ghar ki har cheez sambhalti hain aur phir bhi muskura kar sabka haal poochhti hain. Bhabhi, aapki mehnat har kisi ko dikhti hai, bas aap kabhi shikayat nahi karti. Is janamdin par aaj ka din aapka hai: aaj rasoi mein koi nahi jaayega, aur aapki pasand ka khaana bahar se aayega. Thank you sab kuch ke liye. Happy Birthday bhabhi.', tags: ['Mehnat', 'Grateful'] },
+                { id: 'hl-bhabhi-long-04', text: 'Bhabhi, aap bacchon ko jis pyaar se sambhalti hain, wo har kisi ke bas ki baat nahi. Unki padhai, unki shararatein aur unki kahaniyan, aap sab mein saath rehti hain. Aap ek kamaal ki maa hain aur ek kamaal ki bahu bhi. Aapse hum sabne bahut kuch seekha hai: dhairya, pyaar aur apnapan. Bhagwan aapko hamesha swasth aur khush rakhe. Happy Birthday bhabhi, aap sabki favourite ho.', tags: ['Bacche', 'Respect'] },
+                { id: 'hl-bhabhi-long-05', text: 'Har tyohaar, har shaadi, har function mein aapki maujoodgi hi us din ko khaas bana deti hai. Aapki saree, aapki hansi aur aapka sabko apna maan lena ghar ki raunak badha deta hai. Bhabhi, aapke bina Diwali ki rangoli aur Holi ki gujiya adhoori hain. Aaj aapka din hai aur hum sab aapko bahut sara pyaar bhej rahe hain. Aapko janamdin ki hardik shubhkamnayein, aap hamesha yunhi muskuraati rahein.', tags: ['Tyohaar', 'Pyaar'] },
+                { id: 'hl-bhabhi-long-06', text: 'Bhabhi, aap meri har baat ki raazdaar hain aur meri har galti ki wakeel. Bhaiya ko to pata bhi nahi chalta ki aap hamare liye kitni baar unse ladti hain. Aapke jaisi bhabhi milna meri kismat hai. Is janamdin par aapke liye bas itna: sabse achhi cheezein, sabse achhe log aur sabse achhi hansi. Aur haan, agle function mein dance ka pehla gaana aapka. Happy Birthday meri pyaari bhabhi.', tags: ['Masti', 'Pyaar'] },
+            ],
+        },
+    ],
+    guide: null,
+    tips: [
+        'Bhabhi ko "aap" kehna zyada tar ghar mein izzat ka tarika hai. Agar aap dono ka rishta dosti wala hai, to "tum" bhi chalta hai.',
+        'Unki koi khaas cheez likhiye: unke haath ka khaana, unki hansi ya sabko saath le kar chalna. Bhabhi ko apni mehnat ki yaad dilana achha lagta hai.',
+        'Bhaiya ke saath mil kar card banayein to ek line dono ki taraf se likhiye. Bhabhi ko wo bahut pasand aati hai.',
+        'Bhabhi ke saath mazaak karna ho to unhe mazaak ka hissa banaiye, nishana nahi. Unki taareef ke saath hi tease kijiye.',
+    ],
+    faqs: [
+        {
+            q: 'Bhabhi ko birthday par kya likhein?',
+            a: 'Izzat aur apnapan dono rakhiye. "Aap is ghar ki raunak ho" jaisi line se shuru kijiye, phir unki ek khaas baat jodiye, jaise khaana, hansi ya sabko saath rakhna. Ant mein ek dua. Itna kaafi hai.',
+        },
+        {
+            q: 'Bhabhi se funny wish bhejna theek hai?',
+            a: 'Ji haan, agar aap dono ka rishta dosti wala hai. Devar-bhabhi ki nok-jhok bahut pyaari hoti hai. Bas unki taareef ke saath hi mazaak kijiye, jaise unke haath ke pakode ya bhaiya ke saath unki jodi. Kisi bhi aise mazaak se bachiye jo unki mehnat ko chhota dikhaye.',
+        },
+        {
+            q: 'Kya bhabhi ke liye surprise card ban sakta hai?',
+            a: 'Ji haan. Free card banayein dabayein, bhabhi ka naam aur apna message daaliye, aur ghar ki kuch photos jodiye. Link WhatsApp par bhejiye. Card maker English mein hai, par message wahi rahega jo aapne likha, Roman script mein bhi.',
+        },
+    ],
+    related: { wishes: ['sister', 'brother', 'mom', 'wife'], occasions: ['raksha-bandhan'], tools: ['birthday-countdown'] },
+};
+
+export default hub;

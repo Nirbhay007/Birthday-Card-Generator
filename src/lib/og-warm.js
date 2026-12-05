@@ -35,6 +35,7 @@ export function warmOgImage(request, page) {
         theme: resolveActiveTheme(page, ent),
         senderName: page.senderName,
         plan: ent.paid ? ent.plan : undefined,
+        occasion: page.occasion,
     });
 
     after(async () => {
@@ -72,7 +73,7 @@ export async function warmOgImageForPage(request, pageId) {
     try {
         const page = await prisma.birthdayPage.findUnique({
             where: { id: String(pageId) },
-            select: { recipientName: true, age: true, theme: true, senderName: true, plan: true, isVip: true, isVipPro: true, isGroup: true },
+            select: { recipientName: true, age: true, theme: true, senderName: true, plan: true, isVip: true, isVipPro: true, isGroup: true, occasion: true },
         });
         if (page) warmOgImage(request, page);
     } catch (error) {

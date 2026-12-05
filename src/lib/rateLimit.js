@@ -14,6 +14,7 @@
  *   RL_UPLOAD  photo / voice / audio uploads         30 / 60 s
  *   RL_ORDER   payment order creation / resume       12 / 60 s
  *   RL_PUBLIC  reactions, analytics, client alerts  120 / 60 s
+ *   RL_SONG    song drafts, lyrics and takes          6 / 60 s
  *
  * Fail-open: if the binding throws, the request is allowed. Rate limiting is
  * abuse protection, never a reason to break checkout or card creation.
@@ -25,6 +26,7 @@ export const RATE_LIMITS = {
     RL_UPLOAD: { limit: 30, periodSec: 60 },
     RL_ORDER: { limit: 12, periodSec: 60 },
     RL_PUBLIC: { limit: 120, periodSec: 60 },
+    RL_SONG: { limit: 6, periodSec: 60 },
 };
 
 /**

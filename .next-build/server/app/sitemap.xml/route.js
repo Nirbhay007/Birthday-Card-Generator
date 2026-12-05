@@ -1,0 +1,13 @@
+var R=require("../../chunks/[turbopack]_runtime.js")("server/app/sitemap.xml/route.js")
+R.c("server/chunks/[root-of-the-server]__0u22zs1v8pvk-._.js")
+R.c("server/chunks/1qqq_next_dist_0di7vd93ck8xa._.js")
+R.c("server/chunks/node_modules__pnpm_1g7gy6tj8u0sv._.js")
+R.c("server/chunks/_0y9fzswrmiist._.js")
+R.c("server/chunks/src_content_occasions_index_1xx-jqy50azfj.js")
+R.c("server/chunks/1qqq_next_0mb0ahsi0ewc5._.js")
+R.c("server/chunks/src_content_0pputuuqt4k-k._.js")
+R.c("server/chunks/[root-of-the-server]__0zpohriz6xjou._.js")
+R.c("server/chunks/src_lib_ageWishesData_03kt60i0taf0i.js")
+R.c("server/chunks/_next-internal_server_app_sitemap_xml_route_actions_05l5km9x9dlo2.js")
+R.m(59540)
+module.exports=R.m(59540).exports

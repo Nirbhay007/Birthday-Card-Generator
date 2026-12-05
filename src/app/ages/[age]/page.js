@@ -14,8 +14,9 @@ import Breadcrumbs from '@/components/site/Breadcrumbs';
 import HubCta, { Ribbon } from '@/components/site/HubCta';
 import PageTransition from '@/components/ui/PageTransition';
 import CardPreview from '@/components/card-preview/CardPreview';
+import { SITE_URL } from '@/lib/site';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 
 export const revalidate = 86400;
 

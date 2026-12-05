@@ -1,0 +1,20 @@
+{
+  // Local-only config for party/dev-worker.js: the real PartyRoom Durable
+  // Object under `wrangler dev`, so `next dev` and Playwright can open sockets.
+  //   npx wrangler dev -c party/wrangler.dev.jsonc --port 8788 --ip 127.0.0.1
+  // Never deployed. Add `--var MEDIA_TOKEN_SECRET:<value>` to sign with the same
+  // secret as the Next server (both fall back to the same dev constant).
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "bgen-party-dev",
+  "main": "dev-worker.js",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "PARTY_ROOM", "class_name": "PartyRoom" }]
+  },
+  "migrations": [{ "tag": "v3", "new_sqlite_classes": ["PartyRoom"] }],
+  "vars": {
+    // Pages allowed to open a socket (the Origin check in party/upgrade.js).
+    "PARTY_ALLOWED_ORIGINS": "http://127.0.0.1:3000,http://localhost:3000,http://127.0.0.1:3100,http://localhost:3100"
+  }
+}

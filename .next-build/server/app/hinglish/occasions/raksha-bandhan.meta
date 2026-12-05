@@ -1,0 +1,44 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/hinglish/layout,_N_T_/hinglish/occasions/layout,_N_T_/hinglish/occasions/[slug]/layout,_N_T_/hinglish/occasions/[slug]/page,_N_T_/hinglish/occasions/raksha-bandhan"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/hinglish/occasions/$d$slug/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 160,
+                    "slots": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/b3339d80b3796c560bd5e594c7601bfe608804af021bf5c2065db67bad929162/$/hinglish/occasions/raksha-bandhan",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/hinglish/occasions/[slug]/page"
+    },
+    "isFallback": false
+  }
+}

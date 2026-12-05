@@ -1,0 +1,3 @@
+{
+  "/api/songs/[songId]/publish/route": "app/api/songs/[songId]/publish/route.js"
+}

@@ -1,6 +1,9 @@
 import Link from 'next/link';
 import LegalLayout, { legalMetadata } from '@/components/site/LegalLayout';
-import { PASS_CARD_LIMIT, PASS_DAYS, REFUND_LIVE, REFUND_POLICY } from '@/lib/pricing';
+import { SONGS_LIVE } from '@/lib/features';
+import { PASS_CARD_LIMIT, PASS_DAYS, REFUND_LIVE, REFUND_POLICY, SONG } from '@/lib/pricing';
+
+export const revalidate = 86400;
 
 export const metadata = legalMetadata({
     title: 'Terms of Service',
@@ -35,6 +38,16 @@ export default function TermsPage() {
                 The same rules apply to wishes added to a group card. The card&apos;s creator can hide wishes on a group
                 card. We may remove a card or a wish that breaks these rules, and we may limit use that looks like abuse.
             </p>
+            <p>
+                Reaction requests and the live party come with two more rules. Do not use them to record, pressure or
+                harass anyone, and only ask adults (18 and over) for a reaction. The card&apos;s creator can remove anyone
+                from its live party.
+            </p>
+            <p>
+                If you make a song, you are responsible for what you tell us about the person. Only write about people you
+                may sing about, and nothing hurtful, sexual or private. We may refuse a song, or remove one, that breaks
+                these rules.
+            </p>
 
             <h2 id="payments">Payments and upgrades</h2>
             <ul>
@@ -54,6 +67,14 @@ export default function TermsPage() {
                     raise up to {PASS_CARD_LIMIT} of your cards to Premiere, through the link we email you. It does not renew.
                     Cards you raised keep Premiere after the pass ends.
                 </li>
+                {SONGS_LIVE && (
+                    <li>
+                        <strong>A song.</strong> One payment makes one song for one card, with {SONG.takes} takes to
+                        choose from. It is written and sung by AI, not by a human artist, and we keep it for{' '}
+                        {SONG.retentionDays / 365} years, as our <Link href="/privacy#songs">privacy policy</Link> explains.
+                        {REFUND_LIVE ? ` ${SONG.refundLine}` : ''}
+                    </li>
+                )}
                 <li>
                     <strong>Prices</strong> are shown in Indian rupees, or US dollars outside India, before you pay.
                     Payments are processed by Razorpay.
@@ -68,7 +89,8 @@ export default function TermsPage() {
             <p>
                 We work hard to keep every card online and working, but we cannot promise the service will never be
                 interrupted. On free cards, photos and voice notes are removed 7 days after the birthday unless the yearly
-                reminder is on, as explained in our <Link href="/privacy">privacy policy</Link>. Paid cards keep them.
+                reminder is on, and reaction videos are deleted 30 days after they are sent, as explained in our{' '}
+                <Link href="/privacy">privacy policy</Link>. Paid cards keep their photos and voice notes.
             </p>
             <p>
                 BirthdayGen is provided as it is. To the extent the law allows, we are not liable for indirect losses

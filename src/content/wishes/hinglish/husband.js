@@ -1,0 +1,128 @@
+const hub = {
+    slug: 'husband',
+    lang: 'hinglish',
+    kind: 'relationship',
+    review: { status: 'draft', by: '', on: '' },
+    updated: '2026-12-05',
+    nav: 'Husband',
+    h1: 'Husband ke liye Romantic aur Funny Birthday Wishes, Shayari',
+    title: 'Husband ke liye Birthday Wishes in English Text: {n} Shayari',
+    description: 'Husband ke liye birthday wishes in English text: romantic lines, funny chhed-chhad, shayari aur lambe messages, aap ya tum andaaz mein. Copy karke bhej dein.',
+    short: 'Pati ke liye romantic, funny aur emotional birthday wishes aur shayari, aap aur tum dono andaaz mein.',
+    intro: [
+        'Pati ko wish karna kabhi aasan nahi hota. Wo kam bolte hain, zyada karte hain, aur aapse bas ek sachchi muskaan ki ummeed rakhte hain. Isliye is baar thoda alag kijiye: ek romantic line, thodi chhed-chhad, ya wo shayari jo wo saalon tak yaad rakhein. Yahan "tum" aur "aap" dono andaaz ke messages hain, aap jaisa bolte hain waisa chuniye. Kuch chhote hain jo WhatsApp par seedhe jaayein, kuch lambe jo card mein photo ke saath dil jeet lenge.',
+    ],
+    generator: { relationship: 'Husband', theme: 'royal', occasion: null },
+    preview: { name: 'Rohan', theme: 'royal' },
+    sections: [
+        {
+            id: 'short',
+            title: 'Chhote aur pyaare messages',
+            register: 'tum',
+            wishes: [
+                { id: 'hl-husband-short-01', text: 'Happy Birthday meri jaan! Tumhare saath chai bhi mithi lagti hai.', tags: ['Short', 'Romantic'] },
+                { id: 'hl-husband-short-02', text: 'Mere hamsafar, mere dost, meri himmat. Janamdin mubarak ho!', tags: ['Short', 'Pyaar'] },
+                { id: 'hl-husband-short-03', text: 'Tum ho to mujhe kisi cheez ki fikar nahi. Happy Birthday!', tags: ['Short', 'Bharosa'] },
+                { id: 'hl-husband-short-04', text: 'Aaj ka din tumhara: remote bhi, sofa bhi, aur cake bhi. Happy Birthday!', tags: ['Short', 'Fun'] },
+                { id: 'hl-husband-short-05', text: 'Tumhare saath budhapa bhi pyaara lagta hai. Happy Birthday meri jaan!', tags: ['Short', 'Romantic'] },
+                { id: 'hl-husband-short-06', text: 'Meri sabse badi khushi, tumhara saath. Janamdin ki dher saari badhai!', tags: ['Short', 'Sweet'] },
+                { id: 'hl-husband-short-07', text: 'Sab kuch tumse hai, sab kuch tumhare saath. Happy Birthday!', tags: ['Short', 'Emotional'] },
+            ],
+        },
+        {
+            id: 'heartfelt',
+            title: 'Dil se, romantic wishes',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-husband-heartfelt-01', text: 'Aapne mujhe wo pyaar diya jiski maine kabhi ummeed bhi nahi ki thi. Aapke saath ghar sirf ghar nahi, ek sukoon hai. Happy Birthday meri jaan.', tags: ['Romantic', 'Grateful'] },
+                { id: 'hl-husband-heartfelt-02', text: 'Jab bhi din bahut bhaari lagta hai, aapka "sab theek hai na?" sunne se sab halka ho jaata hai. Thank you meri har pareshani sunne ke liye. Happy Birthday.', tags: ['Support', 'Emotional'] },
+                { id: 'hl-husband-heartfelt-03', text: 'Aap bahut kam bolte hain, par aapki chhoti baatein, jaise meri chai bana dena ya mere liye gate par intezaar karna, meri sabse badi khushiyan hain. Happy Birthday meri jaan.', tags: ['Chhoti Baatein', 'Pyaar'] },
+                { id: 'hl-husband-heartfelt-04', text: 'Aapne mere sapno ko apna sapna bana liya. Mere har faisle mein aap saath khade rahe. Is baat ke liye main hamesha shukraguzar hoon. Happy Birthday, aap mere hero hain.', tags: ['Grateful', 'Support'] },
+                { id: 'hl-husband-heartfelt-05', text: 'Shaadi ke din aapne jo vaade kiye the, aapne har ek nibhaya. Aaj aapka janamdin hai aur meri ek hi dua hai: ye saath umar bhar ka ho. Happy Birthday meri jaan.', tags: ['Shaadi', 'Wada'] },
+                { id: 'hl-husband-heartfelt-06', text: 'Aapki ek muskaan se mera poora din ban jaata hai. Aap mere liye sirf pati nahi, mere sabse achhe dost bhi hain. Janamdin ki bahut bahut badhai.', tags: ['Dost', 'Romantic'] },
+                { id: 'hl-husband-heartfelt-07', text: 'Ghar ke bahar aap sabki zimmedari uthate hain, aur ghar aakar bhi hamari fikar karte hain. Aapki mehnat mujhe har roz dikhti hai. Thank you. Happy Birthday meri jaan.', tags: ['Grateful', 'Mehnat'] },
+                { id: 'hl-husband-heartfelt-08', text: 'Aapke saath meri har subah khoobsurat hai aur har raat sukoon bhari. Aapka jaisa humsafar milna meri kismat hai. Happy Birthday, aaj ka din aapko pyaar se bhar de.', tags: ['Romantic', 'Hamsafar'] },
+            ],
+        },
+        {
+            id: 'funny',
+            title: 'Thodi masti, thoda chhed-chhad',
+            register: 'tum',
+            wishes: [
+                { id: 'hl-husband-funny-01', text: 'Tum kehte ho "bas do minute" aur aadhe ghante baad bhi cricket match khatam nahi hota. Happy Birthday meri jaan! Aaj bhi match dekh lo, par dinner mere saath.', tags: ['Funny', 'Cricket'] },
+                { id: 'hl-husband-funny-02', text: 'Tum raat ko phone mein "bas ek reel" dekhte ho aur subah ke teen baj jaate hain. Happy Birthday meri jaan! Aaj screen time par koi judgement nahi.', tags: ['Funny', 'Phone'] },
+                { id: 'hl-husband-funny-03', text: 'Tumhare kharrate ki itni aadat ho gayi hai ki unke bina neend hi nahi aati. Happy Birthday meri jaan, aaj bhi jee bhar ke kharrate lena.', tags: ['Funny', 'Kharrate'] },
+                { id: 'hl-husband-funny-04', text: 'Tumhare phone mein chaar hazaar photos hain aur unmein meri sirf teen. Aaj iska hisaab nahi. Happy Birthday meri jaan, ab ek selfie mere saath bhi!', tags: ['Funny', 'Photos'] },
+                { id: 'hl-husband-funny-05', text: 'Shopping ka naam sunte hi tum "abhi nahi" kehte ho, phir bhi hamesha chal padte ho. Happy Birthday meri jaan! Aaj ka din meri shopping list ke naam.', tags: ['Funny', 'Shopping'] },
+                { id: 'hl-husband-funny-06', text: 'Tum hamesha kehte ho "main diet par hoon" aur cake dekh kar diet bhool jaate ho. Happy Birthday meri jaan, aaj to bilkul maaf!', tags: ['Funny', 'Diet'] },
+            ],
+        },
+        {
+            id: 'shayari',
+            title: 'Pati ke liye shayari',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-husband-shayari-01', text: 'Aapke saath ka har pal ek haseen khwaab hai, aap mere liye sabse bada tohfa laajawaab hai.', tags: ['Shayari', 'Romantic'] },
+                { id: 'hl-husband-shayari-02', text: 'Aap mile to meri zindagi ko manzil mil gayi, aur is bhatakte dil ko pyaar ki mehfil mil gayi.', tags: ['Shayari', 'Hamsafar'] },
+                { id: 'hl-husband-shayari-03', text: 'Aapki baahon mein jo sukoon hai, wo duniya ki kisi jannat mein kahaan hai.', tags: ['Shayari', 'Sukoon'] },
+                { id: 'hl-husband-shayari-04', text: 'Aapke bina ye zindagi adhoori hai, aap ho to har khwahish poori hai.', tags: ['Shayari', 'Pyaar'] },
+                { id: 'hl-husband-shayari-05', text: 'Har janam mein bas aapka saath chahiye, aapke hi saath har baat chahiye.', tags: ['Shayari', 'Wada'] },
+                { id: 'hl-husband-shayari-06', text: 'Aapse hi hai meri har subah ki shuruaat, aapse hi hai meri raat ki sabse haseen baat.', tags: ['Shayari', 'Emotional'] },
+            ],
+        },
+        {
+            id: 'blessings',
+            title: 'Dua aur shubhkamnayein',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-husband-blessings-01', text: 'Bhagwan aapko hamesha swasth aur khush rakhe. Aapka har sapna poora ho aur aapki har mehnat rang laaye. Happy Birthday meri jaan.', tags: ['Dua', 'Sehat'] },
+                { id: 'hl-husband-blessings-02', text: 'Meri har dua mein pehle aapka naam aata hai. Bhagwan aapko lambi umar, achhi sehat aur bahut sukoon de. Janamdin mubarak ho.', tags: ['Dua', 'Lambi Umar'] },
+                { id: 'hl-husband-blessings-03', text: 'Aapka naya saal naye mauke, naye sapne aur naya josh leke aaye. Aap jahan bhi jaayein, kamyabi aapke saath chale. Happy Birthday.', tags: ['Dua', 'Career'] },
+                { id: 'hl-husband-blessings-04', text: 'Ye saal aapko wo sukoon de jo aapne humein diya hai. Aap thoda aaram kijiye, thoda apne liye jiyein. Happy Birthday meri jaan.', tags: ['Dua', 'Aaram'] },
+                { id: 'hl-husband-blessings-05', text: 'Aapke chehre ki muskaan kabhi na ghate, aur aapki sehat par kabhi koi aanch na aaye. Hum sab ki taraf se aapko janamdin ki hardik shubhkamnayein.', tags: ['Dua', 'Parivaar'] },
+                { id: 'hl-husband-blessings-06', text: 'Bhagwan kare ki hum dono ka saath yunhi har janam mein bana rahe. Aapko achhi sehat aur dher saari khushiyan mile. Happy Birthday meri jaan.', tags: ['Dua', 'Saath'] },
+            ],
+        },
+        {
+            id: 'long',
+            title: 'Lambe, dil chhoo lene wale messages',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-husband-long-01', text: 'Aap mere liye sirf pati nahi, mere sabse achhe dost bhi hain. Shaadi ke baad jab is ghar mein pehla kadam rakha tha, aapne mera haath thaam kar kaha tha "main hoon na". Itne saal baad bhi wo shabd meri sabse badi himmat hain. Aapki wajah se mujhe kabhi akela nahi lagta. Aap hain to ghar ghar hai, aur zindagi zindagi. Is janamdin par meri dua hai ki aap hamesha swasth aur khush rahein. Happy Birthday meri jaan.', tags: ['Romantic', 'Emotional'] },
+                { id: 'hl-husband-long-02', text: 'Din bhar ki mehnat ke baad jab aap ghar aate hain to thake hue hote hain, phir bhi mujhse poochhte hain "din kaisa raha?". Aapki ye chhoti si parwaah meri sabse badi daulat hai. Mujhe pata hai aap kitni zimmedariyan uthate hain aur kabhi kuch kehte nahi. Aaj aapko batana hai ki aapki mehnat meri aankhon se chhupi nahi hai. Happy Birthday meri jaan, aaj aap sirf aaram kijiye, baaki sab hum sambhal lenge.', tags: ['Grateful', 'Mehnat'] },
+                { id: 'hl-husband-long-03', text: 'Hum bahut ladte hain, par aap hamesha sabse pehle "sorry" bol kar baat khatam kar dete hain, ya phir ek cup chai bana kar. Mujhe pata hai ye aapka pyaar jataane ka tarika hai. Itne saal baad bhi aap mujhe hasate hain, aur aapke saath hasna meri sabse badi khushi hai. Is janamdin par bas itna: yunhi ladte rahiye, yunhi manate rahiye. Happy Birthday meri jaan, aap meri zindagi ki sabse meethi aadat hain.', tags: ['Ladai', 'Romantic'] },
+                { id: 'hl-husband-long-04', text: 'Aap sirf mere pati nahi, hamare ghar ki neev hain. Sabki zaroorat, sabke sapne, aap sab sambhalte hain aur kabhi thakaan nahi dikhate. Aapki mehnat, aapki imaandari aur aapka pyaar, yahi hamari sabse badi daulat hai. Bhagwan aapko hamesha swasth rakhe aur aapka saaya hamare sar par banaye rakhe. Is janamdin par hum sab ki taraf se dher sara pyaar. Happy Birthday!', tags: ['Parivaar', 'Grateful'] },
+                { id: 'hl-husband-long-05', text: 'Pehli mulaqat yaad hai? Hum dono kitne ghabraye hue the aur kitne anjaan. Aaj itne saal baad aap meri sabse jaani-pehchani muskaan hain. Humne saath mein bahut kuch dekha: naye ghar ki chaabi, mushkil dino ke aansu, aur chhoti jeet ki badi khushiyan. Aap mere har safar ke sabse achhe saathi hain. Is janamdin par bas itna kehna hai: ek aur saal, ek aur dher saari chai. Happy Birthday meri jaan.', tags: ['Yaadein', 'Romantic'] },
+                { id: 'hl-husband-long-06', text: 'Jab bhi tabiyat kharab hoti hai, aap meri chhutti ki arzi bhi khud likh dete hain, dawai bhi khud laate hain aur raat bhar jaagte hain. Aapki ye fikar mujhe har baar yaad dilati hai ki mere paas sabse bada khazana hai. Is janamdin par meri dua hai ki aap hamesha swasth rahein, kyunki aapki sehat hi hamare ghar ki sabse badi dua hai. Happy Birthday meri jaan, aap hain to sab kuch hai.', tags: ['Fikar', 'Dua'] },
+            ],
+        },
+    ],
+    guide: null,
+    tips: [
+        'Agar aap pati ko "aap" kehte hain to "aap" wale section se chuniye, warna "tum" wale se. Beech mein mat badaliye.',
+        'Pati kam bolte hain, isliye ek seedhi si sachchi line unhe sabse zyada chhooti hai: "Aapke bina ghar adhura hai."',
+        'Funny wish mein unki ek pyaari aadat chuniye, jaise cricket, phone ya kharrate. Unhe lagega aap unhe poori tarah jaante hain.',
+        'Card mein aap dono ki kuch purani photos lagayiye. Pati ko wo photos dekh kar sabse zyada khushi hoti hai.',
+    ],
+    faqs: [
+        {
+            q: 'Husband ko birthday wish kaise karein jo romantic bhi ho aur sachchi bhi?',
+            a: 'Ek chhoti si asli baat likhiye, jaise unka chai bana dena ya raat ko ghar par intezaar. Phir ek sidhi line: "Aapke saath ghar sukoon lagta hai." Bahut bade shabd nahi, sirf sachchi baat. Wahi pati ko sabse zyada pasand aati hai.',
+        },
+        {
+            q: 'Pati ko "aap" kahein ya "tum"?',
+            a: 'Jo aap roz bolte hain wahi likhiye. Kuch gharon mein "aap" chalta hai, kuch mein "tum" ya "tu". Hamare wishes mein dono andaaz hain. Ek hi message mein dono mat milayiye, warna padhne mein ajeeb lagta hai.',
+        },
+        {
+            q: 'Kya pati ke liye surprise card ban sakta hai?',
+            a: 'Ji haan. Free card banayein dabayein, unka naam aur apna message daaliye, aur aap dono ki kuch photos jodiye. Link WhatsApp par bhejiye. Card maker English mein hai, par aapka message wahi rahega jo aapne likha, Roman script mein bhi.',
+        },
+        {
+            q: 'Shaadi ki saalgirah ke liye alag wishes mil jaayengi?',
+            a: 'Ji haan, anniversary ka alag Hinglish page hai, jahan shaadi ke saalon ke liye wishes hain. Janamdin ke wishes sirf pati ke liye hote hain, saalgirah ke aap dono ke liye.',
+        },
+    ],
+    related: { wishes: ['wife', 'best-friend', 'dad', 'brother'], occasions: ['anniversary'], tools: ['birthday-countdown'] },
+};
+
+export default hub;

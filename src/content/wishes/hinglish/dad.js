@@ -1,0 +1,127 @@
+const hub = {
+    slug: 'dad',
+    lang: 'hinglish',
+    kind: 'relationship',
+    review: { status: 'draft', by: '', on: '' },
+    updated: '2026-12-05',
+    nav: 'Papa',
+    h1: 'Papa ke liye Birthday Wishes, Shayari aur Messages',
+    title: 'Papa ke liye Birthday Wishes in English Text: {n} Shayari',
+    description: 'Papa ke liye birthday wishes in English text: chhote messages, shayari, funny lines aur dil ko chhoone wale lambe notes. Copy karke seedha WhatsApp par bhejiye.',
+    short: 'Papa ke liye serious, funny aur emotional birthday wishes aur shayari, jo Roman script mein copy-paste ho jaayein.',
+    intro: [
+        'Papa kam bolte hain, isliye unka janamdin aksar sabse chhote message mein nikal jaata hai: "Happy Birthday Papa" aur bas. Is baar thoda zyada kahiye. Wo scooter ki peeli seat, wo school ki fees, wo raat ko aapke intezaar mein jalti lights, sab unhone bina bole kiya hai. Yahan aapko aise wishes milenge jo seedhe Papa tak pahunchte hain, kuch haste hue, kuch aankh bhigoo dene wale. Apni pasand ka message chuniye aur apne shabd jod dijiye.',
+    ],
+    generator: { relationship: 'Dad', theme: 'elegant', occasion: null },
+    preview: { name: 'Papa', theme: 'elegant' },
+    sections: [
+        {
+            id: 'short',
+            title: 'Chhote aur pyaare messages',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-dad-short-01', text: 'Happy Birthday Papa! Aap meri himmat, meri chhaon aur mera sabse bada sahara ho.', tags: ['Short', 'Pyaar'] },
+                { id: 'hl-dad-short-02', text: 'Papa, aapka "sab theek ho jayega" meri har tension ka ilaaj hai. Happy Birthday!', tags: ['Short', 'Grateful'] },
+                { id: 'hl-dad-short-03', text: 'Duniya ke sabse mazboot insaan ko janamdin ki dher saari badhai. Love you Papa!', tags: ['Short', 'Pyaar'] },
+                { id: 'hl-dad-short-04', text: 'Papa, aap meri pehli cycle ke peeche daudne wale hero ho. Happy Birthday!', tags: ['Short', 'Bachpan'] },
+                { id: 'hl-dad-short-05', text: 'Kam bolne wale, bahut kuch karne wale Papa ko janamdin mubarak ho.', tags: ['Short', 'Sweet'] },
+                { id: 'hl-dad-short-06', text: 'Aapki jeb halki, dil bahut bada. Happy Birthday Papa, aapko salaam!', tags: ['Short', 'Respect'] },
+                { id: 'hl-dad-short-07', text: 'Papa, aap ho to har mushkil chhoti lagti hai. Janamdin mubarak ho!', tags: ['Short', 'Himmat'] },
+            ],
+        },
+        {
+            id: 'heartfelt',
+            title: 'Dil se, emotional wishes',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-dad-heartfelt-01', text: 'Papa, aapne kabhi "I love you" nahi kaha, par scooter ki seat se lekar meri fees tak, har cheez mein bol diya. Aaj meri taraf se bhi sun lijiye: I love you Papa. Janamdin mubarak ho.', tags: ['Emotional', 'Pyaar'] },
+                { id: 'hl-dad-heartfelt-02', text: 'Papa, aap ghar ke ek kone mein baith kar sabka bojh uthate rahe aur kabhi shikayat nahi ki. Aapse zyada mazboot koi nahi dekha. Happy Birthday, aap hamare hero ho.', tags: ['Respect', 'Emotional'] },
+                { id: 'hl-dad-heartfelt-03', text: 'Jab bhi koi cheez bigdi, aapne kabhi daanta nahi, bas kandhe par haath rakh kar kaha "chalo, phir se try karte hain". Papa, ye bharosa hi aapka sabse bada tohfa hai.', tags: ['Himmat', 'Grateful'] },
+                { id: 'hl-dad-heartfelt-04', text: 'Papa, aap apne liye kabhi naye joote nahi lete, par mere liye hamesha best wala. Ab meri baari hai. Aaj ka din aapka, aur aane wala har din bhi. Janamdin mubarak ho.', tags: ['Grateful', 'Emotional'] },
+                { id: 'hl-dad-heartfelt-05', text: 'Dusron ke liye aap mazboot Papa ho, par mujhe pata hai raat ko aap meri fikar mein jaagte ho. Itna pyaar karne ke liye shukriya. Happy Birthday Papa.', tags: ['Emotional', 'Fikar'] },
+                { id: 'hl-dad-heartfelt-06', text: 'Aapke saath cricket khelna, aapke kandhon par baith kar mela dekhna, ye sab meri sabse khoobsurat yaadein hain. Papa, aap hamesha mere bachpan ke hero rahenge.', tags: ['Yaadein', 'Bachpan'] },
+                { id: 'hl-dad-heartfelt-07', text: 'Papa, mujhe aapki tarah banna hai: shaant, imaandar aur dil se bada. Aap meri life ke best teacher ho. Janamdin ki bahut bahut badhai.', tags: ['Prerna', 'Respect'] },
+            ],
+        },
+        {
+            id: 'funny',
+            title: 'Thodi masti, thoda mazaak',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-dad-funny-01', text: 'Papa, aap bijli ka bill aise dekhte ho jaise koi villain ho. Aaj ke din bill bhool jaiye aur cake khaiye. Happy Birthday!', tags: ['Funny', 'Relatable'] },
+                { id: 'hl-dad-funny-02', text: 'Papa, aap phone par itni zor se baat karte ho ki poori colony ko hamare ghar ki khabar rehti hai. Happy Birthday! Aaj thoda dheere bolna, cake sabko milega.', tags: ['Funny', 'Masti'] },
+                { id: 'hl-dad-funny-03', text: 'Papa, aapka "hamare zamane mein" wala chapter sunna meri favourite ritual hai, bas ye mat poochhna ki kitni baar suna hai. Happy Birthday, hamare hero!', tags: ['Funny', 'Nostalgic'] },
+                { id: 'hl-dad-funny-04', text: 'AC chalu karte hi aap aise dekhte ho jaise humne aapki zameen bech di ho. Papa, aaj AC bhi chalega aur cake bhi. Happy Birthday!', tags: ['Funny', 'Relatable'] },
+                { id: 'hl-dad-funny-05', text: 'Papa, aap hamesha kehte ho "kuch mat lao", par gift kholte hi sabse pehle aap hi try karte ho. Happy Birthday, aaj gift aapka hi hai!', tags: ['Funny', 'Gift'] },
+                { id: 'hl-dad-funny-06', text: 'Papa ka "kahan ho? khana khaya?" wala call duniya ke sabse tez network se bhi tez hai. Aaj hum pehle call kar rahe hain. Happy Birthday!', tags: ['Funny', 'Fikar'] },
+            ],
+        },
+        {
+            id: 'shayari',
+            title: 'Papa ke liye shayari',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-dad-shayari-01', text: 'Papa, aap hain to har mushkil ka hal hai, aapka saath hi mere liye sabse bada bal hai.', tags: ['Shayari', 'Himmat'] },
+                { id: 'hl-dad-shayari-02', text: 'Aapke saaye mein bachpan ka har pal sunehra hai, Papa aap hi mere jeevan ka sabse mazboot pehra hai.', tags: ['Shayari', 'Bachpan'] },
+                { id: 'hl-dad-shayari-03', text: 'Papa aap ho to dil ko kisi aur ka sahara nahi chahiye, aapki duaon ke aage koi aur dua nahi chahiye.', tags: ['Shayari', 'Dua'] },
+                { id: 'hl-dad-shayari-04', text: 'Bin kuch kahe jo sab kuch de gaye, wo Papa hi hote hain. Khud bhukhe reh kar jo humein khila gaye, wo Papa hi hote hain.', tags: ['Shayari', 'Emotional'] },
+                { id: 'hl-dad-shayari-05', text: 'Aapki mehnat ki roshni se roshan hai mera har sapna, Papa aap hi mere liye hain sabse khaas apna.', tags: ['Shayari', 'Mehnat'] },
+                { id: 'hl-dad-shayari-06', text: 'Zindagi ke har safar mein aap meri pehchaan hain, Papa aap hi mere guroor aur mere armaan hain.', tags: ['Shayari', 'Guroor'] },
+            ],
+        },
+        {
+            id: 'blessings',
+            title: 'Dua aur shubhkamnayein',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-dad-blessings-01', text: 'Bhagwan aapko hamesha swasth rakhe, Papa. Aapki sehat, aapki muskaan aur aapka sukoon, sab salamat rahe. Janamdin ki dher saari badhaiyan.', tags: ['Dua', 'Sehat'] },
+                { id: 'hl-dad-blessings-02', text: 'Papa, aapne humein jo diya uska karz nahi utar sakta, par dua hai ki Bhagwan aapke har sapne ko poora kare. Aapko lambi umar mile.', tags: ['Dua', 'Grateful'] },
+                { id: 'hl-dad-blessings-03', text: 'Is naye saal mein aap thoda aaram kijiye, apne shauk poore kijiye, aur dhoop mein chai ka maza lijiye. Happy Birthday Papa. Aap sada khush rahein.', tags: ['Dua', 'Aaram'] },
+                { id: 'hl-dad-blessings-04', text: 'Papa, har subah aapke liye nayi khushi laaye aur har shaam sukoon. Ye saal aapko wo sab de jo aapne humein diya. Janamdin mubarak ho.', tags: ['Dua', 'Naya Saal'] },
+                { id: 'hl-dad-blessings-05', text: 'Aapka haath hamesha mere sar par rahe, Papa. Bas yahi dua hai is janamdin par. Aap sada swasth rahein aur hamesha muskuraate rahein.', tags: ['Dua', 'Ashirwad'] },
+                { id: 'hl-dad-blessings-06', text: 'Papa, aapki zindagi mein itni khushiyan aayein ki kisi cheez ki kami na rahe. Janamdin ki hardik shubhkamnayein, aap sada khush rahein.', tags: ['Dua', 'Khushi'] },
+            ],
+        },
+        {
+            id: 'long',
+            title: 'Lambe, dil chhoo lene wale messages',
+            register: 'aap',
+            wishes: [
+                { id: 'hl-dad-long-01', text: 'Papa, aapne mujhe kabhi bataya nahi ki aap meri fees ke liye kitni baar apni zaroorat tali, par ab samajh aata hai. Aapne apne kapde purane rakhe aur mere sapne naye. Aapki mehnat ka koi hisaab nahi hota, bas shukriya hota hai. Is janamdin par meri ek hi dua hai ki Bhagwan aapko lambi umar de, taaki main aapko wo sab de sakoon jo aapne mujhe diya. Happy Birthday Papa, aap meri duniya ke sabse bade hero ho.', tags: ['Grateful', 'Emotional'] },
+                { id: 'hl-dad-long-02', text: 'Papa, bachpan mein aap meri cycle ki seat pakad kar peeche daudte the aur kehte the "main hoon na, girne nahi dunga". Ek din aapne seat chhod di aur meri cycle akele chal padi, pata hi nahi chala. Aaj bhi zindagi mein jab kuch naya shuru hota hai, wahi bharosa yaad aata hai. Aapka haath chhoota nahi, bas door se thaama hai. Janamdin mubarak ho Papa, aapko dher sara pyaar.', tags: ['Bachpan', 'Emotional'] },
+                { id: 'hl-dad-long-03', text: 'Papa, aap kabhi gussa nahi dikhate, par raat ko jab ghar lautne mein der ho jaati hai, aap darwaze ke paas jaagte milte ho. Aap bolte kuch nahi, bas poochte ho "khana khaya?". Mujhe ab samajh aaya hai ki us ek sawaal mein aapka poora pyaar chhupa hota hai. Is janamdin par bas itna kehna hai: aap meri sabse badi taakat ho, aur aapse bahut pyaar hai. Happy Birthday Papa.', tags: ['Fikar', 'Emotional'] },
+                { id: 'hl-dad-long-04', text: 'Papa, meri pehli salary ke din jab maine aapke haath mein paise rakhe, to aapki aankhon mein jo chamak thi, wo bhoolne wali baat nahi hai. Aapne kuch kaha nahi, bas sar par haath rakha. Wo ek pal meri poori mehnat ka inaam tha. Aapne mujhe jo sikhaya, imaandaari, mehnat aur sabr, wahi meri pooji hai. Janamdin ki bahut bahut badhai Papa, aap hamesha swasth aur khush rahein.', tags: ['Grateful', 'Proud'] },
+                { id: 'hl-dad-long-05', text: 'Papa, aap kehte ho ki aap ab budhe ho gaye, par mere liye aap abhi bhi wahi hero ho jo kandhe par bitha kar mela dikhata tha. Aapke baal safed ho gaye hain, par aapka josh abhi bhi jawaan hai. Aapne zindagi bhar humare liye kaam kiya, ab hum aapko aaram dena chahte hain. Is janamdin par aapka sirf ek kaam hai: muskuraana. Baaki sab hum sambhal lenge. Happy Birthday Papa, love you.', tags: ['Respect', 'Pyaar'] },
+                { id: 'hl-dad-long-06', text: 'Papa, jab bhi mushkil aayi, aapne kabhi mujhe akela nahi chhoda. Exam ke dino mein aap meri chai bana dete the, aur agar kabhi haar hoti to aap bas itna kehte the ki "koi baat nahi, phir koshish karenge". Aapka ye "hum" wala bharosa mujhe aaj tak chala raha hai. Papa, aap meri zindagi ke sabse achhe teacher ho. Aapko janamdin ki dher saari shubhkamnayein, aap sada khush rahein.', tags: ['Himmat', 'Grateful'] },
+            ],
+        },
+    ],
+    guide: null,
+    tips: [
+        'Papa ko lambe speech pasand nahi hote, isliye ek achhi line aur ek chhoti si yaad likhiye. Wahi kaafi hai.',
+        'Unki koi aadat jo sabko pata hai, jaise AC ya bijli ka bill, mazaak mein use kijiye. Papa hanste bhi hain aur chhup kar khush bhi hote hain.',
+        'Agar aapne kabhi unhe thank you nahi kaha, to aaj kahiye. "Thank you Papa" ek line bhi unke din ko bana deti hai.',
+        'Card mein unki purani photo ya family ki saath wali photo lagayiye. Papa log wo photo hamesha sambhal kar rakhte hain.',
+    ],
+    faqs: [
+        {
+            q: 'Papa ko birthday wish mein kya likhein jo emotional bhi ho par over na lage?',
+            a: 'Ek seedhi si baat likhiye: "Papa, aapne jo kiya uska shukriya." Phir ek chhoti yaad jodiye, jaise fees, scooter ya raat ko intezaar. Papa ko lambe filmy dialogue se zyada sachchi, seedhi line pasand aati hai.',
+        },
+        {
+            q: 'Papa ke liye funny birthday wish theek rahegi?',
+            a: 'Bilkul, bas unki aadat par hasiye, unki taareef ke saath. Jaise bijli ka bill, AC ya "hamare zamane mein". Pehle ek pyaar wali line likhiye, phir mazaak, taaki Papa ko lage ki aap unka sammaan bhi karte hain aur unke saath hasna bhi.',
+        },
+        {
+            q: 'Kya Papa ke liye bhi surprise card banaya ja sakta hai?',
+            a: 'Ji haan. Free card banayein dabayein, Papa ka naam aur apna message daaliye, aur ek purani photo jodiye. Link WhatsApp par bhejiye. Card maker English mein hai, par aapka message wahi rehta hai jo aapne likha, Roman script ho ya kuch aur.',
+        },
+        {
+            q: 'Papa ko "aap" kahein ya "tum"?',
+            a: 'Ghar ki boli rakhiye. Zyada tar log Papa ko "aap" kehte hain, kuch "tum" ya "tu". In wishes mein "aap" hai. Agar aapke ghar mein "tum" chalta hai, to bas ek-do shabd badal dijiye, message wahi rahega.',
+        },
+    ],
+    related: { wishes: ['mom', 'brother', 'sister', 'husband'], occasions: [], tools: ['birthday-countdown'] },
+};
+
+export default hub;

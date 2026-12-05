@@ -12,6 +12,8 @@ const DESCRIPTION = CHANNELS
     ? `Get help with a BirthdayGen card, a payment or a refund. Message us ${CHANNELS}; we usually reply within a day.`
     : 'Get help with a BirthdayGen card, a payment or a refund. We usually reply within a day.';
 
+export const revalidate = 86400;
+
 export const metadata = legalMetadata({
     title: 'Contact',
     description: DESCRIPTION,

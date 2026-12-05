@@ -1,0 +1,3 @@
+module.exports=[58915,a=>{"use strict";let b=(0,a.i(60013).registerClientReference)(function(){throw Error("Attempted to call the default export of [project]/src/components/editions/stardust/index.js from the server, but it's on the client. It's not possible to invoke a client function from the server, it can only be rendered as a Component or passed to props of a Client Component.")},"[project]/src/components/editions/stardust/index.js","default");a.s(["default",0,b])},80667,a=>{"use strict";var b=a.i(58915);a.n(b)}];
+
+//# sourceMappingURL=src_components_editions_stardust_index_1ekd49ruolrle.js.map

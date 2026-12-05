@@ -17,18 +17,23 @@
  *  - Nothing plays while the tab is hidden.
  *
  * Moments: 'open' (gift opened), 'candles' (candles blown out), 'gift' (secret
- * gift revealed), 'love' (heart tap). Style follows src/lib/synth.js
- * (oscillators, shared noise buffer, exponential decays).
+ * gift revealed), 'love' (heart tap), and the opening (edition) cues 'whoosh'
+ * (a swoosh of air), 'paper' (card stock rustling), 'land' (a soft landing)
+ * and 'heartbeat' (a quiet lub-dub, timed to the vibration pattern in
+ * lib/editions/haptics.js). Style follows src/lib/synth.js (oscillators,
+ * shared noise buffer, exponential decays).
  */
 
 const MASTER_GAIN = 0.45; // brief: master <= 0.5
 const FLOOR = 0.0001; // exponential ramps need a positive target
-export const SFX_KINDS = ['open', 'candles', 'gift', 'love'];
+export const SFX_KINDS = ['open', 'candles', 'gift', 'love', 'whoosh', 'paper', 'land', 'heartbeat'];
 
-const PRIORITY = { love: 0, open: 1, gift: 2, candles: 3 };
-const MIN_GAP_MS = { love: 110, open: 1200, gift: 1500, candles: 2500 };
+// The opening cues rank with 'open': they start in the same tap as the gift's
+// own sound and must not be muted by it.
+const PRIORITY = { love: 0, open: 1, whoosh: 1, paper: 1, land: 1, heartbeat: 1, gift: 2, candles: 3 };
+const MIN_GAP_MS = { love: 110, open: 1200, gift: 1500, candles: 2500, whoosh: 500, paper: 250, land: 700, heartbeat: 1500 };
 // How long a moment keeps quieter ones out (most of its audible length).
-const BUSY_MS = { love: 120, open: 800, gift: 1300, candles: 3400 };
+const BUSY_MS = { love: 120, open: 800, gift: 1300, candles: 3400, whoosh: 300, paper: 200, land: 300, heartbeat: 150 };
 const MAX_VOICES_FOR_LOVE = 48;
 
 // ── Context ───────────────────────────────────────────────────────────────
@@ -390,6 +395,35 @@ function boing(t, level = 1) {
     track(o);
 }
 
+/** Card stock: a quick run of tiny filtered-noise crackles, like a pop-up card unfolding. */
+function paperRustle(t, { level = 1 } = {}) {
+    hiss(t, { dur: 0.1, gain: 0.07 * level, type: 'lowpass', freq: 1400, endFreq: 500 });
+    let at = t;
+    for (let i = 0; i < 9; i += 1) {
+        at += 0.012 + rnd(0, 0.04);
+        hiss(at, { dur: 0.012 + rnd(0, 0.03), gain: (0.04 + rnd(0, 0.07)) * level, type: 'bandpass', freq: 2600 + rnd(0, 3200), q: 0.8, pan: rnd(-0.3, 0.3) });
+    }
+}
+
+/** A soft landing: a muted thud with a short slide of paper after it. */
+function softLand(t, level = 1) {
+    tone(t, { freq: 150, endFreq: 62, gain: 0.34 * level, dur: 0.16, lp: 600 });
+    hiss(t, { dur: 0.09, gain: 0.12 * level, type: 'lowpass', freq: 900, endFreq: 300 });
+    hiss(t + 0.07, { dur: 0.16, gain: 0.05 * level, type: 'bandpass', freq: 3400, endFreq: 1800, q: 0.9, attack: 0.04 });
+}
+
+/**
+ * One lub-dub: a low thump, then a lighter one 160 ms later. The harmonic an
+ * octave and a bit above keeps it audible on a phone speaker, which cannot
+ * reproduce 50 Hz.
+ */
+function lubDub(t, level = 1) {
+    tone(t, { freq: 64, endFreq: 42, gain: 0.34 * level, attack: 0.008, dur: 0.14, lp: 240 });
+    tone(t, { freq: 140, endFreq: 90, gain: 0.07 * level, attack: 0.008, dur: 0.1, lp: 420 });
+    tone(t + 0.16, { freq: 72, endFreq: 46, gain: 0.26 * level, attack: 0.008, dur: 0.12, lp: 240 });
+    tone(t + 0.16, { freq: 150, endFreq: 100, gain: 0.05 * level, attack: 0.008, dur: 0.09, lp: 420 });
+}
+
 /** Superhero fanfare: four bright saw notes through a low-pass, the last held. */
 function fanfare(t, level = 1) {
     [[0, 0.1], [4, 0.1], [7, 0.1], [12, 0.55]].forEach(([semis, len], i) => {
@@ -461,6 +495,22 @@ const MOMENTS = {
     },
     love(t, look) {
         softPop(t, look.bell === 'pluck' ? 1.25 : 0.9 + Math.random() * 0.3);
+    },
+    // Opening cues (lib/editions/moments.js): a swoosh of air, card stock, a landing.
+    whoosh(t) {
+        whoosh(t, 0.9);
+        hiss(t + 0.08, { dur: 0.4, gain: 0.05, type: 'highpass', freq: 3000, endFreq: 1200, attack: 0.12 });
+    },
+    paper(t) {
+        paperRustle(t);
+    },
+    land(t) {
+        softLand(t);
+    },
+    // Two lub-dubs, matching the vibration pattern [40,120,70,600,40,120,70].
+    heartbeat(t) {
+        lubDub(t, 1);
+        lubDub(t + 0.83, 0.85);
     },
 };
 

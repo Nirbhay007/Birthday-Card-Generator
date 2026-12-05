@@ -34,6 +34,35 @@ function hostnameOf(value) {
 }
 const r2PublicHostname = hostnameOf(deployVars.R2_PUBLIC_DOMAIN) || DEFAULT_R2_PUBLIC_HOSTNAME;
 
+/**
+ * WebSocket origins the live party may connect to (CSP connect-src). WebKit
+ * matched 'self' to ws(s) only from 2022, so the site's own host (and any
+ * declared extra production host, see razorpayKeys.js PRODUCTION_SITES) is
+ * listed explicitly. NEXT_PUBLIC_PARTY_WS_ORIGIN (ws://127.0.0.1:8788 under
+ * `next dev`, unset = same origin) is the dev worker; dev also allows it by
+ * default.
+ */
+function partySocketOrigins(isDev) {
+    const hosts = [
+        deployVars.NEXT_PUBLIC_SITE_URL,
+        ...String(process.env.NEXT_PUBLIC_EXTRA_PRODUCTION_SITES || '').split(','),
+    ]
+        .map((site) => hostnameOf(String(site || '').trim()))
+        .filter(Boolean);
+    const origins = new Set(hosts.map((host) => `wss://${host}`));
+    if (isDev) {
+        origins.add('ws://127.0.0.1:8788');
+        origins.add('ws://localhost:8788');
+    }
+    try {
+        const custom = new URL(String(process.env.NEXT_PUBLIC_PARTY_WS_ORIGIN || ''));
+        if (custom.protocol === 'ws:' || custom.protocol === 'wss:') origins.add(custom.origin);
+    } catch {
+        // Unset or malformed: same origin.
+    }
+    return [...origins];
+}
+
 const supportEnv = {};
 for (const key of SUPPORT_KEYS) {
     const value = String(process.env[key] || deployVars[key] || '').trim();
@@ -64,6 +93,12 @@ const nextConfig = {
         ],
     },
 
+    // One page per intent: the Hindi wishes hub moved to /hi (worker.js answers
+    // the same URL first in production; this covers `next dev` and QA).
+    async redirects() {
+        return [{ source: '/wishes/hindi', destination: '/hi', permanent: true }];
+    },
+
     async headers() {
         // Content-Security-Policy notes:
         // - 'unsafe-inline' in script-src is required by Next.js inline
@@ -90,7 +125,7 @@ const nextConfig = {
             "font-src 'self' data: https://fonts.gstatic.com",
             "media-src 'self' blob: https:",
             "worker-src 'self' blob:",
-            "connect-src 'self' https://api.razorpay.com https://cdn.razorpay.com https://lumberjack.razorpay.com https://www.google-analytics.com https://region1.google-analytics.com https://cloudflareinsights.com",
+            `connect-src 'self' ${partySocketOrigins(isDev).join(' ')} https://api.razorpay.com https://cdn.razorpay.com https://lumberjack.razorpay.com https://www.google-analytics.com https://region1.google-analytics.com https://cloudflareinsights.com`,
             "frame-src https://api.razorpay.com https://checkout.razorpay.com",
             "object-src 'none'",
             "base-uri 'self'",
@@ -108,9 +143,11 @@ const nextConfig = {
                     { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
                     { key: 'X-Content-Type-Options', value: 'nosniff' },
                     { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-                    // Microphone is used on card pages (candle blowing); the
-                    // rest stay off.
-                    { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=(), usb=()' },
+                    // Microphone (candle blowing) and camera (an opt-in reaction
+                    // clip) are used on card pages; the rest stay off. Never list
+                    // accelerometer or gyroscope here: the foil opening's tilt
+                    // needs them (they default to same-origin).
+                    { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=(), usb=()' },
                     { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
                 ],
             },
@@ -120,6 +157,11 @@ const nextConfig = {
                 // still sees our domain). Later rules win for the same key.
                 source: '/premium',
                 headers: [{ key: 'Referrer-Policy', value: 'strict-origin' }],
+            },
+            {
+                // Reaction clips are user-recorded video: play them, never run them.
+                source: '/api/birthday/:id/reactions/:rid/media',
+                headers: [{ key: 'Content-Security-Policy', value: "default-src 'none'; sandbox" }],
             },
         ];
     },

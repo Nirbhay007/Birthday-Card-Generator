@@ -63,6 +63,15 @@ const DB_URL =
   'postgresql://qa:qa@127.0.0.1:5433/birthday_qa?schema=public&connection_limit=5&pgbouncer=true';
 const STATS_TOKEN = process.env.QA_STATS_TOKEN || 'qa-stats-token';
 
+// v3 features run against mocks and local stand-ins only. The media secret
+// signs reaction tickets and party tokens; both the Next server and the local
+// party worker (party/dev-worker.js, a second Playwright webServer) read it,
+// so it lives here. It is a QA-only value.
+const MEDIA_TOKEN_SECRET = process.env.QA_MEDIA_TOKEN_SECRET || 'qa-media-token-secret-0123456789abcdef0123456789abcdef';
+const PARTY_PORT = Number(process.env.QA_PARTY_PORT) || 8788;
+const PARTY_HTTP_ORIGIN = `http://127.0.0.1:${PARTY_PORT}`;
+const PARTY_WS_ORIGIN = `ws://127.0.0.1:${PARTY_PORT}`;
+
 // Razorpay test-mode integration is included by default when a test pair is
 // available. QA never uses live keys: anything not starting with rzp_test_ is
 // ignored for the default run and rejected when QA_ALLOW_RAZORPAY=1 is set.
@@ -198,6 +207,32 @@ function serverEnv() {
     BLOB_READ_WRITE_TOKEN: '',
     ...razorpayEnv(),
     NEXT_PUBLIC_DEMO_VIDEO_URL: '',
+
+    // v3 feature flags (src/lib/features.js): on in QA.
+    NEXT_PUBLIC_SONGS: '1',
+    NEXT_PUBLIC_REACTIONS: '1',
+    NEXT_PUBLIC_PARTY: '1',
+    NEXT_PUBLIC_OCCASION_CARDS: '1',
+    // A site-move test must never inherit a developer's extra production host.
+    NEXT_PUBLIC_EXTRA_PRODUCTION_SITES: '',
+
+    // "Their song": mock music and mock lyrics, no live provider keys, no
+    // inherited kill switches. Languages include Hindi so the whole brief form
+    // can be exercised.
+    SONG_PROVIDER: 'mock',
+    SONG_LYRICS_PROVIDER: 'mock',
+    SONG_MOCK_DELAY_MS: '1500',
+    SONG_LANGUAGES: 'en,hinglish,hi',
+    SONG_IP_SALT: 'qa-song-ip-salt',
+    SONGS_PAUSED: '',
+    SONG_RENDER_PAUSED: '',
+    ELEVENLABS_API_KEY: '',
+    ANTHROPIC_API_KEY: '',
+
+    // Reaction tickets and party tokens (HMAC), and the local party worker.
+    MEDIA_TOKEN_SECRET,
+    NEXT_PUBLIC_PARTY_WS_ORIGIN: PARTY_WS_ORIGIN,
+    PARTY_DEV_ORIGIN: PARTY_HTTP_ORIGIN,
   };
 }
 
@@ -209,6 +244,9 @@ function processEnv() {
     PRISMA_DATABASE_URL: DB_URL,
     POSTGRES_URL: DB_URL,
     STATS_TOKEN,
+    // Specs sign their own reaction tickets and party tokens with this.
+    MEDIA_TOKEN_SECRET,
+    PARTY_DEV_ORIGIN: PARTY_HTTP_ORIGIN,
     // Pass the exact resolved test pair to Playwright. Empty values prevent a
     // stale shell key from re-enabling the flow when QA_ALLOW_RAZORPAY=0.
     QA_RAZORPAY_KEY_ID: RAZORPAY_ENABLED ? RAZORPAY_TEST_KEY_ID : '',
@@ -236,6 +274,10 @@ module.exports = {
   RAZORPAY_ENABLED,
   RAZORPAY_TEST_KEY_ID,
   RAZORPAY_TEST_KEY_SECRET,
+  MEDIA_TOKEN_SECRET,
+  PARTY_PORT,
+  PARTY_HTTP_ORIGIN,
+  PARTY_WS_ORIGIN,
   assertLocalDatabase,
   serverEnv,
   processEnv,

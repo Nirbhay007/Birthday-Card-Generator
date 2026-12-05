@@ -49,6 +49,7 @@ const TIER_LABELS = {
     group_card: 'Group card',
     universe: 'Love Letter Universe',
     pass: 'Birthday Pass',
+    song: 'Their song',
 };
 
 export const MAX_RECOVERY_PER_RUN = 30;
@@ -140,6 +141,7 @@ export async function collectRecoverableOrders(now = new Date(), { limit = PAGE_
         const batch = await prisma.premiumOrder.findMany({
             where: {
                 status: { in: ['created', 'failed'] },
+                tier: { not: 'song' },
                 recoverySentAt: null,
                 recoverySkippedAt: null,
                 createdAt: { gte: sevenDaysAgo, lte: twoHoursAgo },

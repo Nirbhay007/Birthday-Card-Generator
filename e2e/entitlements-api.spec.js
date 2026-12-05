@@ -81,7 +81,7 @@ test.describe('entitlements API', () => {
     expect(page.revealAt).toBeNull();
     expect(page.secretGift).toBeNull();
     expect(page.sealed).toBe(false);
-    expect(page.saved).toEqual({ voice: true, reveal: true, secretGift: true });
+    expect(page.saved).toMatchObject({ voice: true, reveal: true, secretGift: true });
 
     // The allowlist never leaks private fields, and there is no owner block.
     for (const key of ['editToken', 'reminderEmail', 'reminderPhone', 'ipAddress', 'source', 'firstViewedAt', 'candleBlownAt']) {

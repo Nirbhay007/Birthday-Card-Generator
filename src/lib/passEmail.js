@@ -13,9 +13,10 @@
  */
 import { PASS_CARD_LIMIT, PASS_DAYS } from '@/lib/pricing';
 import { escapeHtml, formatDate, formatMoney } from '@/lib/emailTemplates';
+import { SITE_URL } from '@/lib/site';
 
 const BRAND = 'BirthdayGen';
-const SITE_LABEL = 'birthday.nirbhay.online';
+const SITE_LABEL = SITE_URL.replace(/^https?:\/\//, '');
 
 const PAPER = '#FAF9F7';
 const PAPER_2 = '#F3EFE9';

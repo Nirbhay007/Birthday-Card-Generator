@@ -1,0 +1,3 @@
+module.exports=[54224,a=>{"use strict";var b=a.i(89863);a.i(5314);var c=a.i(86517);let d={contentType:"image/png",dynamicParams:!1,generateStaticParams:()=>(0,b.r)("en").map(a=>({slug:a.slug})),size:{width:1200,height:630}};async function e(a){let{__metadata_id__:b,...e}=await a.params,f=(0,c.fillMetadataSegment)("/wishes/[slug]",e,"twitter-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:f+"?8f13045983cd76d4"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(d)]}a.s(["default",0,e],54224)},75878,function(a){a.n(a.i(54224))}];
+
+//# sourceMappingURL=src_app_wishes_%5Bslug%5D_twitter-image--metadata_1vtx18i4-wbge.js.map

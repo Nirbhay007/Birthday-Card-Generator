@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight, GripVertical, ImagePlus, Lock, X } from 'luc
 import { cn } from '@/lib/utils';
 import { EASE, haptic } from '@/lib/motion';
 import { compressAndNormalizeImage } from '@/lib/imageUtils';
+import { DATE_SOURCE_LABEL, readPhotoDate } from '@/lib/photoDate';
 import { toast } from '@/components/ui/toast';
 import FlameSpinner from '@/components/ui/FlameSpinner';
 
@@ -44,6 +45,8 @@ function PhotoTile({ ref, photo, index, count, locked, reduce, dragging, onRemov
     const displayName = typeof photo === 'object' && photo?.name ? photo.name : `Photo ${n}`;
     const enterDelay = typeof photo === 'object' && photo?.enterDelay ? photo.enterDelay : 0;
     const canDrag = !reduce && count > 1;
+    const year = Number.isInteger(photo?.meta?.year) ? photo.meta.year : null;
+    const yearSource = DATE_SOURCE_LABEL[photo?.meta?.source];
 
     return (
         <motion.li
@@ -100,6 +103,15 @@ function PhotoTile({ ref, photo, index, count, locked, reduce, dragging, onRemov
                 <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-ink/75 px-2 py-0.5 text-xs font-semibold leading-4 text-white">
                     Cover
                 </span>
+            ) : null}
+
+            {year ? (
+                <>
+                    <span aria-hidden="true" data-photo-year={year} className="pointer-events-none absolute left-1.5 top-1.5 rounded-full bg-ink/75 px-2 py-0.5 text-xs font-semibold leading-4 tabular-nums text-white">
+                        {year}
+                    </span>
+                    <span className="sr-only">Photo {n} is from {year}{yearSource ? `, ${yearSource}` : ''}.</span>
+                </>
             ) : null}
 
             <button
@@ -168,6 +180,11 @@ function PhotoTile({ ref, photo, index, count, locked, reduce, dragging, onRemov
  * everywhere else); keyboard users get 44px arrow buttons. Photos past the
  * free limit carry a gold VIP lock.
  *
+ * The year each photo was taken (EXIF, else the file name) is read from the
+ * original before it is compressed and kept as `item.meta = { year, month,
+ * source }` for the memory lane; PhotoYearsRow edits it, and a year badge
+ * shows it on the tile. Nothing else of the original (GPS, camera) is kept.
+ *
  * Preparation progress ({ done, total } | null) is reported through
  * onProcessingChange, so the form can hold Generate until every picked photo
  * is in. A batch keeps going if this step unmounts (Back); `pending` is the
@@ -227,9 +244,18 @@ function PhotoUploader({ photos = [], setPhotos, maxPhotos = 12, freeLimit = 3, 
                 const raw = batch[i];
                 if (countRef.current >= maxPhotos) break;
                 try {
+                    // The date comes from the original: compression drops the EXIF.
+                    const taken = await readPhotoDate(raw);
                     const file = await compressAndNormalizeImage(raw);
                     const preview = URL.createObjectURL(file);
-                    const item = { id: nextPhotoId(), preview, file, name: file.name || raw.name, enterDelay: Math.min(i, 6) * 0.05 };
+                    const item = {
+                        id: nextPhotoId(),
+                        preview,
+                        file,
+                        name: file.name || raw.name,
+                        enterDelay: Math.min(i, 6) * 0.05,
+                        ...(taken ? { meta: { year: taken.year, month: taken.month, source: taken.source } } : {}),
+                    };
                     setPhotos((prev) => (prev.length >= maxPhotos ? prev : [...prev, item]));
                     countRef.current += 1;
                     added += 1;

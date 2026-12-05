@@ -1,0 +1,233 @@
+# BirthdayGen: documentation (llms-full.txt)
+
+> BirthdayGen (https://birthday.nirbhay.online/) is a free web-based birthday website maker and interactive digital greeting card generator. Creators make a page with photos, music, a personal message and real microphone-activated candle blowing, then share one link. Free to make; one-time upgrades from ₹49 ($1.99 outside India). No signup, no app, no subscription.
+
+Built by [@nirbhay007singh](https://x.com/nirbhay007singh). The short version is [llms.txt](https://birthday.nirbhay.online/llms.txt).
+
+---
+
+## 1. Overview
+
+BirthdayGen turns a text message or a PDF into something that opens on any phone.
+
+- **Real candle blowing**: the Web Audio API listens to the microphone, with a tap fallback.
+- **Gift reveal**: they tap a gift box with their name on it and it bursts open.
+- **Photos and music**: a mobile-first gallery and 12 background songs on paid cards.
+- **No friction**: free to create, no app, no account, no password.
+- **WhatsApp-ready**: link previews show the recipient's name and look.
+
+---
+
+## 2. Plans and pricing
+
+All payments are one-time; there is no subscription. Every card is created free first and upgraded on the same link.
+
+| Plan | India | Outside India | What it adds |
+|---|---|---|---|
+| Free | ₹0 | $0 | Gift reveal, candles, confetti, hearts; How it opens: Gift box; Looks: 2; Background songs: Classic; Photos shown: 3; Photos kept: 7 days after birthday |
+| VIP | ₹49 | $1.99 | Everything in Free, plus: How it opens: + Pop-up card, Holo foil; Looks: 16; Background songs: 12; Photos shown: 12; Photos kept: Forever; Photos as a dated memory lane; Keepsake image; Change look and background song anytime; Party sounds when the candles go out; Message handwritten in ink; No BirthdayGen promos on their card |
+| Premiere | ₹99 | $3.99 | Everything in VIP, plus: How it opens: All 5; Opens at 12:00 AM with countdown; Your voice note; Birthday film; Secret gift scratch card; The sky the night they were born; Open receipt; Scheduled delivery |
+| Group card | ₹149 | $4.99 | Everything in Premiere, plus: Contributor link and wishes wall; Hide wishes |
+| Love Letter Universe | ₹99 | $3.99 | A private love letter at its own link. A separate product, not a card plan |
+
+Upgrades cost only the difference: VIP to Premiere ₹50 ($2), VIP to Group card ₹100 ($3), Premiere to Group card ₹50 ($1).
+
+- Payments: UPI, cards and netbanking, secured by Razorpay. Refund terms: https://birthday.nirbhay.online/refund-policy
+- Group card split: ≈ ₹25 each for 6 friends ($0.83 each outside India). Friends settle up among themselves.
+- Premiere: Opens at exactly 12:00 AM, your time, on their birthday. The opening time is the sender's local midnight.
+
+### Photos
+- Free cards show 3 photos; up to 12 can be uploaded and photos 4 to 12 switch on with VIP.
+- Paid cards (VIP, Premiere, Group card) show all 12 and keep them forever.
+- Free-card photos are removed 7 days after the birthday, unless the free yearly reminder is on.
+
+### Birthday Pass
+₹299 ($9.99 outside India) for Premiere on up to 5 of your cards for a year.
+
+- Premiere on every card you make for a year, up to 5 cards
+- Your voice, a film, a secret gift and a midnight opening on each one
+- Upgrade any of them to Group by paying just the difference
+- A calendar file of their birthdays for your phone, with a reminder 3 days before
+- One payment, one private link. No account, no subscription
+
+### Love Letter Universe
+₹99 ($3.99 outside India). A separate product at https://birthday.nirbhay.online/premium: a cinematic page with a long letter, up to 6 reasons and 3 promises, a photo album, a film and a keepsake. Write and preview it free; unlock it to share.
+
+### BirthdayGen for Teams
+One Group card the whole team signs from one link, for HR, office managers and team leads. Colleagues add a wish from their own phones with no account; the birthday person opens one card. [Teams page](https://birthday.nirbhay.online/teams).
+
+---
+
+## 3. Looks
+
+Free looks cost nothing; the rest come with VIP and above. 16 in all.
+
+**Free** (no upgrade needed): Fun & Colorful (`fun`), Classic Ivory (`elegant`)
+
+**Signature** (VIP and above): Royal Gold (`royal`), Cyber Neon (`neon`), Cosmic Galaxy (`midnight`), Fairy Princess (`princess`), Retro Arcade (`retro`), Sunset Luxe (`sunset`), Holographic Dream (`holo`), Arctic Aurora (`aurora`)
+
+**Festival** (VIP and above): New Year Sparkle (`newyear`), Christmas Eve (`christmas`), Diwali Lights (`diwali`)
+
+**Kids** (VIP and above): Dino Party (`dino`), Space Explorer (`space`), Superhero (`superhero`)
+
+---
+
+## 4. Openings
+
+How the card opens is the sender's choice. 5 openings:
+
+- **Gift box** (Free): Tap the gift: the lid flies off in a burst of confetti.
+- **Pop-up card** (VIP): Opens like a real pop-up card, paper layers rising with soft shadows.
+- **Holo foil** (VIP): A foil card that catches the light as they tilt their phone. Tilt the phone to move the light. On a computer, move the mouse.
+- **Paper plane** (Premiere): Flies from your city to theirs, then unfolds into your letter. Add both cities to draw the route. Without them it flies over paper clouds.
+- **Stardust** (Premiere): Their photo bursts into stardust and comes back as your message begins. Uses your first photo. No photo? Their name turns to stardust instead.
+
+---
+
+## 5. Story scenes
+
+After the candles, a card can tell a short story.
+
+- **Memory lane** (VIP and above): the photos arrive along a line of years, with a caption on each, ending on today. Dates can be read from the photos or typed in.
+- **The sky the night they were born** (Premiere and above): from the birth date (and, if given, the time and place), it shows the real moon phase that night, then their name lights up star by star. They can save the image.
+
+---
+
+## 6. How it works
+
+- Open [the generator](https://birthday.nirbhay.online/#create).
+- Enter their name, the birthday and your name.
+- Write a message, or pick one from the wishes library, and choose a look and a song.
+- Add photos if you like (3 show on a free card, up to 12 with VIP and above).
+- Tap the button to make the card and get a private link.
+- Share it on WhatsApp or copy the link. Upgrade the same link later if you want to.
+
+About a minute from start to link.
+
+---
+
+## 7. What the birthday person sees
+
+- A gift box with their name; tap to open.
+- A cake with lit candles; blow into the microphone, or tap.
+- The sender's message in the look's typography (on paid cards it can write itself in ink).
+- Photos, and the music if the sender chose one.
+- Premiere cards can open at midnight, play the sender's voice note and a birthday film, and end with a secret gift to scratch.
+- Group cards show a wall of wishes from everyone who signed.
+
+The recipient never sees prices or upgrade prompts on a paid card.
+
+---
+
+## 8. Free tools
+
+Free, no signup, and private: both run in the browser and nothing you enter is sent anywhere.
+
+- [Age calculator](https://birthday.nirbhay.online/tools/age-calculator): Exact age in years, months and days, the weekday of birth, days lived, the next birthday and the 10,000th day. Runs on the device; nothing you enter is sent anywhere.
+- [Birthday countdown](https://birthday.nirbhay.online/tools/birthday-countdown): Days, hours and minutes until a birthday, the weekday it falls on and the age they turn. Runs on the device; nothing you enter is sent anywhere, and the share link holds only the day and month.
+
+---
+
+## 9. Wish directory
+
+1487 copyable wishes in 37 English collections.
+
+- **Love and romance**: [Romantic & Partner](https://birthday.nirbhay.online/wishes/romantic), [Husband](https://birthday.nirbhay.online/wishes/husband), [Wife](https://birthday.nirbhay.online/wishes/wife), [Boyfriend](https://birthday.nirbhay.online/wishes/boyfriend), [Girlfriend](https://birthday.nirbhay.online/wishes/girlfriend), [Crush](https://birthday.nirbhay.online/wishes/crush)
+- **Friends**: [Best Friend](https://birthday.nirbhay.online/wishes/best-friend), [Friend](https://birthday.nirbhay.online/wishes/friend), [Funny & Humor](https://birthday.nirbhay.online/wishes/funny), [Short & Sweet](https://birthday.nirbhay.online/wishes/short-sweet)
+- **Family**: [Mom](https://birthday.nirbhay.online/wishes/mom), [Dad](https://birthday.nirbhay.online/wishes/dad), [Sister](https://birthday.nirbhay.online/wishes/sister), [Brother](https://birthday.nirbhay.online/wishes/brother), [Son](https://birthday.nirbhay.online/wishes/son), [Daughter](https://birthday.nirbhay.online/wishes/daughter), [Grandma](https://birthday.nirbhay.online/wishes/grandma), [Grandpa](https://birthday.nirbhay.online/wishes/grandpa), [Uncle](https://birthday.nirbhay.online/wishes/uncle), [Aunt](https://birthday.nirbhay.online/wishes/aunt), [Cousin](https://birthday.nirbhay.online/wishes/cousin), [Nephew](https://birthday.nirbhay.online/wishes/nephew), [Niece](https://birthday.nirbhay.online/wishes/niece), [Family & Parents](https://birthday.nirbhay.online/wishes/family)
+- **In your language**: [Marathi](https://birthday.nirbhay.online/wishes/marathi), [Tamil](https://birthday.nirbhay.online/wishes/tamil), [Telugu](https://birthday.nirbhay.online/wishes/telugu), [Bengali](https://birthday.nirbhay.online/wishes/bengali), [Punjabi](https://birthday.nirbhay.online/wishes/punjabi)
+- **Work and school**: [Colleague](https://birthday.nirbhay.online/wishes/coworker), [Boss](https://birthday.nirbhay.online/wishes/boss), [Teacher](https://birthday.nirbhay.online/wishes/teacher)
+- **Captions, quotes and more**: [Milestones (18th, 21st, 50th)](https://birthday.nirbhay.online/wishes/milestones), [Belated](https://birthday.nirbhay.online/wishes/belated), [Instagram Captions](https://birthday.nirbhay.online/wishes/captions), [WhatsApp Status](https://birthday.nirbhay.online/wishes/whatsapp-status), [Quotes](https://birthday.nirbhay.online/wishes/quotes)
+- [Browse all collections](https://birthday.nirbhay.online/wishes)
+
+---
+
+## 10. Milestone ages
+
+Dedicated pages for 15 milestone ages, 90 wishes in all:
+
+[1st](https://birthday.nirbhay.online/ages/1), [5th](https://birthday.nirbhay.online/ages/5), [13th](https://birthday.nirbhay.online/ages/13), [15th](https://birthday.nirbhay.online/ages/15), [16th](https://birthday.nirbhay.online/ages/16), [18th](https://birthday.nirbhay.online/ages/18), [21st](https://birthday.nirbhay.online/ages/21), [25th](https://birthday.nirbhay.online/ages/25), [30th](https://birthday.nirbhay.online/ages/30), [40th](https://birthday.nirbhay.online/ages/40), [50th](https://birthday.nirbhay.online/ages/50), [60th](https://birthday.nirbhay.online/ages/60), [70th](https://birthday.nirbhay.online/ages/70), [80th](https://birthday.nirbhay.online/ages/80), [100th](https://birthday.nirbhay.online/ages/100)
+
+- [Browse all ages](https://birthday.nirbhay.online/ages)
+
+---
+
+## 11. Occasions
+
+Wishes, messages and ideas for occasions beyond birthdays ([all occasions](https://birthday.nirbhay.online/occasions)):
+
+- [Anniversary](https://birthday.nirbhay.online/anniversary): 46 wishes
+
+---
+
+## 12. Hindi and Hinglish
+
+The wishes library is in English today. Hindi (हिन्दी) and Hinglish collections are not published yet; this file will list them once they are.
+
+---
+
+## 13. Frequently asked questions
+
+### What is BirthdayGen?
+A free birthday website maker. It makes an interactive page (gift reveal, your message, photos, music and microphone-powered candle blowing) that you share as a link. No signup needed.
+
+### How does the candle blowing work?
+With permission, the page listens to the microphone through the browser's Web Audio API and detects the sound of a breath. The flames go out with smoke and confetti. If the mic is off or unavailable, a tap blows them out.
+
+### Is BirthdayGen free?
+Yes. Making, previewing and sharing a card is free. One-time upgrades start at ₹49 ($1.99 outside India); there is no subscription.
+
+### Can I upgrade after sending the link?
+Yes. Upgrades apply to the same link immediately, and you pay only the difference between plans.
+
+### Do I need an account?
+No. There is no account, password or sign-up, including for paid plans.
+
+### What is the Birthday Pass?
+₹299 ($9.99 outside India) for Premiere on up to 5 of your cards for a year. It is bought once and redeemed on your own cards with a private key; there is no account.
+
+### What does Premiere add over VIP?
+Opens at exactly 12:00 AM, your time, on their birthday, with a live countdown until then. It also adds your voice note (up to 60 seconds), a birthday film, a secret gift they scratch to reveal (up to 140 characters), the night-sky scene, an open receipt and scheduled delivery.
+
+### What is a Group card?
+One link everyone can sign. Their wishes appear on a wall inside the card, and the owner can hide any wish. It includes everything in Premiere. ≈ ₹25 each for 6 friends; friends settle up among themselves and BirthdayGen never collects money from contributors.
+
+### How do I share a card on WhatsApp?
+After the card is made, tap the WhatsApp button. A chat opens with a link preview showing the recipient's name and look.
+
+### How long does a card stay online?
+The link stays online. On free cards, photos are removed 7 days after the birthday unless the free yearly reminder is on; paid cards keep their photos.
+
+### Is my data private?
+Yes. No data is sold and there are no advertising networks. Card pages are `noindex`. Details: https://birthday.nirbhay.online/privacy
+
+### Does it work on a phone?
+Yes. It is built mobile-first for Android Chrome, iOS Safari and WhatsApp's in-app browser. Nothing to download.
+
+---
+
+## 14. Accessibility
+
+- Works in any modern browser with no plugins.
+- Microphone access is optional; a tap always works.
+- High-contrast looks are available, including Classic Ivory and Arctic Aurora.
+- Interactive elements work with a keyboard, and animations respect the reduced-motion setting.
+
+---
+
+## 15. Privacy
+
+- No account or password, ever.
+- Photos and voice notes are stored only to show the card; on free cards they are deleted 7 days after the birthday unless the yearly reminder is on.
+- Email or phone is collected only for reminders, receipts or scheduled delivery.
+- Card pages (`/b/[id]`) are `noindex`.
+- No data selling and no advertising networks. Analytics are anonymous product events with no personal data.
+- Full policy: https://birthday.nirbhay.online/privacy
+
+---
+
+## 16. Contact
+
+- Creator: Nirbhay Singh, [@nirbhay007singh](https://x.com/nirbhay007singh)
+- Website: https://birthday.nirbhay.online/
+- Support: https://birthday.nirbhay.online/contact

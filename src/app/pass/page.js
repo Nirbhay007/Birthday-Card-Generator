@@ -5,12 +5,13 @@ import PassExperience from '@/components/pass/PassExperience';
 import { isPassKey } from '@/lib/passKey';
 import { PASS_CARD_LIMIT, priceOf } from '@/lib/pricing';
 import { getBreadcrumbSchema, serializeJsonLd } from '@/lib/seo';
+import { SITE_URL } from '@/lib/site';
 
 // The page reads a private key and a card id from the query: render per request,
 // never from a cache, so a pass link can never meet a stale or shared copy.
 export const dynamic = 'force-dynamic';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 const CARD_ID_RE = /^[a-z0-9]{20,40}$/i;
 
 // A pass link is a credential. Requests from this page send only the origin as

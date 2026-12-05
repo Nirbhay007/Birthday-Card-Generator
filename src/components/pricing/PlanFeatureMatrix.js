@@ -1,6 +1,7 @@
 import { Check, Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { FEATURE_MATRIX, PLANS, PREMIERE_ENABLED } from '@/lib/pricing';
+import { FEATURE_MATRIX, PLANS, PREMIERE_ENABLED, SONGS_LIVE } from '@/lib/pricing';
+import SongAddonNote from './SongAddonNote';
 
 const TONES = {
     velvet: {
@@ -61,7 +62,9 @@ function NewTag({ t }) {
  * plan. So each feature (and its NEW tag) appears once, in the plan that
  * introduces it, the way the plan cards already read.
  * Driven by FEATURE_MATRIX in pricing.js. Premiere is dropped automatically
- * when PREMIERE_ENABLED is false.
+ * when PREMIERE_ENABLED is false. Below it, once Their song is on sale
+ * (SONGS_LIVE), the "Add-on: Their song" note from songAddonNote(): an add-on
+ * for any plan, so a note and not a row.
  */
 export default function PlanFeatureMatrix({ tone = 'velvet', plans = ['free', 'vip', 'premiere', 'group'], highlight = 'premiere', className }) {
     const t = TONES[tone] || TONES.velvet;
@@ -128,6 +131,8 @@ export default function PlanFeatureMatrix({ tone = 'velvet', plans = ['free', 'v
                     );
                 })}
             </div>
+
+            {SONGS_LIVE ? <SongAddonNote className={cn('mt-6 border-t pt-4', t.rule, t.sub)} /> : null}
         </div>
     );
 }

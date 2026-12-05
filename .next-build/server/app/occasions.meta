@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/occasions/layout,_N_T_/occasions/page,_N_T_/occasions"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/occasions/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 160,
+            "slots": null
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/c919aa66dea1b4f4ef96b110ad40396a63ad1efe6d94694c8745e1639f45bd92/$/occasions",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/occasions/page"
+    },
+    "isFallback": false
+  }
+}

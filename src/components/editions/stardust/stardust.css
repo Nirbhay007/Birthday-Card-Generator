@@ -1,0 +1,124 @@
+/* ==========================================================================
+   STARDUST (live). The still frame is public/editions/stardust-poster.v1.css
+   (the gate shows it until the dust is ready, and it is the reduced-motion
+   frame). This adds: the poster giving way to the dust, the night veil and
+   the full-viewport canvas the stage (stardust/stage.js) appends to <body>,
+   and the hero's gold porthole. Spans only: the gate sits inside the button.
+   ========================================================================== */
+
+.sd-gate {
+    position: relative;
+    display: block;
+}
+.sd-gate .ed-poster-art,
+.sd-gate .ed-poster-name {
+    transition: opacity 0.5s ease, filter 0.5s ease;
+}
+/* Dust ready: the real photo steps back so the particles carry the portrait. */
+.sd-gate[data-sd='live'] .ed-poster-art {
+    opacity: 0.34;
+    filter: saturate(0.75);
+}
+/* The name is the dust (no photo, or one that would not load): hide the printed one. */
+.sd-gate[data-sd='live'][data-stardust-source='name'] .ed-poster-name {
+    opacity: 0;
+}
+/* The tap: the photo goes at once, the card dissolves with the burst. */
+.ed-gate[data-phase='opening'] .sd-gate .ed-poster-art {
+    opacity: 0;
+    transition: opacity 0.22s ease;
+}
+.ed-gate[data-phase='opening'] .sd-gate .ed-poster {
+    opacity: 0;
+    transition: opacity 0.75s ease-in 0.12s;
+}
+
+/* Under the gate's own z-index (modals, the dock) and above the card. Click-through. */
+.sd-veil,
+.sd-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.sd-veil {
+    z-index: 58;
+    opacity: 0;
+    background: radial-gradient(120% 90% at 50% 40%, rgba(14, 18, 52, 0.9), rgba(4, 6, 18, 0.96));
+}
+.sd-canvas {
+    z-index: 59;
+    transition: opacity 0.42s ease;
+}
+
+/* The hero: a small gold porthole above the message. */
+.sd-hero {
+    display: grid;
+    place-items: center;
+    width: 100%;
+}
+.sd-porthole {
+    --d: 7.25rem;
+    --ring: 0.24rem;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--d);
+    height: var(--d);
+    margin: 0.5rem 0;
+    border-radius: 50%;
+    isolation: isolate;
+    background: radial-gradient(circle at 50% 38%, #151b49, #05070f 80%);
+    box-shadow: 0 0 2.2rem color-mix(in srgb, var(--accent-color, #f2c14e) 45%, transparent);
+}
+.sd-porthole::before {
+    content: '';
+    position: absolute;
+    inset: calc(var(--ring) * -1);
+    z-index: 2;
+    border-radius: 50%;
+    pointer-events: none;
+    background: conic-gradient(from 210deg, #fbe9a6, #c9972f, #fff0b3, #a97a1c, #f6dc86, #c9972f, #fbe9a6);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--ring)), #000 calc(100% - var(--ring) + 0.5px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - var(--ring)), #000 calc(100% - var(--ring) + 0.5px));
+}
+/* Same crop as the particles: a square from the top centre. */
+.sd-porthole img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+    object-position: 50% 0;
+    transition: opacity 0.4s ease;
+}
+.sd-hero-name {
+    position: relative;
+    z-index: 1;
+    max-width: 84%;
+    text-align: center;
+    font-family: var(--font-heading);
+    font-weight: 700;
+    line-height: 1.1;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    color: #f8e3a0;
+    text-shadow: 0 0 0.6em rgba(242, 193, 78, 0.45);
+    font-size: max(13px, calc(var(--d) * 0.22 * min(1, 6 / var(--ed-chars, 6))));
+    transition: opacity 0.4s ease;
+}
+/* The dust is still arriving: the porthole is dark glass, the photo comes in as it lands. */
+.sd-porthole[data-sd='gather'] img,
+.sd-porthole[data-sd='gather'] .sd-hero-name {
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sd-gate .ed-poster-art,
+    .sd-gate .ed-poster-name,
+    .sd-porthole img,
+    .sd-hero-name,
+    .sd-canvas { transition: none; }
+}

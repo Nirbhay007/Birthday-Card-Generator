@@ -1,0 +1,3 @@
+{
+  "/api/cron/recovery/route": "app/api/cron/recovery/route.js"
+}

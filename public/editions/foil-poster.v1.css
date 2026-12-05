@@ -1,0 +1,46 @@
+/* Holo foil poster (v1). Served immutable from /editions/: change the content
+   only by shipping foil-poster.v2.css and bumping the link in posters.js.
+   It is the server-rendered gate, the loading frame, the reduced-motion frame
+   and the front face of the live card (foil/FoilCard.js lays moving light over it).
+   Reads: --accent-color, --font-heading (the look), --ed-tx / --ed-ty (the light, -1..1),
+   --ed-card-h (card height; the small hero card sets it). */
+.ed-poster--foil{
+  --fl-h:var(--ed-card-h,min(42dvh,22rem));--tx:var(--ed-tx,.32);--ty:var(--ed-ty,-.28);
+  position:relative;display:block;isolation:isolate;overflow:hidden;
+  width:calc(var(--fl-h)*63/88);height:var(--fl-h);border-radius:calc(var(--fl-h)*.055);
+  background:linear-gradient(145deg,color-mix(in srgb,var(--accent-color,#d4af37) 78%,#fff),color-mix(in srgb,var(--accent-color,#d4af37) 60%,#2b1d00) 52%,color-mix(in srgb,var(--accent-color,#d4af37) 88%,#fff));
+  box-shadow:calc(var(--tx)*-14px) calc(18px - var(--ty)*6px) 36px -12px rgba(0,0,0,.55);
+  color:#fff8ea;text-align:center;font-family:var(--font-body,inherit)
+}
+[data-theme=retro] .ed-poster--foil{--wide:.62}
+.ed-poster--foil .ed-poster-art{
+  position:absolute;inset:calc(var(--fl-h)*.03);border-radius:calc(var(--fl-h)*.04);z-index:0;
+  background:
+    radial-gradient(farthest-corner circle at calc(50% + var(--tx)*48%) calc(50% + var(--ty)*48%),rgba(255,255,255,.5),rgba(255,255,255,.07) 30%,transparent 62%),
+    linear-gradient(133deg,rgba(255,95,180,.45),rgba(255,200,87,.45) 20%,rgba(109,255,176,.45) 38%,rgba(95,214,255,.45) 56%,rgba(176,140,255,.45) 76%,rgba(255,95,180,.45)) calc(50% + var(--tx)*40%) calc(50% + var(--ty)*40%)/280% 280%,
+    radial-gradient(120% 80% at 50% 0,color-mix(in srgb,var(--accent-color,#d4af37) 24%,#1b1730),#0c0a14 72%)
+}
+.ed-poster--foil::before,.ed-poster--foil::after,.ed-poster--foil .ed-poster-name,.ed-poster--foil .ed-poster-meta{position:absolute;left:0;right:0;z-index:1}
+.ed-poster--foil::before{
+  content:"Birthday edition";top:7.5%;font-size:max(9px,calc(var(--fl-h)*.032));font-weight:700;
+  letter-spacing:.2em;text-transform:uppercase;color:rgba(255,248,234,.88)
+}
+.ed-poster--foil[data-kicker]::before{content:attr(data-kicker)}
+.ed-poster--foil::after{
+  content:attr(data-big);top:17%;font-family:var(--font-heading);font-weight:800;line-height:1.1;
+  font-size:calc(var(--fl-h)*.46*var(--wide,1)*min(1,2/var(--ed-big,2)));
+  background:linear-gradient(115deg,#fff2b0,#ffd2ec 22%,#b9f5ff 44%,#d4c2ff 66%,#fff2b0) calc(50% + var(--tx)*45%) calc(50% + var(--ty)*45%)/250% 250%;
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 2px 0 rgba(0,0,0,.4)) drop-shadow(0 0 14px color-mix(in srgb,var(--accent-color,#d4af37) 45%,transparent))
+}
+.ed-poster--foil .ed-poster-name{
+  bottom:19%;margin:0 auto;max-width:84%;max-height:2.3em;overflow:hidden;
+  font-family:var(--font-heading);font-weight:700;line-height:1.12;text-wrap:balance;overflow-wrap:anywhere;
+  font-size:max(11px,calc(var(--fl-h)*.078*var(--wide,1)*min(1,8/var(--ed-chars,8))));
+  text-shadow:0 1px 0 rgba(255,255,255,.4),0 -1px 1px rgba(0,0,0,.6),0 2px 8px rgba(0,0,0,.5)
+}
+.ed-poster--foil .ed-poster-meta{
+  bottom:7%;margin:0 auto;max-width:78%;font-size:max(9px,calc(var(--fl-h)*.029));line-height:1.3;
+  letter-spacing:.04em;text-wrap:balance;text-shadow:0 1px 2px rgba(0,0,0,.6);
+  border-top:1px solid rgba(255,248,234,.28);padding-top:.45em;color:rgba(255,248,234,.9)
+}

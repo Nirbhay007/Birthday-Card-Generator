@@ -3,8 +3,10 @@ import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import { mergeBuyerContacts, sendReceiptForOrder } from '@/lib/email';
 import { afterResponse, queueAlert } from '@/lib/alerts';
-import { grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
-import { applyOrderGrant, checkDuplicatePassPayment, checkDuplicateUniversePayment, mintUnlockToken, recordPaidEvent } from '@/lib/grants';
+import { isTierId, tierFromNotesProduct } from '@/lib/pricing';
+import { applyOrderGrant, checkDuplicatePassPayment, checkDuplicateUniversePayment, hasOrderGrant, mintUnlockToken, recordPaidEvent } from '@/lib/grants';
+import { cleanRowId } from '@/lib/songs/core';
+import { revokeSongOrder } from '@/lib/songs/grant';
 import { safeEqual } from '@/lib/premiumTokens';
 import { resolveWebhookSecret, testKeysOnProductionSite } from '@/lib/razorpayKeys';
 import { boundToFromSnapshot, cleanPageId, inferFromPlan, normalizeBoundTo } from '@/lib/razorpayOrders';
@@ -33,6 +35,11 @@ import { boundToFromSnapshot, cleanPageId, inferFromPlan, normalizeBoundTo } fro
  * (any notes.pageId is ignored) and the receipt email carries the pass link.
  * A full refund of the paying payment marks it 'refunded': the key stops
  * redeeming at once, cards it already raised keep Premiere.
+ *
+ * A song order ('song') names its Song (the row's songId, else notes.songId):
+ * the grant starts the song's first take (lib/songs/grant.js). A full refund of
+ * the paying payment takes the song off the card, deletes its files and wipes
+ * its text (revokeSongOrder); the response then carries `x-bgen-purge-card`.
  *
  * payment.captured: marks the order paid (the row's amount is Razorpay's
  * payment.amount when the row has to be created), then applyOrderGrant() on
@@ -89,6 +96,7 @@ async function onCaptured(payment) {
             paymentId: true,
             boundTo: true,
             snapshotUrl: true,
+            songId: true,
         },
     });
     // A refunded order is final (a late or retried capture event must not
@@ -127,6 +135,8 @@ async function onCaptured(payment) {
     const effectiveTier = isTierId(existing?.tier) ? existing.tier : noteTier || 'universe';
     // A Birthday Pass is the buyer's, never bound to a card.
     const targetPageId = effectiveTier === 'pass' ? null : cleanPageId(existing?.pageId) || notePageId || null;
+    // The song a song order paid for: the row's, else the one in the notes.
+    const songId = effectiveTier === 'song' ? cleanRowId(existing?.songId) || cleanRowId(payment?.notes?.songId) || null : null;
     // The recipient a universe key is bound to: what the row already has, else
     // the order notes, else the `to` of the snapshot the order was made for.
     const boundTo = effectiveTier === 'universe'
@@ -150,6 +160,7 @@ async function onCaptured(payment) {
                     unlockToken: existing.unlockToken || mintUnlockToken(effectiveTier),
                     ...(buyerContact ? { buyerContact } : {}),
                     ...(targetPageId && !existing.pageId ? { pageId: targetPageId } : {}),
+                    ...(songId && !existing.songId ? { songId } : {}),
                     ...(bindBoundTo ? { boundTo: bindBoundTo } : {}),
                 },
             });
@@ -161,6 +172,7 @@ async function onCaptured(payment) {
             const extra = {
                 ...(buyerContact && buyerContact !== existing.buyerContact ? { buyerContact } : {}),
                 ...(targetPageId && !existing.pageId ? { pageId: targetPageId } : {}),
+                ...(songId && !existing.songId ? { songId } : {}),
             };
             if (Object.keys(extra).length) {
                 await prisma.premiumOrder.updateMany({ where: { orderId }, data: extra });
@@ -189,6 +201,7 @@ async function onCaptured(payment) {
                     tier: effectiveTier,
                     ...(boundTo ? { boundTo } : {}),
                     ...(targetPageId ? { pageId: targetPageId } : {}),
+                    ...(songId ? { songId } : {}),
                     ...(buyerContact ? { buyerContact } : {}),
                 },
             });
@@ -220,10 +233,10 @@ async function onCaptured(payment) {
         console.error('Receipt scheduling failed (webhook):', err?.message || err);
     }
 
-    // Switch the card on. Once per order, never a downgrade, never for the
-    // universe. A failure is alerted inside applyOrderGrant.
-    if (targetPageId && grantsFor(effectiveTier)) {
-        const grant = await applyOrderGrant({ orderId, tier: effectiveTier, pageId: targetPageId });
+    // Switch the card on (or start the song). Once per order, never a
+    // downgrade, never for the universe. A failure is alerted inside applyOrderGrant.
+    if (targetPageId && hasOrderGrant(effectiveTier)) {
+        const grant = await applyOrderGrant({ orderId, tier: effectiveTier, pageId: targetPageId, songId });
         // A transient grant failure (already alerted inside applyOrderGrant)
         // is retried by Razorpay. A missing card never heals: acknowledge it.
         if (grant?.error && grant.error !== 'page_not_found') {
@@ -271,19 +284,20 @@ async function onFailed(payment) {
  * revokes; any refund alerts the owner.
  */
 async function onRefunded(payload) {
+    // → { purgePageId? }: the card a refunded song came off.
     const refund = payload?.payload?.refund?.entity || {};
     const payment = payload?.payload?.payment?.entity || {};
     const paymentId = typeof refund.payment_id === 'string' && refund.payment_id
         ? refund.payment_id
         : typeof payment.id === 'string' ? payment.id : '';
     const orderIdFromPayment = typeof payment.order_id === 'string' ? payment.order_id : '';
-    if (!paymentId && !orderIdFromPayment) return;
+    if (!paymentId && !orderIdFromPayment) return {};
 
     const row = await prisma.premiumOrder.findFirst({
         where: orderIdFromPayment ? { orderId: orderIdFromPayment } : { paymentId },
         select: { orderId: true, status: true, amount: true, currency: true, tier: true, pageId: true, paymentId: true },
     });
-    if (!row) return;
+    if (!row) return {};
 
     const paidMinor = Number.isFinite(Number(payment.amount)) ? Number(payment.amount) : row.amount;
     const refundedMinor = Number.isFinite(Number(payment.amount_refunded))
@@ -305,7 +319,7 @@ async function onRefunded(payload) {
             key: alertKey,
             throttleMs: 6 * 60 * 60 * 1000,
         });
-        return;
+        return {};
     }
 
     if (full && row.status === 'paid') {
@@ -313,6 +327,13 @@ async function onRefunded(payload) {
             where: { orderId: row.orderId, status: 'paid' },
             data: { status: 'refunded' },
         });
+    }
+
+    // The song comes off the card. Also run for an order already marked
+    // refunded: a retry after a failed delete must finish the job (it is idempotent).
+    let revoked = null;
+    if (full && tier === 'song' && (row.status === 'paid' || row.status === 'refunded')) {
+        revoked = await revokeSongOrder({ orderId: row.orderId });
     }
 
     let what;
@@ -323,6 +344,10 @@ async function onRefunded(payload) {
         // Cards it already raised keep Premiere (a plan is never lowered
         // automatically): lower them by hand if the refund should undo that.
         what = 'The Birthday Pass key no longer redeems. Cards it already raised to Premiere keep that plan (lower them by hand if the refund should undo it).';
+    } else if (tier === 'song') {
+        what = revoked?.revoked
+            ? `The song came off card ${revoked.pageId} and its files and text were deleted.`
+            : 'No song was started for this order, so nothing was removed.';
     } else {
         // Name the plan it was an upgrade FROM: a VIP→Premiere refund goes back
         // to VIP, not to free.
@@ -335,6 +360,7 @@ async function onRefunded(payload) {
         level: 'warning',
         key: alertKey,
     });
+    return revoked?.revoked ? { purgePageId: revoked.pageId } : {};
 }
 
 export async function POST(request) {
@@ -369,7 +395,7 @@ export async function POST(request) {
     try {
         if (event === 'payment.captured') purgePageId = (await onCaptured(payment)).purgePageId || null;
         if (event === 'payment.failed') await onFailed(payment);
-        if (event === 'refund.processed') await onRefunded(payload);
+        if (event === 'refund.processed') purgePageId = (await onRefunded(payload)).purgePageId || null;
     } catch (dbError) {
         // Not acknowledged: Razorpay retries with backoff (every handler is
         // idempotent). A captured payment that is never recorded means

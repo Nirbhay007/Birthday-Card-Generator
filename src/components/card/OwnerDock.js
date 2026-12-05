@@ -1,15 +1,18 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Crown, Eye, Flame, Palette, PlayCircle, Share2, SlidersHorizontal, X } from 'lucide-react';
+import { Check, Clapperboard, Copy, Crown, Eye, Flame, Gift, Music2, Palette, PlayCircle, Share2, SlidersHorizontal, X } from 'lucide-react';
 import OpenReceipt from '@/components/card/OpenReceipt';
 import OwnerNudge, { useOwnerNudge } from '@/components/card/OwnerNudge';
 import PartnerGiftCard from '@/components/card/PartnerGiftCard';
+import OwnerSocialCard from '@/components/social/owner/OwnerSocialCard';
 import { Price } from '@/components/ui/Price';
 import { toast } from '@/components/ui/toast';
 import { usePrice } from '@/hooks/usePrice';
 import { midnightAvailable, recommendPlan, PLAN_RANK, PLAN_TO_TIER, PLANS, PREMIERE_ENABLED } from '@/lib/pricing';
-import { FREE_THEMES, FREE_TRACKS } from '@/lib/entitlements';
+import { FREE_TRACKS, isFreeLook } from '@/lib/entitlements';
+import { SONGS_LIVE } from '@/lib/features';
+import { getCardCopy } from '@/lib/occasionCopy';
 import { getPlanIntent } from '@/lib/prefill';
 import { trackShare } from '@/lib/shareTracking';
 
@@ -27,7 +30,7 @@ export function recommendFor(page, currentPlan = 'free') {
         intent: getPlanIntent(),
         saved: page?.saved,
         lockedPhotosCount: page?.lockedPhotosCount,
-        pickedVipTheme: !!page?.originalTheme && !FREE_THEMES.includes(page.originalTheme),
+        pickedVipTheme: !!page?.originalTheme && !isFreeLook(page.originalTheme, page.occasion),
         pickedVipTrack: !!page?.originalMusic && !FREE_TRACKS.includes(page.originalMusic),
         currentPlan,
         // A birthday that is today or past drops midnight (Premiere) from the pick.
@@ -40,8 +43,8 @@ function cardUrl(id) {
     return `${window.location.origin}/b/${id}`;
 }
 
-function DockIcon({ icon: Icon, label, onClick, href, ariaLabel, iconStyle, menu = null }) {
-    const cls = 'bgc-btn bgc-focus flex h-14 min-w-[56px] flex-1 basis-0 flex-col gap-0.5 rounded-2xl px-1 text-xs font-semibold';
+function DockIcon({ icon: Icon, label, onClick, href, ariaLabel, iconStyle, menu = null, sameTab = false, className = '' }) {
+    const cls = `bgc-btn bgc-focus flex h-14 min-w-[56px] flex-1 basis-0 flex-col gap-0.5 rounded-2xl px-1 text-xs font-semibold ${className}`;
     const inner = (
         <>
             <Icon size={20} strokeWidth={1.75} aria-hidden="true" style={iconStyle} />
@@ -50,7 +53,7 @@ function DockIcon({ icon: Icon, label, onClick, href, ariaLabel, iconStyle, menu
     );
     if (href) {
         return (
-            <a href={href} target="_blank" rel="noopener noreferrer" className={cls} aria-label={ariaLabel}>
+            <a href={href} {...(sameTab ? null : { target: '_blank', rel: 'noopener noreferrer' })} className={cls} aria-label={ariaLabel}>
                 {inner}
             </a>
         );
@@ -99,35 +102,67 @@ export function rehearsalPlan(page, plan = 'free') {
 
 const CTA_CLS = 'bgc-btn bgc-btn-gold bgc-focus h-12 min-w-0 shrink whitespace-nowrap px-2.5 text-sm min-[360px]:px-3.5';
 
-function CtaLabel({ full, short, price }) {
+// With the Song icon in the bar the pill has less room, so the short name holds on for longer.
+function CtaLabel({ full, short, price, tight = false }) {
     return (
         <span className="truncate" aria-hidden="true">
-            <span className="min-[385px]:hidden">{short}</span>
-            <span className="hidden min-[385px]:inline">{full}</span>
+            <span className={tight ? 'min-[440px]:hidden' : 'min-[385px]:hidden'}>{short}</span>
+            <span className={tight ? 'hidden min-[440px]:inline' : 'hidden min-[385px]:inline'}>{full}</span>
             {' · '}
             {price}
         </span>
     );
 }
 
+/** One row of the Preview menu: a button, or a link when `href` is given. */
+function MenuRow({ icon: Icon, iconStyle, title, hint, onClick, href, sameTab = false, className = '' }) {
+    const cls = `bgc-focus flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 text-left ${className}`;
+    const inner = (
+        <>
+            <Icon size={22} strokeWidth={1.75} className="shrink-0" style={iconStyle} aria-hidden="true" />
+            <span className="min-w-0">
+                <span className="block text-sm font-semibold leading-snug">{title}</span>
+                <span className="bgc-muted block text-xs leading-snug">{hint}</span>
+            </span>
+        </>
+    );
+    if (href) {
+        return (
+            <a role="menuitem" href={href} {...(sameTab ? null : { target: '_blank', rel: 'noopener noreferrer' })} onClick={onClick} className={cls}>
+                {inner}
+            </a>
+        );
+    }
+    return (
+        <button type="button" role="menuitem" onClick={onClick} className={cls}>
+            {inner}
+        </button>
+    );
+}
+
 /**
- * OwnerDock({ page, plan, owner, onCustomize, onPremiereSettings, onRehearse, onTryOn, onHeight })
+ * OwnerDock({ page, plan, owner, onCustomize, onPremiereSettings, onRehearse, onTryOn, onRecord, onHeight })
  * Owners only (never under ?viewer=1, never during the dress rehearsal). A
- * bottom-centre pill bar with the safe area: Share, Preview, then by plan:
+ * bottom-centre pill bar with the safe area: Share, Preview, 'Song' (a link to
+ * the song studio in the same tab, only while SONGS_LIVE), then by plan:
  *   free     → '<recommended plan> · <its price>' (opens that plan)
  *   vip      → 'Customize' + 'Go Premiere · +<VIP→Premiere difference>'
  *   premiere/group → 'Customize' + 'Premiere settings'
- * Preview, on free and VIP cards, is a small menu:
- *   'Preview it as {name} will see it' (the dress rehearsal on the plan we
- *   recommend: onRehearse(plan)), 'Try looks and songs' (free cards only:
- *   onTryOn), and 'See it as it is now' (?viewer=1). On Premiere and Group
- *   cards Preview stays the plain link: they already have everything.
- * Above the bar, at most one dismissible nudge (OwnerNudge.js), or the
- * partner gift card when it has something to say.
+ * Preview is a small menu on every plan:
+ *   'Preview it as {name} will see it' (free and VIP cards: the dress
+ *   rehearsal on the plan we recommend, onRehearse(plan)),
+ *   'Try openings, looks and songs' (free cards) or 'Try openings' (paid
+ *   cards): onTryOn, which opens the try-on tray,
+ *   'Record the opening': onRecord(), the card hides its chrome, counts 3-2-1
+ *   and plays the opening for the phone's own screen recorder, and
+ *   'See it as it is now' (?viewer=1).
+ * Above the bar, first, OwnerSocialCard (the reaction and live-party rows,
+ * when they apply; nothing otherwise), then at most one dismissible nudge
+ * (OwnerNudge.js), or the partner gift card when it has something to say.
  * `owner` is the owner block of GET /api/birthday/[id] (null until loaded).
- * `onHeight(px)` reports the stack's height so the page reserves its room.
+ * `onHeight(px)` reports the whole stack's height so the page reserves its room.
  */
-export default function OwnerDock({ page, plan = 'free', owner = null, onCustomize, onPremiereSettings, onRehearse, onTryOn, onHeight }) {
+export default function OwnerDock({ page, plan = 'free', owner = null, onCustomize, onPremiereSettings, onRehearse, onTryOn, onRecord, onHeight }) {
     const id = page?.id;
     const name = page?.recipientName || 'them';
     const { price, upgrade } = usePrice();
@@ -138,6 +173,9 @@ export default function OwnerDock({ page, plan = 'free', owner = null, onCustomi
     const { nudge, dismiss } = useOwnerNudge({ page, plan, owner });
     const canRehearse = PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere;
     const rehearse = canRehearse ? rehearsalPlan(page, plan) : null;
+    const songLink = SONGS_LIVE && id ? `/songs/studio/${encodeURIComponent(id)}?from=dock` : null;
+    // A VIP card's bar already holds Customize and a priced pill: under 385px 'Song' moves into the Preview menu.
+    const songInMenu = plan === 'vip';
 
     useEffect(() => {
         heightRef.current = onHeight;
@@ -174,7 +212,7 @@ export default function OwnerDock({ page, plan = 'free', owner = null, onCustomi
 
     const share = async () => {
         const url = cardUrl(id);
-        const title = `Happy Birthday ${page?.recipientName || ''}! 🎂`;
+        const title = getCardCopy(page?.occasion, page?.cardLang).shareTitle(page?.recipientName);
         if (navigator?.share) {
             try {
                 await navigator.share({ title, text: 'Open this on your phone and blow out the candles! ✨', url });
@@ -202,7 +240,7 @@ export default function OwnerDock({ page, plan = 'free', owner = null, onCustomi
                 aria-label={`${cta.full} · ${price(tier)?.label || ''}`}
             >
                 <Crown size={18} strokeWidth={1.75} className="hidden shrink-0 min-[360px]:block" aria-hidden="true" />
-                <CtaLabel full={cta.full} short={cta.short} price={<Price tier={tier} />} />
+                <CtaLabel full={cta.full} short={cta.short} price={<Price tier={tier} />} tight={!!songLink && target !== 'vip'} />
             </button>
         );
     } else if (plan === 'vip') {
@@ -217,7 +255,7 @@ export default function OwnerDock({ page, plan = 'free', owner = null, onCustomi
                         className={CTA_CLS}
                         aria-label={`Go Premiere · +${diff?.label || ''}`}
                     >
-                        <CtaLabel full="Go Premiere" short="Premiere" price={<>+<Price tier="card_premiere" upgradeFrom="vip" /></>} />
+                        <CtaLabel full="Go Premiere" short="Premiere" price={<>+<Price tier="card_premiere" upgradeFrom="vip" /></>} tight={!!songLink} />
                     </button>
                 ) : null}
             </>
@@ -248,6 +286,7 @@ export default function OwnerDock({ page, plan = 'free', owner = null, onCustomi
             style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}
         >
             <div ref={stackRef} className="flex w-full max-w-[460px] flex-col items-center gap-2">
+                <OwnerSocialCard page={page} plan={plan} />
                 {nudge ? (
                     <OwnerNudge
                         nudge={nudge}
@@ -266,52 +305,64 @@ export default function OwnerDock({ page, plan = 'free', owner = null, onCustomi
                     aria-label="Creator tools"
                     className="bgc-solid pointer-events-auto relative flex w-full items-center gap-0.5 rounded-[26px] p-1.5 shadow-lift"
                 >
-                    {menuOpen && canRehearse ? (
+                    {menuOpen ? (
                         <div role="menu" aria-label="Preview options" className="bgc-solid absolute inset-x-0 bottom-full mb-2 flex flex-col gap-0.5 rounded-3xl p-1.5 shadow-lift">
-                            <button type="button" role="menuitem" onClick={closeThen(() => onRehearse?.(rehearse))} className="bgc-focus flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 text-left">
-                                <PlayCircle size={22} strokeWidth={1.75} className="shrink-0" style={{ color: '#C8962B' }} aria-hidden="true" />
-                                <span className="min-w-0">
-                                    <span className="block text-sm font-semibold leading-snug">Preview it as {name} will see it</span>
-                                    <span className="bgc-muted block text-xs leading-snug">With {PLANS[rehearse]?.name}, only you see it</span>
-                                </span>
-                            </button>
-                            {plan === 'free' ? (
-                                <button type="button" role="menuitem" onClick={closeThen(onTryOn)} className="bgc-focus flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 text-left">
-                                    <Palette size={22} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
-                                    <span className="min-w-0">
-                                        <span className="block text-sm font-semibold leading-snug">Try looks and songs</span>
-                                        <span className="bgc-muted block text-xs leading-snug">On this card, nothing is saved</span>
-                                    </span>
-                                </button>
+                            {canRehearse ? (
+                                <MenuRow
+                                    icon={PlayCircle}
+                                    iconStyle={{ color: '#C8962B' }}
+                                    title={`Preview it as ${name} will see it`}
+                                    hint={`With ${PLANS[rehearse]?.name}, only you see it`}
+                                    onClick={closeThen(() => onRehearse?.(rehearse))}
+                                />
                             ) : null}
-                            <a
-                                role="menuitem"
+                            {onTryOn ? (
+                                <MenuRow
+                                    icon={plan === 'free' ? Palette : Gift}
+                                    title={plan === 'free' ? 'Try openings, looks and songs' : 'Try openings'}
+                                    hint={plan === 'free' ? 'On this card, nothing is saved' : 'Watch each one open on this card'}
+                                    onClick={closeThen(onTryOn)}
+                                />
+                            ) : null}
+                            {songLink && songInMenu ? (
+                                <MenuRow
+                                    icon={Music2}
+                                    href={songLink}
+                                    sameTab
+                                    className="min-[385px]:hidden"
+                                    title={`Make a song for ${name}`}
+                                    hint="An AI-sung birthday song with their name"
+                                    onClick={() => setMenuOpen(false)}
+                                />
+                            ) : null}
+                            {onRecord ? (
+                                <MenuRow
+                                    icon={Clapperboard}
+                                    title="Record the opening"
+                                    hint="Counts 3, 2, 1 and plays it for your screen recorder"
+                                    onClick={closeThen(onRecord)}
+                                />
+                            ) : null}
+                            <MenuRow
+                                icon={Eye}
                                 href={`/b/${id}?viewer=1`}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                                title="See it as it is now"
+                                hint={`Exactly what ${name} gets today`}
                                 onClick={() => setMenuOpen(false)}
-                                className="bgc-focus flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 text-left"
-                            >
-                                <Eye size={22} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
-                                <span className="min-w-0">
-                                    <span className="block text-sm font-semibold leading-snug">See it as it is now</span>
-                                    <span className="bgc-muted block text-xs leading-snug">Exactly what {name} gets today</span>
-                                </span>
-                            </a>
+                            />
                         </div>
                     ) : null}
                     <DockIcon icon={Share2} label="Share" onClick={share} ariaLabel="Share card link" />
-                    {canRehearse ? (
-                        <DockIcon
-                            icon={Eye}
-                            label="Preview"
-                            onClick={() => setMenuOpen((o) => !o)}
-                            ariaLabel="Preview options"
-                            menu={{ open: menuOpen }}
-                        />
-                    ) : (
-                        <DockIcon icon={Eye} label="Preview" href={`/b/${id}?viewer=1`} ariaLabel="Preview as them" />
-                    )}
+                    <DockIcon
+                        icon={Eye}
+                        label="Preview"
+                        onClick={() => setMenuOpen((o) => !o)}
+                        ariaLabel="Preview options"
+                        menu={{ open: menuOpen }}
+                    />
+                    {songLink ? (
+                        <DockIcon icon={Music2} label="Song" href={songLink} sameTab ariaLabel={`Make a song for ${name}`} className={songInMenu ? 'max-[384px]:!hidden' : ''} />
+                    ) : null}
                     {actions}
                 </nav>
             </div>

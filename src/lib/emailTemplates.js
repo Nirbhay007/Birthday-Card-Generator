@@ -621,10 +621,14 @@ function subjectName(value, fallback) {
     return chars.length > 40 ? `${chars.slice(0, 40).join('').trim()}…` : name;
 }
 
+// The whole list of emails a creator can get about one card: the open alert, the
+// day-before note and, if they asked for it, the recipient's reaction.
+const GROWTH_PROMISE = 'You gave us this email on this card. We send one alert the first time it is opened, one note the day before the birthday, and their reaction if they record one for you. Nothing else.';
+
 /** What every growth email tells the creator about why they got it, and how to stop. */
 function growthFooter({ unsubscribeUrl, supportUrl }) {
     return `
-          <p style="margin:0 0 8px;">You gave us this email on this card. We send one alert the first time it is opened, and one note the day before the birthday. Nothing else.</p>
+          <p style="margin:0 0 8px;">${GROWTH_PROMISE}</p>
           <p style="margin:0;">${unsubscribeUrl ? `No more emails for this card? <a href="${escapeHtml(unsubscribeUrl)}" style="color:${BRAND_600};text-decoration:underline;">Unsubscribe</a>.` : 'Reply to this email to stop them.'}${supportUrl ? ` · <a href="${escapeHtml(supportUrl)}" style="color:${BRAND_600};text-decoration:none;">Need help?</a>` : ''}</p>
         `;
 }
@@ -670,7 +674,7 @@ export function renderOpenAlertEmail({
         '',
         `See your card: ${cardUrl}`,
         '',
-        'You gave us this email on this card. We send one alert the first time it is opened, and one note the day before the birthday. Nothing else.',
+        GROWTH_PROMISE,
         unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : '',
         supportUrl ? `Need help? ${supportUrl}` : '',
     ].filter((line) => line !== null).join('\n').trim();
@@ -724,7 +728,7 @@ export function renderNudgeEmail({
         priceLabel ? `${priceLabel}${upgradeNote ? ` · ${upgradeNote}` : ''} · one-time, same link.` : '',
         `Open the card: ${cardUrl}`,
         '',
-        'You gave us this email on this card. We send one alert the first time it is opened, and one note the day before the birthday. Nothing else.',
+        GROWTH_PROMISE,
         unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : '',
         supportUrl ? `Need help? ${supportUrl}` : '',
     ].join('\n').trim();
@@ -769,6 +773,90 @@ export function renderTeamsLeadEmail({ name = '', email = '', company = '', team
         message ? `\nMessage:\n${message}` : '',
         '',
         'Reply to this email to answer them directly.',
+    ].join('\n').trim();
+
+    return { subject, html, text };
+}
+
+// ── Reaction replay: ready and expiring ──────────────────────────────────
+
+/**
+ * "{Name}'s reaction to your card is ready": sent once to the creator when the
+ * recipient chose to send the clip they recorded (src/lib/reactionAlert.js).
+ * No pitch and no thumbnail: the video is only ever shown in the app.
+ */
+export function renderReactionReadyEmail({
+    recipientName = '',
+    expiresLabel = '',
+    watchUrl = '',
+    unsubscribeUrl = '',
+    supportUrl = '',
+} = {}) {
+    const name = String(recipientName || '').trim() || 'They';
+    const subject = `${possessive(subjectName(recipientName, 'Their'))} reaction to your card is ready`;
+    const body = `${name} opened your card and chose to record a short video of the moment, just for you. Watch it on the phone you made the card on. It's deleted automatically on ${expiresLabel}, so download it if you'd like to keep it.`;
+    const watchLabel = `Watch ${possessive(name)} reaction`;
+
+    const html = layout({
+        preheader: `${name} recorded a short video of opening your card. Only you can watch it.`,
+        body: `
+          ${eyebrow('Reaction')}
+          ${heading(`${possessive(name)} reaction is ready`)}
+          ${paragraph(escapeHtml(body))}
+          <p style="margin:24px 0 0;">${button(watchUrl, watchLabel)}</p>
+        `,
+        footer: growthFooter({ unsubscribeUrl, supportUrl }),
+    });
+
+    const text = [
+        `${possessive(name)} reaction is ready`,
+        '',
+        body,
+        '',
+        `${watchLabel}: ${watchUrl}`,
+        '',
+        GROWTH_PROMISE,
+        unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : '',
+        supportUrl ? `Need help? ${supportUrl}` : '',
+    ].join('\n').trim();
+
+    return { subject, html, text };
+}
+
+/** Day 23 of 30, only if the creator has not watched it yet. */
+export function renderReactionExpiringEmail({
+    recipientName = '',
+    expiresLabel = '',
+    watchUrl = '',
+    unsubscribeUrl = '',
+    supportUrl = '',
+} = {}) {
+    const name = String(recipientName || '').trim() || 'They';
+    const subject = `${possessive(subjectName(recipientName, 'Their'))} reaction will be deleted on ${expiresLabel}`;
+    const body = `You haven't watched it yet. Open the card on the phone you made it on to watch or download it. After ${expiresLabel} it's gone for good.`;
+    const watchLabel = `Watch ${possessive(name)} reaction`;
+
+    const html = layout({
+        preheader: `Watch or download it before ${expiresLabel}.`,
+        body: `
+          ${eyebrow('Reaction')}
+          ${heading(`${possessive(name)} reaction will be deleted on ${expiresLabel}`)}
+          ${paragraph(escapeHtml(body))}
+          <p style="margin:24px 0 0;">${button(watchUrl, watchLabel)}</p>
+        `,
+        footer: growthFooter({ unsubscribeUrl, supportUrl }),
+    });
+
+    const text = [
+        `${possessive(name)} reaction will be deleted on ${expiresLabel}`,
+        '',
+        body,
+        '',
+        `${watchLabel}: ${watchUrl}`,
+        '',
+        GROWTH_PROMISE,
+        unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : '',
+        supportUrl ? `Need help? ${supportUrl}` : '',
     ].join('\n').trim();
 
     return { subject, html, text };

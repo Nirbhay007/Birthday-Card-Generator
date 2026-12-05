@@ -2,12 +2,13 @@
 
 import { useId, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronDown, Gift, Mic, MoonStar } from 'lucide-react';
+import { ChevronDown, Gift, Mic, MoonStar, Stars } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DUR, EASE, haptic } from '@/lib/motion';
 import { COUNTS, PREMIERE_ENABLED, isFutureBirthday } from '@/lib/pricing';
 import { setPlanIntent } from '@/lib/prefill';
 import VoiceRecorder from '@/components/ui/VoiceRecorder';
+import BirthDataFields from '@/components/scenes/birth/BirthDataFields';
 import { Price } from '@/components/ui/Price';
 
 /** 'YYYY-MM-DD' → local Date at 00:00, or null. */
@@ -55,12 +56,17 @@ function Row({ icon: Icon, title, labelFor, children }) {
 
 /**
  * PremiereExtras({ open, onOpenChange, birthdayDate, revealAtMidnight, onRevealChange,
- *                  voice, onVoiceChange, secretGift, onSecretGiftChange, onGoToDate, onEvent })
+ *                  voice, onVoiceChange, secretGift, onSecretGiftChange,
+ *                  born, onBornChange, age, onGoToDate, onEvent })
  *
  * A collapsed card under the photos. Everything is captured free now so the
  * post-create sheet can say 'saved, one tap away'; it switches on with
  * Premiere. Using any input records the 'premiere' plan intent. No file inputs.
  * Hidden entirely when PREMIERE_ENABLED is false.
+ *   born          the birth details for the night sky, a client Born
+ *                 ({ on, time, tz, place } or null); onBornChange(born | null).
+ *                 `age` (the age they turn) and birthdayDate suggest the birth date.
+ *   onEvent       (name, extra?) => void; also receives sky_birth_added and sky_teaser_view.
  */
 export default function PremiereExtras({
     open,
@@ -72,6 +78,9 @@ export default function PremiereExtras({
     onVoiceChange,
     secretGift,
     onSecretGiftChange,
+    born,
+    onBornChange,
+    age,
     onGoToDate,
     onEvent,
 }) {
@@ -90,6 +99,12 @@ export default function PremiereExtras({
         intent();
         onRevealChange?.(next);
         if (next) onEvent?.('reveal_lock_set');
+    };
+
+    const changeBorn = (next) => {
+        intent();
+        if (next && !born) onEvent?.('sky_birth_added', { label: next.place ? 'place' : 'noplace' });
+        onBornChange?.(next);
     };
 
     return (
@@ -114,7 +129,7 @@ export default function PremiereExtras({
                     <span className="block text-[15px] font-semibold leading-6 text-ink">Make it a midnight surprise</span>
                     <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                         <Tag />
-                        <span className="text-sm leading-5 text-muted">Midnight, your voice, a secret gift</span>
+                        <span className="text-sm leading-5 text-muted">Midnight, your voice, a secret gift, their birth sky</span>
                     </span>
                 </span>
                 <ChevronDown
@@ -222,6 +237,20 @@ export default function PremiereExtras({
                                     <span>Revealed after they blow out the candles.</span>
                                     <span className="tabular-nums">{(secretGift || '').length}/{COUNTS.secretGiftChars}</span>
                                 </p>
+                            </Row>
+
+                            <Row icon={Stars} title={<>The sky the night they were born <span className="font-normal text-muted">(optional)</span></>}>
+                                <p className="mb-4 text-sm leading-relaxed text-muted">
+                                    The real moon, planets and stars from that night, with their name lighting up in gold after the candles.
+                                </p>
+                                <BirthDataFields
+                                    value={born || null}
+                                    onChange={changeBorn}
+                                    age={age}
+                                    birthdayDate={birthdayDate}
+                                    tone="light"
+                                    onEvent={onEvent}
+                                />
                             </Row>
 
                             <p className="rounded-2xl bg-gold-soft px-4 py-3 text-sm leading-relaxed text-gold-800 [text-wrap:pretty]">

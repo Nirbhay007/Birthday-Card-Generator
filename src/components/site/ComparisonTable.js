@@ -23,7 +23,7 @@ function rows() {
         },
         {
             feature: 'Music',
-            ours: `Classic song free, ${COUNTS.songs} with VIP`,
+            ours: `Classic background song free, ${COUNTS.songs} with VIP`,
             ecard: 'Sometimes',
             paper: 'No',
         },

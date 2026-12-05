@@ -1,0 +1,39 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/occasions/layout,_N_T_/occasions/[slug]/layout,_N_T_/occasions/[slug]/page,_N_T_/occasions/mothers-day"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/occasions/$d$slug/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 160,
+                "slots": null
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/879dfecf57438a37a1ee6c9f8ef966e319e770ffc82727545d668973725762c4/$/occasions/mothers-day",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/occasions/[slug]/page"
+    },
+    "isFallback": false
+  }
+}

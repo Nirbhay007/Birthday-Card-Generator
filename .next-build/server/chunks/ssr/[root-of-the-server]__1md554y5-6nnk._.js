@@ -1,0 +1,3 @@
+module.exports=[91227,a=>{a.v(b=>Promise.all(["server/chunks/ssr/[externals]_next_dist_compiled_@vercel_og_index_node_01np1ap3ph7h4.js"].map(b=>a.l(b))).then(()=>b(21425)))},85279,a=>{"use strict";var b=a.i(46007);let c=b.X,d=b.e;var e=a.i(86517);let f={alt:"Birthday Countdown on BirthdayGen",contentType:d,size:c};async function g(a){let{__metadata_id__:b,...c}=await a.params,d=(0,e.fillMetadataSegment)("/tools/birthday-countdown",c,"twitter-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:d+"?a329b70f90044684"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(f)]}a.s(["default",0,g],85279)},9053,function(a){a.n(a.i(85279))}];
+
+//# sourceMappingURL=%5Broot-of-the-server%5D__1md554y5-6nnk._.js.map

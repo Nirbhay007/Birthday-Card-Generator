@@ -9,6 +9,8 @@ const DESCRIPTION = REFUND_LIVE
     ? `A full refund on request within ${DAYS} days of payment${CHANNELS ? `: just message us ${CHANNELS}` : ''}. Refunds go back through Razorpay to your original payment method.`
     : 'How BirthdayGen handles refunds and payment problems.';
 
+export const revalidate = 86400;
+
 export const metadata = legalMetadata({
     title: 'Refund Policy',
     description: DESCRIPTION,

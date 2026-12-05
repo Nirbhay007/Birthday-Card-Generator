@@ -10,12 +10,13 @@ import { REL_IDS } from '@/components/premium/relationships';
 import { TRACKS, PREMIUM_TRACKS } from '@/lib/music';
 import { universePriceLine } from '@/lib/pricing';
 import { getBreadcrumbSchema, getProductSchema, serializeJsonLd } from '@/lib/seo';
+import { SITE_URL } from '@/lib/site';
 
 // The universe is driven by live searchParams and magic-link keys. Render
 // dynamically so a paid link never meets a stale cached state.
 export const dynamic = 'force-dynamic';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 const KEY_RE = /^unlock_[0-9a-f]{48}$/;
 const OCCASIONS = ['birthday', 'anniversary', 'valentine', 'friendship'];
 

@@ -120,7 +120,7 @@ export function getSoftwareApplicationSchema(siteUrl) {
       'Candles they blow out with the microphone, or a tap',
       `${COUNTS.freeLooks} free looks + ${COUNTS.vipLooks} VIP looks`,
       `${COUNTS.freePhotos} photos free, up to ${COUNTS.maxPhotos} with VIP`,
-      `Classic birthday song free, ${COUNTS.songs} songs with VIP`,
+      `Classic background song free, ${COUNTS.songs} background songs with VIP`,
       ...(PREMIERE_ENABLED ? ['Premiere midnight reveal, voice note, film'] : []),
       'Group card with a contributor link and a wishes wall',
       'WhatsApp-ready link with a personalized preview',
@@ -160,6 +160,42 @@ export function getWebApplicationSchema(siteUrl) {
   };
 }
 
+/**
+ * The three site-wide objects (WebSite, Organization, WebApplication). They are
+ * rendered once, on the homepage: not in the root layout, so card pages and
+ * every hub stop carrying them.
+ */
+export function getSiteSchemas(siteUrl) {
+  return [getWebSiteSchema(siteUrl), getOrganizationSchema(siteUrl), getWebApplicationSchema(siteUrl)];
+}
+
+/** A free tool page: WebApplication with a zero price and no rating. tool: { name, description, path } */
+export function getToolSchema(siteUrl, tool) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: tool.name,
+    description: tool.description,
+    url: `${siteUrl}${tool.path}`,
+    applicationCategory: 'UtilitiesApplication',
+    operatingSystem: 'All',
+    browserRequirements: 'Requires JavaScript. Works on Chrome, Firefox, Safari, Edge.',
+    isAccessibleForFree: true,
+    inLanguage: 'en',
+    offers: {
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: ENTRY_PRICE.currency,
+      availability: 'https://schema.org/InStock',
+    },
+    publisher: {
+      '@type': 'Organization',
+      name: 'BirthdayGen',
+      url: siteUrl,
+    },
+  };
+}
+
 export function getProductSchema(siteUrl) {
   return {
     '@context': 'https://schema.org',
@@ -183,56 +219,19 @@ export function getProductSchema(siteUrl) {
   };
 }
 
+/** faqs: [{ question, answer }] or the content files' [{ q, a }]. Render the same text visibly. */
 export function getFAQSchema(faqs) {
   return {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
     mainEntity: faqs.map((faq) => ({
       '@type': 'Question',
-      name: faq.question,
+      name: faq.question ?? faq.q,
       acceptedAnswer: {
         '@type': 'Answer',
-        text: faq.answer,
+        text: faq.answer ?? faq.a,
       },
     })),
-  };
-}
-
-export function getHowToSchema(siteUrl) {
-  return {
-    '@context': 'https://schema.org',
-    '@type': 'HowTo',
-    name: 'How to Create a Personalized Birthday Website with BirthdayGen',
-    description: 'Step-by-step guide to generating a custom interactive birthday website with photos, personal message, music, and virtual candle blowing.',
-    totalTime: 'PT2M',
-    estimatedCost: {
-      '@type': 'MonetaryAmount',
-      currency: ENTRY_PRICE.currency,
-      value: '0',
-    },
-    step: [
-      {
-        '@type': 'HowToStep',
-        position: 1,
-        name: 'Enter Recipient Details',
-        text: 'Type the recipient name, birthday date, and a heartfelt personal message.',
-        url: `${siteUrl}/#create`,
-      },
-      {
-        '@type': 'HowToStep',
-        position: 2,
-        name: 'Customize Theme & Media',
-        text: `Pick a look (Fun & Colorful and Classic Ivory are free; ${COUNTS.vipLooks} more come with VIP), choose a song and add up to ${COUNTS.freePhotos} photos free (up to ${COUNTS.maxPhotos} with VIP).`,
-        url: `${siteUrl}/#create`,
-      },
-      {
-        '@type': 'HowToStep',
-        position: 3,
-        name: 'Generate & Share',
-        text: 'Generate the free birthday page and share the link on WhatsApp, by email or anywhere else. Upgrade later if you want more; the link stays the same.',
-        url: `${siteUrl}/#create`,
-      },
-    ],
   };
 }
 
@@ -249,28 +248,10 @@ export function getBreadcrumbSchema(siteUrl, items) {
   };
 }
 
-export function getGreetingCardSchema(siteUrl, pageData) {
-  return {
-    '@context': 'https://schema.org',
-    '@type': 'CreativeWork',
-    additionalType: 'https://schema.org/VisualArtwork',
-    name: `Happy Birthday ${pageData.recipientName}!`,
-    description: pageData.message || `A personalized digital birthday greeting page for ${pageData.recipientName}.`,
-    url: `${siteUrl}/b/${pageData.id}`,
-    dateCreated: pageData.createdAt ? new Date(pageData.createdAt).toISOString() : new Date().toISOString(),
-    author: {
-      '@type': 'Organization',
-      name: 'BirthdayGen',
-      url: siteUrl,
-    },
-    interactionStatistic: {
-      '@type': 'InteractionCounter',
-      interactionType: 'https://schema.org/ViewAction',
-      userInteractionCount: pageData.viewCount > 0 ? pageData.viewCount : 1,
-    },
-  };
-}
-
+/**
+ * Index pages list their hubs: each item carries its URL (absolute, or a path
+ * resolved against siteUrl). Hubs themselves no longer ship a per-wish list.
+ */
 export function getItemListSchema(siteUrl, name, items) {
   return {
     '@context': 'https://schema.org',
@@ -281,10 +262,12 @@ export function getItemListSchema(siteUrl, name, items) {
       position: index + 1,
       name: item.text ? item.text.slice(0, 80) : item.name,
       description: item.text || item.description,
+      ...(item.url ? { url: item.url.startsWith('http') ? item.url : `${siteUrl}${item.url}` } : {}),
     })),
   };
 }
 
+/** category: { metaTitle | title, metaDescription | shortDescription, canonicalUrl | slug, inLanguage?, dateModified? } */
 export function getCollectionSchema(siteUrl, category) {
   return {
     '@context': 'https://schema.org',
@@ -292,7 +275,8 @@ export function getCollectionSchema(siteUrl, category) {
     name: category.metaTitle || category.title,
     description: category.metaDescription || category.shortDescription,
     url: category.canonicalUrl || `${siteUrl}/wishes/${category.slug}`,
-    dateModified: SITE_DATE_MODIFIED,
+    ...(category.inLanguage ? { inLanguage: category.inLanguage } : {}),
+    dateModified: category.dateModified || SITE_DATE_MODIFIED,
     publisher: {
       '@type': 'Organization',
       name: 'BirthdayGen',

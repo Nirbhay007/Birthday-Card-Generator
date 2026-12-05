@@ -1,0 +1,3 @@
+{
+  "/wishes/[slug]/twitter-image/route": "app/wishes/[slug]/twitter-image/route.js"
+}

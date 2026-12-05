@@ -1,0 +1,132 @@
+const hub = {
+    slug: 'with-name',
+    lang: 'en',
+    kind: 'special',
+    review: { status: 'draft', by: '', on: '' },
+    updated: '2026-12-05',
+    nav: 'With Name',
+    h1: 'Birthday Wishes With Name: Personal Messages to Copy and Change',
+    title: 'Birthday Wishes With Name: {n} Personal Messages ({year})',
+    description: 'Birthday wishes written around a name, with the name at the start, middle or end. Copy one and swap in the real name, or let a card add it to the greeting.',
+    short: 'Birthday wishes written around a name: swap in theirs and send.',
+    intro: [
+        'People look for wishes with a name because a message that says it in the first sentence feels written by hand. Each wish below uses a sample name, so you can see where a name sits best: at the start for warmth, in the middle for emphasis or at the end for a kind close. Swap in the real name before you copy, and check the spelling twice. If you make a card instead, their name shows in the greeting on its own, so your message can stay short and personal.',
+    ],
+    generator: { relationship: null, theme: 'fun', occasion: null },
+    preview: { name: 'Meera', theme: 'fun' },
+    sections: [
+        {
+            id: 'short',
+            title: 'Short wishes with a name',
+            wishes: [
+                { id: 'with-name-short-01', text: 'Happy birthday, Meera! May your day be as bright as your smile.', tags: ['Name first', 'Short'] },
+                { id: 'with-name-short-02', text: 'Aarav, today the world celebrates you. Have the best birthday!', tags: ['Name first', 'Short'] },
+                { id: 'with-name-short-03', text: 'Cheers to you, Kabir. Happy birthday, and enjoy every slice!', tags: ['Name middle', 'Short'] },
+                { id: 'with-name-short-04', text: 'Happy birthday, Ishita! Another year of you is a gift to us all.', tags: ['Name first', 'Warm'] },
+                { id: 'with-name-short-05', text: 'Rohan, you make every room better. Happy birthday!', tags: ['Name first', 'Sweet'] },
+                { id: 'with-name-short-06', text: 'Wishing you a sweet birthday, Tara. Eat extra cake for me!', tags: ['Name last', 'Playful'] },
+                { id: 'with-name-short-07', text: 'Happy birthday to our Sana, who makes ordinary days feel special.', tags: ['Name middle', 'Warm'] },
+                { id: 'with-name-short-08', text: 'Happy birthday, Dev! Today you choose the music and the cake.', tags: ['Name first', 'Fun'] },
+            ],
+        },
+        {
+            id: 'heartfelt',
+            title: 'Heartfelt wishes with a name',
+            wishes: [
+                { id: 'with-name-heartfelt-01', text: 'Happy birthday, Anika. I hope you know how much light you carry into every room, and how grateful I am to stand in it.', tags: ['Name first', 'Heartfelt'] },
+                { id: 'with-name-heartfelt-02', text: 'Neel, thank you for being the kind of friend who remembers and shows up. Happy birthday. You are deeply loved.', tags: ['Name first', 'Grateful'] },
+                { id: 'with-name-heartfelt-03', text: 'On your birthday, Pooja, I want you to know that your quiet kindness has changed more days than you realise. Happy birthday.', tags: ['Name middle', 'Tender'] },
+                { id: 'with-name-heartfelt-04', text: 'Ayaan, you have grown into someone who listens and lifts others up. I could not be prouder. Happy birthday!', tags: ['Name first', 'Proud'] },
+                { id: 'with-name-heartfelt-05', text: 'Dear Zoya, may this year hold the things you whisper to yourself when nobody is listening. Happy birthday.', tags: ['Name first', 'Hopeful'] },
+                { id: 'with-name-heartfelt-06', text: 'Happy birthday, Sameer. You are the one I call with good news first and bad news second. Thank you for being there for both.', tags: ['Name first', 'Grateful'] },
+                { id: 'with-name-heartfelt-07', text: 'I think of you often, Kiara, and every time I smile. Happy birthday to someone whose kindness is contagious.', tags: ['Name middle', 'Warm'] },
+                { id: 'with-name-heartfelt-08', text: 'Vihaan, birthdays are for celebrating the people who make life lighter. Thank you for doing that for all of us.', tags: ['Name first', 'Sincere'] },
+            ],
+        },
+        {
+            id: 'funny',
+            title: 'Funny wishes with a name',
+            wishes: [
+                { id: 'with-name-funny-01', text: 'Happy birthday, Rahul! Another year older, and you still cannot parallel park. We love you anyway.', tags: ['Name first', 'Funny'] },
+                { id: 'with-name-funny-02', text: 'Riya, your age is a secret, but your cake will not be. Happy birthday, legend!', tags: ['Name first', 'Witty'] },
+                { id: 'with-name-funny-03', text: 'Happy birthday, Arjun! May your cake be big, your WiFi fast and your phone charger always where you left it.', tags: ['Name first', 'Funny'] },
+                { id: 'with-name-funny-04', text: 'Naina, you are officially one year closer to adulthood and still ordering the kids\' meal. Happy birthday!', tags: ['Name first', 'Cheeky'] },
+                { id: 'with-name-funny-05', text: 'Happy birthday, Dev! Do not worry about getting older. You are not old, you are pre-owned with extra features.', tags: ['Name first', 'Witty'] },
+                { id: 'with-name-funny-06', text: 'Kabir, I asked the universe for a gift worthy of you, and it said "try cake". Happy birthday!', tags: ['Name first', 'Funny'] },
+                { id: 'with-name-funny-07', text: 'Happy birthday, Sana! You are a genius at making plans and an even bigger genius at cancelling them. We still adore you.', tags: ['Name first', 'Roast'] },
+                { id: 'with-name-funny-08', text: 'Aarav, I was going to write a long poem, but then I remembered you would rather have pizza. Happy birthday!', tags: ['Name first', 'Playful'] },
+            ],
+        },
+        {
+            id: 'blessings',
+            title: 'Blessings with a name',
+            wishes: [
+                { id: 'with-name-blessings-01', text: 'Happy birthday, Meera. May your year be full of good health, steady joy and people who treat you well.', tags: ['Name first', 'Blessing'] },
+                { id: 'with-name-blessings-02', text: 'Tara, may every door you knock on open easily this year. Happy birthday, and God bless.', tags: ['Name first', 'Blessing'] },
+                { id: 'with-name-blessings-03', text: 'Happy birthday, Rohan! May you find peace in the small moments and strength in the big ones.', tags: ['Name first', 'Blessing'] },
+                { id: 'with-name-blessings-04', text: 'May this year be your kindest yet, Ishita. Happy birthday, and thank you for being who you are.', tags: ['Name middle', 'Blessing'] },
+                { id: 'with-name-blessings-05', text: 'Wishing you health, happiness and plenty of chai, Pooja. Many happy returns of the day!', tags: ['Name last', 'Blessing'] },
+                { id: 'with-name-blessings-06', text: 'Anika, may your dreams find your door and your doubts lose your address. Happy birthday.', tags: ['Name first', 'Poetic'] },
+                { id: 'with-name-blessings-07', text: 'Happy birthday, Neel. May you grow in wisdom, in health and in every little thing you love.', tags: ['Name first', 'Blessing'] },
+            ],
+        },
+        {
+            id: 'nickname',
+            title: 'With a nickname or pet name',
+            wishes: [
+                { id: 'with-name-nickname-01', text: 'Happy birthday, Chintu! You are still the brightest firecracker in our family.', tags: ['Nickname', 'Family'] },
+                { id: 'with-name-nickname-02', text: 'Gudiya, you are not so little anymore, but you will always be my baby sister. Happy birthday!', tags: ['Nickname', 'Sister'] },
+                { id: 'with-name-nickname-03', text: 'Happy birthday, Bunty! Thank you for every crazy plan and every last-minute rescue.', tags: ['Nickname', 'Friend'] },
+                { id: 'with-name-nickname-04', text: 'Dear Didi, you will always be my second mother. Happy birthday, and thank you for everything.', tags: ['Nickname', 'Sister'] },
+                { id: 'with-name-nickname-05', text: 'Happy birthday, Munna! May you always get the biggest piece of cake and the loudest laughter.', tags: ['Nickname', 'Family'] },
+                { id: 'with-name-nickname-06', text: 'Happy birthday, Bhaiya! You carry the family on your shoulders and still make time for my silly calls.', tags: ['Nickname', 'Brother'] },
+                { id: 'with-name-nickname-07', text: 'Golu, you were my cutest cousin and you are still my favourite. Happy birthday!', tags: ['Nickname', 'Cousin'] },
+            ],
+        },
+        {
+            id: 'long',
+            title: 'Longer messages with a name',
+            wishes: [
+                { id: 'with-name-long-01', text: 'Happy birthday, Meera. I was trying to find the right words, and I realised the right words are the small ones. Thank you for the calls that last too long, for the tea you make when I am sad and for the way you remember the names of my cousins. You make our friendship feel like a place I can rest. I hope this year brings you everything you quietly hope for, and a lot of things you did not expect. You deserve it all, my dear friend.', tags: ['Name first', 'Long'] },
+                { id: 'with-name-long-02', text: 'Aarav, today the house is loud, the cake is waiting and every one of us has a story about you. You are the one who fixes our laptops, argues about cricket scores and carries our bags without being asked. We tease you because we love you. Today I want to say what we never say: thank you. You make our family stronger by being exactly who you are. Happy birthday, champ. May this year give you the same patience and love you give us.', tags: ['Name first', 'Long'] },
+                { id: 'with-name-long-03', text: 'Happy birthday, Ishita. When we met, I did not know that a ten-minute chat could turn into years of friendship. You have been there for every exam panic, every wedding, every heartbreak and every random Tuesday dinner. I hope you know how much that means. You make hard days lighter and good days brighter. This year I wish you rest, adventure and the exact kind of success you picture in your head. I am so lucky to know you.', tags: ['Name first', 'Long'] },
+                { id: 'with-name-long-04', text: 'Dear Kabir, you are a hard person to write a card for, because you never ask for anything. You show up, you listen and you leave the room better than you found it. Whatever I say here will be too small, but let me try: you are the steadiest friend I have, and my life has been softer because you are in it. I hope this year is full of laughter, rest and a cake the size of your hope. Happy birthday, my friend.', tags: ['Name first', 'Long'] },
+                { id: 'with-name-long-05', text: 'Happy birthday, Tara. I was thinking of you this morning and smiling at all the little things: your laugh that arrives before the joke ends, your habit of saving the last bite for someone else and the way you hold a door for strangers. Those small things make you a big presence in our lives. I hope this birthday gives you back some of what you give away, and that someone makes you tea while you do absolutely nothing.', tags: ['Name first', 'Long'] },
+                { id: 'with-name-long-06', text: 'Happy birthday, Rohan. I have been thinking about how we first met, an awkward hello and a shared umbrella, and how that small moment led to this friendship. You have been generous with your time, loyal to your people and patient with my worst moods. I do not say it often enough, so here it is on paper: I am grateful for you. May this year bring you rest, surprises and exactly the kind of adventure you secretly want. I will bring the cake.', tags: ['Name first', 'Long'] },
+            ],
+        },
+    ],
+    guide: null,
+    tips: [
+        'Use the name they like to hear. A nickname suits family and old friends; the full name suits elders and colleagues.',
+        'Start with the name for warmth, put it in the middle for emphasis or finish with it for a gentle close.',
+        'Use the name once or twice at most. Repeating it too often can sound like a sales letter.',
+        'Check the spelling before you send. A misspelt name feels worse than a wish with no name at all.',
+        'Replace the sample name everywhere in the wish. Read it once more before you press send.',
+    ],
+    faqs: [
+        {
+            q: 'How do I add a name to a birthday wish?',
+            a: 'Replace the sample name with the real one and read the sentence aloud. It should sound natural. Put the name first for warmth, in the middle for emphasis or at the end for a soft finish. Keep a nickname if that is what they hear every day.',
+        },
+        {
+            q: 'Should the name come at the start or at the end?',
+            a: 'Start with it when you want the message to feel direct and warm, like "Meera, happy birthday!" Put it last when you want a gentle close, like "Enjoy your day, Meera." Either works, as long as it matches how you usually speak to them.',
+        },
+        {
+            q: 'Will a birthday card add the name for me?',
+            a: 'Yes. When you make a card, you type their name once and it appears in the greeting, so the message itself can stay short. Tap "Use in card" under any wish to fill the message box, then add the name, a photo and a look.',
+        },
+        {
+            q: 'What if I do not know the right spelling or nickname?',
+            a: 'Ask a mutual friend, check a message from them or look at how they sign their own emails. If you are still unsure, pick a wish without a name. A warm line with no name is better than the wrong spelling.',
+        },
+    ],
+    related: {
+        wishes: ['short-sweet', 'friend', 'family', 'captions'],
+        occasions: [],
+        tools: ['birthday-countdown'],
+    },
+};
+
+export default hub;

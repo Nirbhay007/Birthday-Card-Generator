@@ -1,0 +1,159 @@
+/* ==========================================================================
+   HOLO FOIL (live card). The still frame is public/editions/foil-poster.v1.css
+   (the poster is the card's front face); this adds the 3D tilt, the moving
+   holo light and the "Happy Birthday" back. Spans only: the card sits inside
+   the gate's <button>.
+   Reads --ed-tx / --ed-ty (the light, unitless -1..1, written by EditionHost
+   from tilt, pointer or the idle sweep) and --ed-noise (a runtime sparkle
+   texture set by FoilCard on 'full').
+   ========================================================================== */
+
+.fl-card {
+    --fl-h: var(--ed-card-h, min(42dvh, 22rem));
+    --tx: var(--ed-tx, 0.32);
+    --ty: var(--ed-ty, -0.28);
+    /* The text lives in the lower fifth of the card: the light fades out there so it stays readable. */
+    --fl-mask: linear-gradient(180deg, #000 0, #000 56%, rgba(0, 0, 0, 0.35) 78%, rgba(0, 0, 0, 0.18));
+    position: relative;
+    display: block;
+    flex: none;
+    width: calc(var(--fl-h) * 63 / 88);
+    height: var(--fl-h);
+    perspective: 1100px;
+}
+.fl-card--sm {
+    --ed-card-h: 9.5rem;
+    perspective: 700px;
+}
+[data-theme='retro'] .fl-card { --wide: 0.62; }
+
+.fl-tilt,
+.fl-flip {
+    position: absolute;
+    inset: 0;
+    display: block;
+    transform-style: preserve-3d;
+}
+.fl-tilt {
+    transform: rotateY(calc(var(--tx) * 13deg)) rotateX(calc(var(--ty) * -11deg));
+    will-change: transform;
+}
+
+.fl-face {
+    position: absolute;
+    inset: 0;
+    display: block;
+    overflow: hidden;
+    border-radius: calc(var(--fl-h) * 0.055);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    box-shadow: calc(var(--tx) * -14px) calc(18px - var(--ty) * 6px) 36px -12px rgba(0, 0, 0, 0.55);
+}
+.fl-front .ed-poster {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    box-shadow: none;
+}
+
+/* Moving light over the poster: rainbow foil, sparkle where the light is, a sheen. */
+.fl-holo,
+.fl-sparkle,
+.fl-glare {
+    position: absolute;
+    inset: 0;
+    display: block;
+    pointer-events: none;
+}
+.fl-holo,
+.fl-glare {
+    -webkit-mask-image: var(--fl-mask);
+    mask-image: var(--fl-mask);
+}
+.fl-holo {
+    mix-blend-mode: color-dodge;
+    opacity: 0.42;
+    filter: saturate(1.35);
+    background: linear-gradient(133deg, #ff5fb4 0, #ffc857 16%, #6dffb0 32%, #5fd6ff 48%, #b08cff 64%, #ff5fb4 80%, #ffc857)
+        calc(50% + var(--tx) * 40%) calc(50% + var(--ty) * 40%) / 280% 280%;
+}
+.fl-sparkle {
+    mix-blend-mode: color-dodge;
+    opacity: 0.6;
+    background: var(--ed-noise, none) calc(var(--tx) * 60px) calc(var(--ty) * 60px) / 64px 64px;
+    -webkit-mask-image: radial-gradient(circle at calc(50% + var(--tx) * 48%) calc(50% + var(--ty) * 48%), #000, transparent 55%), var(--fl-mask);
+    mask-image: radial-gradient(circle at calc(50% + var(--tx) * 48%) calc(50% + var(--ty) * 48%), #000, transparent 55%), var(--fl-mask);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+}
+.fl-glare {
+    mix-blend-mode: screen;
+    opacity: 0.4;
+    background: radial-gradient(farthest-corner circle at calc(50% + var(--tx) * 50%) calc(50% + var(--ty) * 50%), rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.16) 26%, transparent 56%);
+}
+
+/* The flip side: the foil "Happy Birthday" the card turns to before it dissolves. */
+.fl-back {
+    transform: rotateY(180deg);
+    background: linear-gradient(145deg, color-mix(in srgb, var(--accent-color, #d4af37) 78%, #fff), color-mix(in srgb, var(--accent-color, #d4af37) 60%, #2b1d00) 52%, color-mix(in srgb, var(--accent-color, #d4af37) 88%, #fff));
+}
+.fl-back-art {
+    position: absolute;
+    inset: calc(var(--fl-h) * 0.03);
+    display: block;
+    overflow: hidden;
+    border-radius: calc(var(--fl-h) * 0.04);
+    background: radial-gradient(120% 80% at 50% 0, color-mix(in srgb, var(--accent-color, #d4af37) 28%, #1b1730), #0c0a14 72%);
+}
+.fl-back .fl-holo,
+.fl-back .fl-glare {
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+.fl-back .fl-holo { opacity: 0.5; }
+.fl-hb {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: grid;
+    place-content: center;
+    gap: 0.06em;
+    text-align: center;
+    font-family: var(--font-heading);
+    font-weight: 800;
+    line-height: 1;
+    font-size: calc(var(--fl-h) * 0.118 * var(--wide, 1) * min(1, 8 / var(--hb-chars, 8)));
+    background: linear-gradient(115deg, #fff2b0, #ffd2ec 22%, #b9f5ff 44%, #d4c2ff 66%, #fff2b0) calc(50% + var(--tx) * 45%) calc(50% + var(--ty) * 45%) / 250% 250%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.55)) drop-shadow(0 0 10px rgba(0, 0, 0, 0.5));
+}
+.fl-hb span { display: block; }
+
+/* The hero card is small: art, number and name only. */
+.fl-card--sm .ed-poster--foil::before,
+.fl-card--sm .ed-poster--foil .ed-poster-meta { display: none; }
+.fl-card--sm .ed-poster--foil .ed-poster-name {
+    bottom: 9%;
+    font-size: max(10px, calc(var(--fl-h) * 0.1 * var(--wide, 1) * min(1, 8 / var(--ed-chars, 8))));
+}
+
+/* Lite and still: no blend-mode sparkle, a cheaper sheen; still holds the card level. */
+.fl-card[data-quality='lite'] .fl-sparkle,
+.fl-card[data-quality='still'] .fl-sparkle { display: none; }
+.fl-card[data-quality='lite'] .fl-holo,
+.fl-card[data-quality='still'] .fl-holo {
+    mix-blend-mode: screen;
+    opacity: 0.32;
+    filter: none;
+}
+.fl-card[data-quality='lite'] .fl-glare,
+.fl-card[data-quality='still'] .fl-glare { opacity: 0.38; }
+.fl-card[data-quality='still'] .fl-tilt { transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+    .fl-tilt { transform: none; }
+}

@@ -4,11 +4,14 @@ import prisma from '@/lib/prisma';
 import { warmOgImage } from '@/lib/og-warm';
 import { getClientIp } from '@/lib/clientIp';
 import { ipBucket, rateLimit } from '@/lib/rateLimit';
-import { cleanPhotoUrls } from '@/lib/photoUrls';
+import { cleanPhotoEntries, photoMetaMap, toPhotoRows } from '@/lib/photoMeta';
 import { isValidEmail, sanitizeText } from '@/lib/utils';
 import { VALID_THEMES, buildClientPage, getPlan } from '@/lib/entitlements';
 import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
 import { photoTakedownAt } from '@/lib/cardDates';
+import { cleanEditionPatch } from '@/lib/editions/catalog';
+import { cleanBorn, toClientBorn } from '@/lib/birthData';
+import { findPlace, loadPlaces, parsePlace } from '@/lib/places';
 
 const VALID_TRACKS = ['classic', 'rock', 'off', 'musicbox', 'strings', 'party', 'piano', 'retro', 'acoustic', 'reggae', 'techno', 'beats', 'waltz', 'lullaby', 'fanfare', 'chamber', 'marching'];
 
@@ -55,7 +58,7 @@ export async function PATCH(request, { params }) {
         const {
             theme, music, message, cleanFree, photos,
             birthdayDate, reminderEmail, reminderPhone, remindNextYear,
-            voiceUrl, revealAt, secretGift,
+            voiceUrl, revealAt, secretGift, born,
         } = body;
         // The edit token may arrive in the body (legacy callers) or the
         // x-edit-token header (same header the owner GET uses).
@@ -90,7 +93,10 @@ export async function PATCH(request, { params }) {
         // edits require the secret handed to the creator at creation time.
         const ownership = await prisma.birthdayPage.findUnique({
             where: { id },
-            select: { editToken: true, birthdayDate: true, reminderEmail: true },
+            select: {
+                editToken: true, birthdayDate: true, reminderEmail: true, edition: true,
+                bornPlace: true, bornLat: true, bornLon: true, bornTz: true,
+            },
         });
         if (!ownership) {
             return NextResponse.json({ success: false, error: 'Card not found' }, { status: 404 });
@@ -121,12 +127,36 @@ export async function PATCH(request, { params }) {
             // Replace the whole gallery. Only upload-service URLs survive, plus
             // URLs this card already holds (so saving an old card's gallery
             // never drops photos stored before the host allowlist existed).
-            const current = await prisma.photo.findMany({ where: { pageId: id }, select: { url: true } });
-            const keep = cleanPhotoUrls(photos, { max: MAX_PHOTOS, allow: new Set(current.map((row) => row.url)) });
-            updateData.photos = {
-                deleteMany: {},
-                create: keep.map((url, index) => ({ url, order: index })),
-            };
+            // A bare URL (every client from before the memory lane) keeps the
+            // year, month and caption the card already has for it.
+            const current = await prisma.photo.findMany({
+                where: { pageId: id },
+                select: { url: true, takenYear: true, takenMonth: true, caption: true },
+            });
+            const keep = cleanPhotoEntries(photos, {
+                max: MAX_PHOTOS,
+                allow: new Set(current.map((row) => row.url)),
+                carry: photoMetaMap(current),
+            });
+            updateData.photos = { deleteMany: {}, create: toPhotoRows(keep) };
+        }
+
+        // How the card opens, its two cities, and the birth details for the
+        // night sky. The city list loads only when a city is named.
+        const wantsPlaces = [body.fromPlaceId, body.toPlaceId, born?.placeId].some((v) => typeof v === 'string' && v);
+        if (wantsPlaces) await loadPlaces();
+        const edition = cleanEditionPatch(body, { findPlace, current: { edition: ownership.edition } });
+        if (edition.error) {
+            return NextResponse.json({ success: false, error: edition.error }, { status: 400 });
+        }
+        Object.assign(updateData, edition.data);
+
+        if (born !== undefined) {
+            const result = cleanBorn(born, { findPlace, current: ownership });
+            if (result.error) {
+                return NextResponse.json({ success: false, error: result.error }, { status: 400 });
+            }
+            Object.assign(updateData, result.data);
         }
 
         // Reminder capture happens after creation, in the success modal. The
@@ -223,6 +253,9 @@ export async function PATCH(request, { params }) {
         // the next unfurl is served from R2 instead of a cold edge isolate.
         if (updateData.theme) warmOgImage(request, updated);
 
+        // `saved` comes from the same function the card page uses, so the two never drift.
+        const { clientPage } = buildClientPage(updated, { reveal: true });
+
         return NextResponse.json({
             success: true,
             page: {
@@ -238,11 +271,13 @@ export async function PATCH(request, { params }) {
                 voiceUrl: updated.voiceUrl || null,
                 revealAt: updated.revealAt ? updated.revealAt.toISOString() : null,
                 secretGift: updated.secretGift || null,
-                saved: {
-                    voice: !!updated.voiceUrl,
-                    reveal: !!updated.revealAt,
-                    secretGift: !!updated.secretGift,
-                },
+                // The saved opening ('classic' = Gift box, even when the plan does not
+                // include it yet), its two cities and the birth details, as stored.
+                edition: clientPage.originalEdition,
+                fromPlace: parsePlace(updated.fromPlace),
+                toPlace: parsePlace(updated.toPlace),
+                born: toClientBorn(updated),
+                saved: clientPage.saved,
             },
         });
     } catch (error) {
@@ -284,7 +319,7 @@ export async function GET(request, { params }) {
         // One gating implementation for the card page and this API. A Premiere
         // card stays sealed (no message, photos, voice or gift) until the
         // server's clock passes its midnight reveal; only the owner sees inside.
-        const { clientPage, visiblePhotos, lockedPhotosCount } = buildClientPage(page, { reveal: isOwner });
+        const { clientPage, clientPhotos, lockedPhotosCount } = buildClientPage(page, { reveal: isOwner });
 
         let owner = null;
         if (isOwner) {
@@ -300,6 +335,12 @@ export async function GET(request, { params }) {
                 voiceUrl: page.voiceUrl || null,
                 revealAt: page.revealAt ? page.revealAt.toISOString() : null,
                 secretGift: page.secretGift || null,
+                // The saved opening, cities and birth details, even where the plan does
+                // not show them yet: the owner's pickers and upgrade sheet start here.
+                edition: clientPage.originalEdition,
+                fromPlace: parsePlace(page.fromPlace),
+                toPlace: parsePlace(page.toPlace),
+                born: toClientBorn(page),
                 // The saved annual reminder, so the upgrade sheet's switch
                 // reopens ON (and turning it off sends the opt-out).
                 reminder: page.reminderEmail && !page.reminderOptOutAt
@@ -311,7 +352,9 @@ export async function GET(request, { params }) {
         return NextResponse.json({
             success: true,
             page: clientPage,
-            photos: visiblePhotos,
+            // { id, url } plus year, month and caption only where the viewer may see
+            // them (VIP and up, or the owner): a free card never leaks captions.
+            photos: clientPhotos,
             lockedCount: lockedPhotosCount,
             ...(owner ? { owner } : {}),
         }, {

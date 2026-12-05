@@ -1,0 +1,3 @@
+module.exports=[9226,a=>{"use strict";var b=a.i(46007);let c=b.X,d=b.e;var e=a.i(86517);let f={alt:"Birthday Countdown on BirthdayGen",contentType:d,size:c};async function g(a){let{__metadata_id__:b,...c}=await a.params,d=(0,e.fillMetadataSegment)("/tools/birthday-countdown",c,"opengraph-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:d+"?a329b70f90044684"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(f)]}a.s(["default",0,g],9226)},90710,function(a){a.n(a.i(9226))}];
+
+//# sourceMappingURL=src_app_tools_birthday-countdown_opengraph-image--metadata_1_x2_65m_327t.js.map

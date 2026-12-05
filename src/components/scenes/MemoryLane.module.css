@@ -1,0 +1,311 @@
+/*
+ * Memory lane ("Through the years"): dated photos along a spine of years.
+ *
+ * Colours come from the card's own [data-theme] variables (--text-primary,
+ * --text-secondary, --accent-color, --accent-ink, --card-solid, --card-border,
+ * --font-heading), so every look gets a lane in its own voice.
+ *
+ * Motion is chosen by the component through data-motion on the root:
+ *   full     scroll-driven spine and +-28px photo parallax (animation-timeline:
+ *            view(), only where supported), captions that type, years that count
+ *   low      no parallax, no typing: the items fade in (low tier)
+ *   reduced  nothing moves: every item, caption and year is shown at once
+ * Without scroll-driven animations the spine draws when an item is revealed.
+ * The reveal itself (data-on on an item) is set by an IntersectionObserver.
+ */
+
+.root {
+    --lane-x: 1.1rem; /* the spine's centre, from the left edge */
+    --lane-dot: 12px;
+    --lane-ease: cubic-bezier(0.16, 1, 0.3, 1);
+    position: relative;
+    margin-inline: auto;
+    width: 100%;
+    max-width: 52rem;
+    color: var(--text-primary, inherit);
+    /* The breakpoint below follows the column the lane is placed in, not the screen. */
+    container-type: inline-size;
+}
+
+.title {
+    margin: 0 0 2rem;
+    text-align: center;
+    font-family: var(--font-heading, inherit);
+    font-size: 1.75rem;
+    font-weight: 700;
+    text-wrap: balance;
+}
+
+.sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+.list {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* ── One year ──────────────────────────────────────────────────────────── */
+.item {
+    position: relative;
+    padding: 0 0 2.75rem 2.75rem;
+}
+
+.spine {
+    position: absolute;
+    top: calc(var(--lane-dot) / 2 + 0.55rem);
+    bottom: 0;
+    left: calc(var(--lane-x) - 1px);
+    width: 2px;
+    border-radius: 1px;
+    background: var(--accent-color, #c5401a);
+    opacity: 0.4;
+    transform-origin: top;
+}
+
+.dot {
+    position: absolute;
+    top: 0.55rem;
+    left: calc(var(--lane-x) - var(--lane-dot) / 2);
+    width: var(--lane-dot);
+    height: var(--lane-dot);
+    border-radius: 50%;
+    background: var(--accent-color, #c5401a);
+    box-shadow: 0 0 0 4px var(--card-solid, #fff);
+}
+
+.when {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    margin: 0 0 0.85rem;
+    min-height: 1.9rem;
+}
+
+.year {
+    font-family: var(--font-heading, inherit);
+    font-size: clamp(1.9rem, 1.5rem + 2vw, 2.5rem);
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent-ink, var(--accent-color, inherit));
+}
+
+.month {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-secondary, inherit);
+}
+
+.figure {
+    max-width: 28rem;
+    margin: 0;
+}
+
+.frame {
+    position: relative;
+    aspect-ratio: 4 / 5;
+    overflow: hidden;
+    border-radius: 14px;
+    border: var(--card-border, 1px solid rgba(0, 0, 0, 0.1));
+    background: var(--hairline, rgba(0, 0, 0, 0.08));
+    box-shadow: 0 14px 28px -16px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.photo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.caption {
+    margin: 0.7rem 0 0;
+    font-size: 1.0625rem;
+    line-height: 1.4;
+    color: var(--text-primary, inherit);
+    text-wrap: balance;
+}
+
+.word {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+/* ── And today ─────────────────────────────────────────────────────────── */
+.today {
+    position: relative;
+    padding: 0 0 0.5rem 2.75rem;
+}
+
+.todayYear {
+    margin: 0 0 0.35rem;
+    min-height: 2.5rem;
+    font-family: var(--font-heading, inherit);
+    font-size: clamp(1.9rem, 1.5rem + 2vw, 2.5rem);
+    font-weight: 700;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent-ink, var(--accent-color, inherit));
+}
+
+.todayLine {
+    margin: 0;
+    font-family: var(--font-heading, inherit);
+    font-size: 1.375rem;
+    font-weight: 600;
+    line-height: 1.3;
+    text-wrap: balance;
+}
+
+.today .dot {
+    width: calc(var(--lane-dot) + 6px);
+    height: calc(var(--lane-dot) + 6px);
+    left: calc(var(--lane-x) - (var(--lane-dot) + 6px) / 2);
+    top: 0.45rem;
+}
+
+/* ── From 640px wide: the spine moves to the middle and photos alternate ── */
+@container (min-width: 640px) {
+    .item {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 3rem minmax(0, 1fr);
+        padding: 0 0 3.5rem;
+    }
+    .spine,
+    .dot {
+        left: 50%;
+    }
+    .spine {
+        margin-left: -1px;
+    }
+    .dot {
+        margin-left: calc(var(--lane-dot) / -2);
+    }
+    .when {
+        grid-column: 1;
+        grid-row: 1;
+        justify-content: flex-end;
+        padding-right: 0.5rem;
+        margin: 0;
+    }
+    .figure {
+        grid-column: 3;
+        grid-row: 1;
+        max-width: none;
+        padding-left: 0.5rem;
+    }
+    .item:nth-child(even) .when {
+        grid-column: 3;
+        justify-content: flex-start;
+        padding: 0 0 0 0.5rem;
+    }
+    .item:nth-child(even) .figure {
+        grid-column: 1;
+        padding: 0 0.5rem 0 0;
+    }
+    .today {
+        padding: 0;
+        text-align: center;
+    }
+    .today .dot {
+        left: 50%;
+        margin-left: calc((var(--lane-dot) + 6px) / -2);
+    }
+    .todayYear {
+        padding-top: 1.75rem;
+    }
+}
+
+/* ── Motion ────────────────────────────────────────────────────────────── */
+/* Revealed items: the photo rises, the dot and year follow. Without
+   reduced motion everything starts hidden and data-on shows it. */
+.root:not([data-motion='reduced']) .when,
+.root:not([data-motion='reduced']) .figure,
+.root:not([data-motion='reduced']) .dot,
+.root:not([data-motion='reduced']) .todayYear,
+.root:not([data-motion='reduced']) .todayLine {
+    opacity: 0;
+    transition: opacity 480ms var(--lane-ease), transform 640ms var(--lane-ease);
+}
+.root[data-motion='full'] .figure {
+    transform: translateY(26px);
+}
+.root[data-motion='full'] .dot {
+    transform: scale(0.4);
+}
+.root[data-motion='full'] .todayYear,
+.root[data-motion='full'] .todayLine {
+    transform: translateY(14px);
+}
+.root:not([data-motion='reduced']) [data-on='true'] .when,
+.root:not([data-motion='reduced']) [data-on='true'] .figure,
+.root:not([data-motion='reduced']) [data-on='true'] .dot,
+.root:not([data-motion='reduced']) [data-on='true'] .todayYear,
+.root:not([data-motion='reduced']) [data-on='true'] .todayLine {
+    opacity: 1;
+    transform: none;
+}
+.root[data-motion='full'] [data-on='true'] .figure {
+    transition-delay: 120ms;
+}
+
+/* The spine: it draws as its item is revealed... */
+.root:not([data-motion='reduced']) .spine {
+    transform: scaleY(0);
+}
+.root:not([data-motion='reduced']) [data-on='true'] .spine {
+    transform: scaleY(1);
+    transition: transform 900ms var(--lane-ease);
+}
+
+/* ...or, where the browser can, follows the scroll on the compositor. */
+@supports (animation-timeline: view()) {
+    .root[data-motion='full'] .spine {
+        transition: none;
+        animation: spine-draw linear both;
+        animation-timeline: view();
+        animation-range: entry 10% cover 55%;
+    }
+    .root[data-motion='full'] .photo {
+        inset: auto;
+        left: 0;
+        top: -28px;
+        height: calc(100% + 56px);
+        animation: photo-drift linear both;
+        animation-timeline: view();
+        animation-range: cover;
+    }
+}
+
+@keyframes spine-draw {
+    from { transform: scaleY(0); }
+    to { transform: scaleY(1); }
+}
+@keyframes photo-drift {
+    from { transform: translateY(-28px); }
+    to { transform: translateY(28px); }
+}
+
+/* Captions type themselves: each unit (a letter, or a word in scripts where
+   splitting letters would break the shaping) appears after its own delay. */
+.root[data-motion='full'] .ch {
+    opacity: 0;
+}
+.root[data-motion='full'] [data-on='true'] .ch {
+    opacity: 1;
+    transition: opacity 60ms linear calc(var(--i) * var(--step, 28ms) + 420ms);
+}

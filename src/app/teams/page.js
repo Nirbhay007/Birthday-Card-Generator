@@ -9,8 +9,9 @@ import TrustRow from '@/components/pricing/TrustRow';
 import PageTransition from '@/components/ui/PageTransition';
 import { Price } from '@/components/ui/Price';
 import TeamsLeadForm from './TeamsLeadForm';
+import { SITE_URL } from '@/lib/site';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 
 const TITLE = 'Team Birthday Cards: One Card Everyone Signs | BirthdayGen for Teams';
 const DESCRIPTION = 'A birthday card the whole team signs from one link. Colleagues add their wishes on their own phones, the birthday person opens one card. For HR, office managers and team leads.';

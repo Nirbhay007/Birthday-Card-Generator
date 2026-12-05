@@ -4,8 +4,9 @@ import { supportWhatsAppNumber } from '@/lib/supportContact';
 import SiteNav from '@/components/site/SiteNav';
 import SiteFooter from '@/components/site/SiteFooter';
 import PageTransition from '@/components/ui/PageTransition';
+import { SITE_URL } from '@/lib/site';
 
-export const LEGAL_UPDATED = '1 December 2026';
+export const LEGAL_UPDATED = '5 December 2026';
 
 /**
  * Support channels come from env only (never invented here):
@@ -32,7 +33,6 @@ export function supportChannelsPhrase() {
     return '';
 }
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
 // The site's default share image (same as the root layout's).
 const LEGAL_OG_IMAGE = '/api/og?name=Friend&theme=fun';
 
@@ -133,7 +133,7 @@ export default function LegalLayout({ current, title, intro, children }) {
                         <header className="border-b border-line pb-8 pt-8 sm:pt-12">
                             <h1 className="font-display text-display-l text-ink text-balance">{title}</h1>
                             <p className="mt-4 text-sm text-subtle">
-                                Last updated <time dateTime="2026-12-01">{LEGAL_UPDATED}</time>
+                                Last updated <time dateTime="2026-12-05">{LEGAL_UPDATED}</time>
                             </p>
                             {intro ? <p className="mt-6 text-body-l text-muted text-pretty">{intro}</p> : null}
                         </header>

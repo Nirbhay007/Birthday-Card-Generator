@@ -136,6 +136,16 @@ export function preloadRazorpay() {
     } catch { }
 }
 
+/** The edit token this browser saved when it made the card ('' when it did not). */
+function savedEditToken(cardId) {
+    if (!cardId || typeof window === 'undefined') return '';
+    try {
+        return window.localStorage.getItem(`bgen_edit_token_${cardId}`) || '';
+    } catch {
+        return '';
+    }
+}
+
 /**
  * Best-way checkout (2026): server creates the ORDER (price fixed server-side,
  * from pricing.js and the card's current plan: you pay only the difference),
@@ -143,19 +153,27 @@ export function preloadRazorpay() {
  * signature. Client never decides the amount.
  *
  * @param {'IN'|'INTL'} region
- * @param {{ tier?: 'card_vip'|'card_premiere'|'group_card'|'universe'|'pass', pageId?: string|null,
- *           snapshotUrl?: string|null, buyerContact?: string|null, boundTo?: string|null }} opts
+ * @param {{ tier?: 'card_vip'|'card_premiere'|'group_card'|'universe'|'pass'|'song', pageId?: string|null,
+ *           snapshotUrl?: string|null, buyerContact?: string|null, boundTo?: string|null,
+ *           songId?: string|null, editToken?: string|null }} opts
  *   tier 'pass' (Birthday Pass): no pageId or snapshot; buyerContact must hold
  *   an email (the pass link is emailed), else the server answers
  *   serverCode 'email_required'.
+ *   tier 'song' (Their song): `songId` names the draft being bought; the card
+ *   is the song's own. The server needs the card's edit token (owner proof):
+ *   pass `editToken`, or leave it out and this browser's saved one for `pageId`
+ *   is sent. A refusal carries serverCode (not_owner, song_not_ready,
+ *   already_paid, songs_paused, fully_booked, unavailable, ...).
  * @returns {Promise<{success, orderId, amount, currency, keyId, pollToken, tier, fromPlan}>}
  * @throws {Error} with `code === 'TEST_MODE'` when server keys are missing,
  *                 or `code === 'ALREADY_INCLUDED'` when the card already has this plan or higher.
  */
-export async function createPremiumOrder(region, { tier = 'universe', pageId = null, snapshotUrl = null, buyerContact = null, boundTo = null } = {}) {
+export async function createPremiumOrder(region, { tier = 'universe', pageId = null, snapshotUrl = null, buyerContact = null, boundTo = null, songId = null, editToken = null } = {}) {
+    const isSong = tier === 'song';
+    const token = isSong ? editToken || savedEditToken(pageId) : '';
     const r = await fetch('/api/premium/order', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { 'x-edit-token': token } : {}) },
         body: JSON.stringify({
             region: region === 'INTL' ? 'INTL' : 'IN',
             tier,
@@ -163,12 +181,14 @@ export async function createPremiumOrder(region, { tier = 'universe', pageId = n
             snapshotUrl,
             ...(buyerContact ? { buyerContact } : {}),
             ...(boundTo ? { boundTo } : {}),
+            ...(isSong && songId ? { songId } : {}),
         }),
     });
     const d = await r.json().catch(() => ({}));
     // 503 means "keys missing" (test mode), except a transient server
-    // failure the route marks retry:true, which is a plain, retryable error.
-    if (d.testMode || (r.status === 503 && !d.retry)) {
+    // failure the route marks retry:true, which is a plain, retryable error,
+    // and a song that cannot be sold right now (it names a code).
+    if (d.testMode || (r.status === 503 && !d.retry && !d.code)) {
         const err = new Error(d.error || 'Live payments are not connected yet.');
         err.code = 'TEST_MODE';
         throw err;
@@ -358,12 +378,19 @@ export async function openRazorpayCheckout({ order, keyId, tier, buyerName = '',
     });
 }
 
+/**
+ * Confirm a payment with the server. The simulated song purchase
+ * ({ provider: 'test', tier: 'song', songId, pageId }) proves ownership with
+ * the card's edit token: pass `editToken` in the payload, or this browser's
+ * saved one for `pageId` is sent as the `x-edit-token` header.
+ */
 export async function verifyPremiumPayment(payload) {
     let r;
     try {
+        const token = payload?.provider === 'test' && payload?.tier === 'song' ? payload.editToken || savedEditToken(payload.pageId) : '';
         r = await fetch('/api/premium/verify', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(token ? { 'x-edit-token': token } : {}) },
             body: JSON.stringify(payload),
         });
     } catch {
@@ -382,6 +409,8 @@ export async function verifyPremiumPayment(payload) {
         // "no". Callers treat it like a lost connection: a magic link stays
         // trusted on this device, a paid checkout keeps polling.
         if (d.retry) err.code = 'VERIFY_UNKNOWN';
+        // The server's reason (refunded, already_paid, not_owner, ...) for callers that report it.
+        if (d.code) err.serverCode = d.code;
         throw err;
     }
     return d;

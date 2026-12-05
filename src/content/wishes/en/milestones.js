@@ -1,0 +1,142 @@
+const hub = {
+    slug: 'milestones',
+    lang: 'en',
+    kind: 'special',
+    review: { status: 'approved', by: 'live before v3', on: '2026-12-05' },
+    updated: '2026-12-05',
+    nav: 'Milestones (18th, 21st, 50th)',
+    h1: 'Milestone Birthday Wishes for the 18th, 21st, 30th, 40th and 50th',
+    title: '{n} Milestone Birthday Wishes: 18th, 21st, 30th, 50th',
+    description: 'Milestone birthday wishes sorted by age: 18th, 21st, 30th, 40th, 50th and 60th. Messages that fit the number, from first-licence jokes to golden-year thanks.',
+    short: 'Birthday messages that fit the number: 18th, 21st, 30th, 40th, 50th, 60th and beyond.',
+    intro: [
+        'Milestone birthdays carry extra weight because they feel like doorways. Eighteen is the first vote and the first licence, twenty-one and twenty-five are when life gets real, thirty and forty are when you notice what you have built, and fifty and beyond are for gratitude and rest. The wishes here are sorted by age, so the sentiment fits the number instead of sounding like a generic greeting. Pick the decade, mention one thing they have done in it, and keep the tone matched to the person. If the big day is weeks away, a card with a countdown adds a little drama.',
+    ],
+    generator: { relationship: null, theme: 'royal', occasion: null },
+    preview: { name: 'Ananya', theme: 'royal' },
+    sections: [
+        {
+            id: 'eighteen',
+            title: 'Turning 18',
+            wishes: [
+                { id: 'ms-1', text: 'Welcome to adulthood! Happy 18th Birthday! May the journey ahead be illuminated with courage, freedom, and endless opportunities to make your mark on the world.', tags: ['18th Birthday', 'Inspirational'] },
+                { id: 'milestones-eighteen-02', text: 'Happy 18th! You can now vote, apply for a driving licence and say "I am an adult" with a straight face. Please also do your own laundry.', tags: ['18th Birthday', 'Funny'] },
+                { id: 'milestones-eighteen-03', text: 'Eighteen already! The child who once cried at the school gate is now ready to walk through bigger ones. Happy 18th birthday.', tags: ['18th Birthday', 'Proud'] },
+                { id: 'milestones-eighteen-04', text: 'Happy 18th birthday. Your whole life is a blank page and the pen is finally yours. Write something that surprises even you.', tags: ['18th Birthday', 'Inspiring'] },
+                { id: 'milestones-eighteen-05', text: 'Congratulations on turning 18! Board exams, entrance tests, first jobs: take them one step at a time, and know that we are cheering for you.', tags: ['18th Birthday', 'Supportive'] },
+                { id: 'milestones-eighteen-06', text: 'Happy 18th! The world has more doors than you can count and you now hold a lot of keys. Pick the ones that make you curious.', tags: ['18th Birthday', 'Hopeful'] },
+                { id: 'milestones-eighteen-07', text: 'You are 18, which means you have officially outgrown pocket money and not yet outgrown cake. Happy birthday, adult.', tags: ['18th Birthday', 'Cheeky'] },
+            ],
+        },
+        {
+            id: 'twenties',
+            title: 'Turning 21, 25 and the early twenties',
+            wishes: [
+                { id: 'ms-2', text: 'Happy 21st Birthday! Raise a glass to freedom, adventures, lifelong memories, and conquering every dream you have ever held. Have the time of your life!', tags: ['21st Birthday', 'Celebratory'] },
+                { id: 'milestones-twenties-02', text: 'Happy 21st! Welcome to the age of first salaries, last-minute plans and calling yourself "practically an adult".', tags: ['21st Birthday', 'Funny'] },
+                { id: 'milestones-twenties-03', text: 'Happy 21st birthday! May your twenties be full of brave choices, good friends and a very small amount of regret.', tags: ['21st Birthday', 'Hopeful'] },
+                { id: 'milestones-twenties-04', text: 'Happy 25th birthday! A quarter of a century, and you are only getting started. Cheers to the best years ahead.', tags: ['25th Birthday', 'Motivating'] },
+                { id: 'milestones-twenties-05', text: 'Twenty-one looks good on you. Happy birthday! May this year bring work you love, friends who show up and a bank balance that surprises you.', tags: ['21st Birthday', 'Warm'] },
+                { id: 'milestones-twenties-06', text: 'Happy 22nd! The age where nothing is figured out and everything is possible. Enjoy both.', tags: ['22nd Birthday', 'Playful'] },
+                { id: 'milestones-twenties-07', text: 'Happy 25th! Whatever this year has taught you, you have turned it into a person worth knowing. Keep growing.', tags: ['25th Birthday', 'Proud'] },
+            ],
+        },
+        {
+            id: 'thirty',
+            title: 'Turning 30',
+            wishes: [
+                { id: 'ms-3', text: 'Welcome to the roaring thirties! Goodbye to uncertainty, hello to confidence, prosperity, and living life entirely on your own terms. Happy 30th Birthday!', tags: ['30th Birthday', 'Empowering'] },
+                { id: 'milestones-thirty-02', text: 'Happy 30th birthday! You have survived your twenties, found your coffee order and learned that sleep is a luxury. The best decade begins now.', tags: ['30th Birthday', 'Funny'] },
+                { id: 'milestones-thirty-03', text: 'Thirty looks like confidence, good boundaries and never again saying "any restaurant is fine". Happy birthday!', tags: ['30th Birthday', 'Relatable'] },
+                { id: 'milestones-thirty-04', text: 'Happy 30th! The twenties were a rough draft and the thirties are the edit. Enjoy every clean line.', tags: ['30th Birthday', 'Witty'] },
+                { id: 'milestones-thirty-05', text: 'Welcome to 30, where we pretend our back pain comes from lifting weights. Happy birthday, you young legend.', tags: ['30th Birthday', 'Cheeky'] },
+                { id: 'milestones-thirty-06', text: 'Happy 30th birthday! Dirty thirty, flirty thirty, call it whatever you like. You are going to own it.', tags: ['30th Birthday', 'Fun'] },
+                { id: 'milestones-thirty-07', text: 'Happy 30th, my friend. You made it with your humour, your kindness and most of your hair. Cheers to the next ten.', tags: ['30th Birthday', 'Friend'] },
+            ],
+        },
+        {
+            id: 'forty',
+            title: 'Turning 40',
+            wishes: [
+                { id: 'milestones-forty-01', text: 'Happy 40th birthday! They say life begins at forty, which is great news, because it means the exhausting part is over.', tags: ['40th Birthday', 'Funny'] },
+                { id: 'milestones-forty-02', text: 'Forty is the age where you know exactly who you are and exactly which parties you will skip. Happy birthday!', tags: ['40th Birthday', 'Relatable'] },
+                { id: 'milestones-forty-03', text: 'Happy 40th! You have built a life, a family or a career with your own hands. Take a bow, and then a long nap.', tags: ['40th Birthday', 'Proud'] },
+                { id: 'milestones-forty-04', text: 'Welcome to forty, where every conversation includes your back and your sleep schedule. Happy birthday, my wise friend.', tags: ['40th Birthday', 'Cheeky'] },
+                { id: 'milestones-forty-05', text: 'Happy 40th! May the next decade bring you less worry, more travel and a calendar full of the things you actually enjoy.', tags: ['40th Birthday', 'Hopeful'] },
+                { id: 'milestones-forty-06', text: 'Forty years of you, and the world has been better for every one. Happy birthday. May the fun years just be starting.', tags: ['40th Birthday', 'Warm'] },
+                { id: 'milestones-forty-07', text: 'Happy 40th to someone who still has the energy of a twenty-year-old, as long as we count it in cups of chai.', tags: ['40th Birthday', 'Playful'] },
+            ],
+        },
+        {
+            id: 'fifty',
+            title: 'Turning 50',
+            wishes: [
+                { id: 'ms-4', text: 'Happy 50th Birthday! Half a century of wisdom, generosity, laughter, and distinction. You wear your years with unmatched elegance. Here\'s to your golden chapter!', tags: ['50th Birthday', 'Golden Milestone'] },
+                { id: 'milestones-fifty-02', text: 'Happy 50th! Half a century of stories, and I know there are still a few you have not told us. Share them over cake today.', tags: ['50th Birthday', 'Warm'] },
+                { id: 'milestones-fifty-03', text: 'Fifty years of your kindness has made our world better. Happy golden birthday! May the next chapter be the most relaxed one yet.', tags: ['50th Birthday', 'Grateful'] },
+                { id: 'milestones-fifty-04', text: 'Happy 50th birthday. You have given us all so much time, love and good advice. Today we want to give a little of it back.', tags: ['50th Birthday', 'Heartfelt'] },
+                { id: 'milestones-fifty-05', text: 'Welcome to 50, the age of confident opinions and comfortable shoes. Happy birthday!', tags: ['50th Birthday', 'Funny'] },
+                { id: 'milestones-fifty-06', text: 'Happy 50th! Experience looks good on you. May your health, your family and your cup of tea stay strong.', tags: ['50th Birthday', 'Blessing'] },
+                { id: 'milestones-fifty-07', text: 'Fifty and fabulous! You wear your years like a favourite sweater: warm, familiar and impossible to replace. Happy birthday.', tags: ['50th Birthday', 'Sweet'] },
+            ],
+        },
+        {
+            id: 'sixty-plus',
+            title: 'Turning 60, 70 and beyond',
+            wishes: [
+                { id: 'milestones-sixty-plus-01', text: 'Happy 60th birthday! A lifetime of experience, a heart full of love and the freedom to do exactly what you like. Enjoy every day.', tags: ['60th Birthday', 'Warm'] },
+                { id: 'milestones-sixty-plus-02', text: 'Happy shashtipoorti! Sixty years of wisdom, blessings and good deeds. May your family surround you with joy today and always.', tags: ['60th Birthday', 'Blessing'] },
+                { id: 'milestones-sixty-plus-03', text: 'Happy 70th birthday! You have seen so much change and met every day with grace. Thank you for the example you set.', tags: ['70th Birthday', 'Respectful'] },
+                { id: 'milestones-sixty-plus-04', text: 'Happy 75th birthday. Your stories are our family\'s library, and your blessings are our strength. Many more healthy years.', tags: ['75th Birthday', 'Grateful'] },
+                { id: 'milestones-sixty-plus-05', text: 'Sixty, seventy, eighty: the number does not matter when the laugh is the same. Happy birthday to someone ageless.', tags: ['Senior', 'Playful'] },
+                { id: 'milestones-sixty-plus-06', text: 'Happy birthday! May your garden stay green, your health stay steady and your grandchildren call more often.', tags: ['Senior', 'Funny'] },
+                { id: 'milestones-sixty-plus-07', text: 'Wishing you the happiest 80th birthday. You have been a pillar for generations, and we are grateful for every one of them.', tags: ['80th Birthday', 'Heartfelt'] },
+            ],
+        },
+        {
+            id: 'long',
+            title: 'Longer milestone messages',
+            wishes: [
+                { id: 'milestones-long-01', text: 'Happy 18th birthday! Today is not just a number. It is the day the world starts treating you like an adult and you start treating it like an adventure. I still remember you in your school uniform, afraid of the first big exam, and now you stand at the door of your own life. Make bold choices, be kind to yourself when you stumble and call home when you need cake or advice. We are so proud of who you have become, and we cannot wait to see who you will be.', tags: ['18th Birthday', 'Long'] },
+                { id: 'milestones-long-02', text: 'Happy birthday on this big day. At this age everything feels as if it must be decided, and almost nothing really has to be. Take your time. Say yes to the people and chances that make you feel awake, and no to the ones that drain you. Remember that every great career, friendship and love story began with somebody who was a little uncertain and went anyway. You have the heart for it. Cheers to the next chapter, and may it begin with a very large piece of cake.', tags: ['21st Birthday', 'Long'] },
+                { id: 'milestones-long-03', text: 'Happy 30th birthday. A decade ago you were worried about everything, and look at you now: stronger, steadier and funnier than you give yourself credit for. You have handled setbacks with grace and celebrated other people more than yourself. This year, I hope you do something just for you, whether it is a trip, a hobby or a long Sunday of doing nothing. Thank you for being a friend I can call for anything. Welcome to thirty, and may it be your best decade yet.', tags: ['30th Birthday', 'Long'] },
+                { id: 'milestones-long-04', text: 'Happy 40th birthday. Forty is not a finish line, it is a good place to stand and look around. You have built something real: a home, a reputation, people who love you. You have also learned which battles to skip and which friends to keep. I hope this year brings you more rest, more travel and more afternoons with nothing on the calendar. You deserve all of it. Cheers to the next forty, and may the first ten be the easiest.', tags: ['40th Birthday', 'Long'] },
+                { id: 'milestones-long-05', text: 'Happy 50th birthday. Half a century is a wonderful thing to celebrate, and you wear it with grace. I think of all the people who are better because you were there at the right time with the right word. Your humour, your patience and your example have shaped more lives than you know. Today, I hope you let others take care of you for a change. May the next fifty years be as generous to you as you have been to us.', tags: ['50th Birthday', 'Long'] },
+                { id: 'milestones-long-06', text: 'Happy 60th birthday. Today feels like a good moment to say what is often left unspoken. Your courage, your hard work and your care for the family have been the strong ground we have all stood on. You taught us what it means to be steady in hard times and gracious in good ones. Now it is your turn to rest, travel and be fussed over. Thank you for everything. May your days ahead be healthy, joyful and full of the people who adore you.', tags: ['60th Birthday', 'Long'] },
+            ],
+        },
+    ],
+    guide: null,
+    tips: [
+        'Mention the number once and the person many times. "Happy 40th" is the headline; what you say about them is the message.',
+        'Match the tone to the decade: playful for 18 and 21, warm and honest for 30 and 40, grateful and respectful for 50 and above.',
+        'Name one thing they did or became in this decade, such as a first job, a move, a child, a degree. It proves you were paying attention.',
+        'For parents and elders, lead with thanks and good health. Keep humour gentle and about habits, never about age.',
+        'Plan ahead: you can send a card on the day, and a countdown to the birthday builds the excitement.',
+    ],
+    faqs: [
+        {
+            q: 'What do you write for a 21st birthday card?',
+            a: 'Keep it hopeful and playful: "Happy 21st! May your twenties be full of brave choices, good friends and a very small amount of regret." Add a line about something they have already achieved, and you have a card they will keep.',
+        },
+        {
+            q: 'What is a respectful wish for a 50th birthday?',
+            a: 'Honour what they have given others: "Happy 50th. Your kindness has made our world better. May the next chapter be your most relaxed one yet." Skip jokes about age and lead with thanks, health and the people who love them.',
+        },
+        {
+            q: 'How do I make a 60th birthday message special?',
+            a: 'Mention a lesson they taught you, wish them health and rest, and use a blessing if it feels natural. In many Indian families the 60th is celebrated as shashtipoorti, so a warm wish for good health and family happiness is perfect.',
+        },
+        {
+            q: 'How many days are left until a milestone birthday?',
+            a: 'Use the free birthday countdown. It counts the days, hours and minutes to the next birthday and shows the weekday it falls on. Add the birth year and it also shows the age they are turning, so you can plan a card or a surprise. It runs on your own device.',
+        },
+    ],
+    related: {
+        wishes: ['mom', 'dad', 'grandpa'],
+        occasions: ['graduation', 'retirement'],
+        tools: ['age-calculator', 'birthday-countdown'],
+    },
+};
+
+export default hub;

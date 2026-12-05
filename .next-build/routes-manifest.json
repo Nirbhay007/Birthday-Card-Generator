@@ -1,0 +1,825 @@
+{
+  "version": 3,
+  "pages404": true,
+  "appType": "app",
+  "caseSensitive": false,
+  "basePath": "",
+  "redirects": [
+    {
+      "source": "/:path+/",
+      "destination": "/:path+",
+      "internal": true,
+      "priority": true,
+      "statusCode": 308,
+      "regex": "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))/$"
+    },
+    {
+      "source": "/wishes/hindi",
+      "destination": "/hi",
+      "statusCode": 308,
+      "regex": "^(?!/_next)/wishes/hindi(?:/)?$"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://checkout.razorpay.com https://cdn.razorpay.com https://www.googletagmanager.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' blob: https:; worker-src 'self' blob:; connect-src 'self' wss://birthday.nirbhay.online https://api.razorpay.com https://cdn.razorpay.com https://lumberjack.razorpay.com https://www.google-analytics.com https://region1.google-analytics.com https://cloudflareinsights.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(self), geolocation=(), usb=()"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains; preload"
+        }
+      ],
+      "regex": "^(?:/(.*))(?:/)?$"
+    },
+    {
+      "source": "/premium",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin"
+        }
+      ],
+      "regex": "^/premium(?:/)?$"
+    },
+    {
+      "source": "/api/birthday/:id/reactions/:rid/media",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; sandbox"
+        }
+      ],
+      "regex": "^/api/birthday(?:/([^/]+?))/reactions(?:/([^/]+?))/media(?:/)?$"
+    }
+  ],
+  "onMatchHeaders": [],
+  "rewrites": {
+    "beforeFiles": [],
+    "afterFiles": [],
+    "fallback": []
+  },
+  "dynamicRoutes": [
+    {
+      "page": "/ages/[age]",
+      "regex": "^/ages/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPage": "nxtPage"
+      },
+      "namedRegex": "^/ages/(?<nxtPage>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]",
+      "regex": "^/api/birthday/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/photos",
+      "regex": "^/api/birthday/([^/]+?)/photos(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/photos(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/preview",
+      "regex": "^/api/birthday/([^/]+?)/preview(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/preview(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/react",
+      "regex": "^/api/birthday/([^/]+?)/react(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/react(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/reactions",
+      "regex": "^/api/birthday/([^/]+?)/reactions(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/reactions(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/reactions/ticket",
+      "regex": "^/api/birthday/([^/]+?)/reactions/ticket(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/reactions/ticket(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/reactions/[rid]",
+      "regex": "^/api/birthday/([^/]+?)/reactions/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPrid": "nxtPrid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/reactions/(?<nxtPrid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/reactions/[rid]/media",
+      "regex": "^/api/birthday/([^/]+?)/reactions/([^/]+?)/media(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid",
+        "nxtPrid": "nxtPrid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/reactions/(?<nxtPrid>[^/]+?)/media(?:/)?$"
+    },
+    {
+      "page": "/api/birthday/[id]/social",
+      "regex": "^/api/birthday/([^/]+?)/social(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/birthday/(?<nxtPid>[^/]+?)/social(?:/)?$"
+    },
+    {
+      "page": "/api/party/[id]/join",
+      "regex": "^/api/party/([^/]+?)/join(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/party/(?<nxtPid>[^/]+?)/join(?:/)?$"
+    },
+    {
+      "page": "/api/party/[id]/status",
+      "regex": "^/api/party/([^/]+?)/status(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/party/(?<nxtPid>[^/]+?)/status(?:/)?$"
+    },
+    {
+      "page": "/api/songs/audio/[file]",
+      "regex": "^/api/songs/audio/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPfile": "nxtPfile"
+      },
+      "namedRegex": "^/api/songs/audio/(?<nxtPfile>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/songs/[songId]",
+      "regex": "^/api/songs/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPsongId": "nxtPsongId"
+      },
+      "namedRegex": "^/api/songs/(?<nxtPsongId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/songs/[songId]/lyrics",
+      "regex": "^/api/songs/([^/]+?)/lyrics(?:/)?$",
+      "routeKeys": {
+        "nxtPsongId": "nxtPsongId"
+      },
+      "namedRegex": "^/api/songs/(?<nxtPsongId>[^/]+?)/lyrics(?:/)?$"
+    },
+    {
+      "page": "/api/songs/[songId]/publish",
+      "regex": "^/api/songs/([^/]+?)/publish(?:/)?$",
+      "routeKeys": {
+        "nxtPsongId": "nxtPsongId"
+      },
+      "namedRegex": "^/api/songs/(?<nxtPsongId>[^/]+?)/publish(?:/)?$"
+    },
+    {
+      "page": "/api/songs/[songId]/takes",
+      "regex": "^/api/songs/([^/]+?)/takes(?:/)?$",
+      "routeKeys": {
+        "nxtPsongId": "nxtPsongId"
+      },
+      "namedRegex": "^/api/songs/(?<nxtPsongId>[^/]+?)/takes(?:/)?$"
+    },
+    {
+      "page": "/b/[id]",
+      "regex": "^/b/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/b/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/b/[id]/add",
+      "regex": "^/b/([^/]+?)/add(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/b/(?<nxtPid>[^/]+?)/add(?:/)?$"
+    },
+    {
+      "page": "/demo/[plan]",
+      "regex": "^/demo/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPplan": "nxtPplan"
+      },
+      "namedRegex": "^/demo/(?<nxtPplan>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/hi/occasions/[slug]",
+      "regex": "^/hi/occasions/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hi/occasions/(?<nxtPslug>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/hi/occasions/[slug]/opengraph-image",
+      "regex": "^/hi/occasions/([^/]+?)/opengraph\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hi/occasions/(?<nxtPslug>[^/]+?)/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/hi/occasions/[slug]/twitter-image",
+      "regex": "^/hi/occasions/([^/]+?)/twitter\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hi/occasions/(?<nxtPslug>[^/]+?)/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/hi/wishes/[slug]",
+      "regex": "^/hi/wishes/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hi/wishes/(?<nxtPslug>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/hi/wishes/[slug]/opengraph-image",
+      "regex": "^/hi/wishes/([^/]+?)/opengraph\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hi/wishes/(?<nxtPslug>[^/]+?)/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/hi/wishes/[slug]/twitter-image",
+      "regex": "^/hi/wishes/([^/]+?)/twitter\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hi/wishes/(?<nxtPslug>[^/]+?)/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/hinglish/occasions/[slug]",
+      "regex": "^/hinglish/occasions/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hinglish/occasions/(?<nxtPslug>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/hinglish/occasions/[slug]/opengraph-image",
+      "regex": "^/hinglish/occasions/([^/]+?)/opengraph\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hinglish/occasions/(?<nxtPslug>[^/]+?)/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/hinglish/occasions/[slug]/twitter-image",
+      "regex": "^/hinglish/occasions/([^/]+?)/twitter\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hinglish/occasions/(?<nxtPslug>[^/]+?)/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/hinglish/wishes/[slug]",
+      "regex": "^/hinglish/wishes/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hinglish/wishes/(?<nxtPslug>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/hinglish/wishes/[slug]/opengraph-image",
+      "regex": "^/hinglish/wishes/([^/]+?)/opengraph\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hinglish/wishes/(?<nxtPslug>[^/]+?)/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/hinglish/wishes/[slug]/twitter-image",
+      "regex": "^/hinglish/wishes/([^/]+?)/twitter\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/hinglish/wishes/(?<nxtPslug>[^/]+?)/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/occasions/[slug]",
+      "regex": "^/occasions/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/occasions/(?<nxtPslug>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/occasions/[slug]/opengraph-image",
+      "regex": "^/occasions/([^/]+?)/opengraph\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/occasions/(?<nxtPslug>[^/]+?)/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/occasions/[slug]/twitter-image",
+      "regex": "^/occasions/([^/]+?)/twitter\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/occasions/(?<nxtPslug>[^/]+?)/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/songs/studio/[cardId]",
+      "regex": "^/songs/studio/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPcardId": "nxtPcardId"
+      },
+      "namedRegex": "^/songs/studio/(?<nxtPcardId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/wishes/[slug]",
+      "regex": "^/wishes/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/wishes/(?<nxtPslug>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/wishes/[slug]/opengraph-image",
+      "regex": "^/wishes/([^/]+?)/opengraph\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/wishes/(?<nxtPslug>[^/]+?)/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/wishes/[slug]/twitter-image",
+      "regex": "^/wishes/([^/]+?)/twitter\\-image(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/wishes/(?<nxtPslug>[^/]+?)/twitter\\-image(?:/)?$"
+    }
+  ],
+  "staticRoutes": [
+    {
+      "page": "/",
+      "regex": "^/(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/(?:/)?$"
+    },
+    {
+      "page": "/_global-error",
+      "regex": "^/_global\\-error(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_global\\-error(?:/)?$"
+    },
+    {
+      "page": "/_not-found",
+      "regex": "^/_not\\-found(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_not\\-found(?:/)?$"
+    },
+    {
+      "page": "/ages",
+      "regex": "^/ages(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/ages(?:/)?$"
+    },
+    {
+      "page": "/anniversary",
+      "regex": "^/anniversary(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/anniversary(?:/)?$"
+    },
+    {
+      "page": "/anniversary/opengraph-image",
+      "regex": "^/anniversary/opengraph\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/anniversary/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/anniversary/twitter-image",
+      "regex": "^/anniversary/twitter\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/anniversary/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/api/alerts/client-error",
+      "regex": "^/api/alerts/client\\-error(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/alerts/client\\-error(?:/)?$"
+    },
+    {
+      "page": "/api/birthday",
+      "regex": "^/api/birthday(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/birthday(?:/)?$"
+    },
+    {
+      "page": "/api/cron/cleanup",
+      "regex": "^/api/cron/cleanup(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/cleanup(?:/)?$"
+    },
+    {
+      "page": "/api/cron/delivery",
+      "regex": "^/api/cron/delivery(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/delivery(?:/)?$"
+    },
+    {
+      "page": "/api/cron/recovery",
+      "regex": "^/api/cron/recovery(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/recovery(?:/)?$"
+    },
+    {
+      "page": "/api/cron/reminders",
+      "regex": "^/api/cron/reminders(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/reminders(?:/)?$"
+    },
+    {
+      "page": "/api/cron/songs",
+      "regex": "^/api/cron/songs(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/songs(?:/)?$"
+    },
+    {
+      "page": "/api/delivery",
+      "regex": "^/api/delivery(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/delivery(?:/)?$"
+    },
+    {
+      "page": "/api/group-wishes",
+      "regex": "^/api/group\\-wishes(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/group\\-wishes(?:/)?$"
+    },
+    {
+      "page": "/api/og",
+      "regex": "^/api/og(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/og(?:/)?$"
+    },
+    {
+      "page": "/api/pass/redeem",
+      "regex": "^/api/pass/redeem(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pass/redeem(?:/)?$"
+    },
+    {
+      "page": "/api/pass/status",
+      "regex": "^/api/pass/status(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pass/status(?:/)?$"
+    },
+    {
+      "page": "/api/premium/failure",
+      "regex": "^/api/premium/failure(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/premium/failure(?:/)?$"
+    },
+    {
+      "page": "/api/premium/order",
+      "regex": "^/api/premium/order(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/premium/order(?:/)?$"
+    },
+    {
+      "page": "/api/premium/order/resume",
+      "regex": "^/api/premium/order/resume(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/premium/order/resume(?:/)?$"
+    },
+    {
+      "page": "/api/premium/order/status",
+      "regex": "^/api/premium/order/status(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/premium/order/status(?:/)?$"
+    },
+    {
+      "page": "/api/premium/verify",
+      "regex": "^/api/premium/verify(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/premium/verify(?:/)?$"
+    },
+    {
+      "page": "/api/premium/webhook",
+      "regex": "^/api/premium/webhook(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/premium/webhook(?:/)?$"
+    },
+    {
+      "page": "/api/public-stats",
+      "regex": "^/api/public\\-stats(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/public\\-stats(?:/)?$"
+    },
+    {
+      "page": "/api/songs",
+      "regex": "^/api/songs(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/songs(?:/)?$"
+    },
+    {
+      "page": "/api/songs/run",
+      "regex": "^/api/songs/run(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/songs/run(?:/)?$"
+    },
+    {
+      "page": "/api/stats",
+      "regex": "^/api/stats(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/stats(?:/)?$"
+    },
+    {
+      "page": "/api/support/track",
+      "regex": "^/api/support/track(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/support/track(?:/)?$"
+    },
+    {
+      "page": "/api/teams/lead",
+      "regex": "^/api/teams/lead(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/teams/lead(?:/)?$"
+    },
+    {
+      "page": "/api/upload",
+      "regex": "^/api/upload(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload(?:/)?$"
+    },
+    {
+      "page": "/contact",
+      "regex": "^/contact(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/contact(?:/)?$"
+    },
+    {
+      "page": "/dev-kit",
+      "regex": "^/dev\\-kit(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dev\\-kit(?:/)?$"
+    },
+    {
+      "page": "/favicon.ico",
+      "regex": "^/favicon\\.ico(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/favicon\\.ico(?:/)?$"
+    },
+    {
+      "page": "/hi",
+      "regex": "^/hi(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/hi(?:/)?$"
+    },
+    {
+      "page": "/hi/opengraph-image",
+      "regex": "^/hi/opengraph\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/hi/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/hi/twitter-image",
+      "regex": "^/hi/twitter\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/hi/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/hinglish",
+      "regex": "^/hinglish(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/hinglish(?:/)?$"
+    },
+    {
+      "page": "/hinglish/opengraph-image",
+      "regex": "^/hinglish/opengraph\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/hinglish/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/hinglish/twitter-image",
+      "regex": "^/hinglish/twitter\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/hinglish/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/llms-full.txt",
+      "regex": "^/llms\\-full\\.txt(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/llms\\-full\\.txt(?:/)?$"
+    },
+    {
+      "page": "/llms.txt",
+      "regex": "^/llms\\.txt(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/llms\\.txt(?:/)?$"
+    },
+    {
+      "page": "/occasions",
+      "regex": "^/occasions(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/occasions(?:/)?$"
+    },
+    {
+      "page": "/occasions/opengraph-image",
+      "regex": "^/occasions/opengraph\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/occasions/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/occasions/twitter-image",
+      "regex": "^/occasions/twitter\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/occasions/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/pass",
+      "regex": "^/pass(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/pass(?:/)?$"
+    },
+    {
+      "page": "/premium",
+      "regex": "^/premium(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/premium(?:/)?$"
+    },
+    {
+      "page": "/premium/opengraph-image.jpg",
+      "regex": "^/premium/opengraph\\-image\\.jpg(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/premium/opengraph\\-image\\.jpg(?:/)?$"
+    },
+    {
+      "page": "/premium/twitter-image.jpg",
+      "regex": "^/premium/twitter\\-image\\.jpg(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/premium/twitter\\-image\\.jpg(?:/)?$"
+    },
+    {
+      "page": "/privacy",
+      "regex": "^/privacy(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/privacy(?:/)?$"
+    },
+    {
+      "page": "/refund-policy",
+      "regex": "^/refund\\-policy(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/refund\\-policy(?:/)?$"
+    },
+    {
+      "page": "/robots.txt",
+      "regex": "^/robots\\.txt(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/robots\\.txt(?:/)?$"
+    },
+    {
+      "page": "/sitemap.xml",
+      "regex": "^/sitemap\\.xml(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/sitemap\\.xml(?:/)?$"
+    },
+    {
+      "page": "/songs",
+      "regex": "^/songs(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/songs(?:/)?$"
+    },
+    {
+      "page": "/teams",
+      "regex": "^/teams(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/teams(?:/)?$"
+    },
+    {
+      "page": "/terms",
+      "regex": "^/terms(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/terms(?:/)?$"
+    },
+    {
+      "page": "/tools/age-calculator",
+      "regex": "^/tools/age\\-calculator(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/tools/age\\-calculator(?:/)?$"
+    },
+    {
+      "page": "/tools/age-calculator/opengraph-image",
+      "regex": "^/tools/age\\-calculator/opengraph\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/tools/age\\-calculator/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/tools/age-calculator/twitter-image",
+      "regex": "^/tools/age\\-calculator/twitter\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/tools/age\\-calculator/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/tools/birthday-countdown",
+      "regex": "^/tools/birthday\\-countdown(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/tools/birthday\\-countdown(?:/)?$"
+    },
+    {
+      "page": "/tools/birthday-countdown/opengraph-image",
+      "regex": "^/tools/birthday\\-countdown/opengraph\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/tools/birthday\\-countdown/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/tools/birthday-countdown/twitter-image",
+      "regex": "^/tools/birthday\\-countdown/twitter\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/tools/birthday\\-countdown/twitter\\-image(?:/)?$"
+    },
+    {
+      "page": "/unsubscribe",
+      "regex": "^/unsubscribe(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/unsubscribe(?:/)?$"
+    },
+    {
+      "page": "/wishes",
+      "regex": "^/wishes(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/wishes(?:/)?$"
+    },
+    {
+      "page": "/wishes/opengraph-image",
+      "regex": "^/wishes/opengraph\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/wishes/opengraph\\-image(?:/)?$"
+    },
+    {
+      "page": "/wishes/picker.json",
+      "regex": "^/wishes/picker\\.json(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/wishes/picker\\.json(?:/)?$"
+    },
+    {
+      "page": "/wishes/twitter-image",
+      "regex": "^/wishes/twitter\\-image(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/wishes/twitter\\-image(?:/)?$"
+    }
+  ],
+  "dataRoutes": [],
+  "rsc": {
+    "header": "rsc",
+    "varyHeader": "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    "prefetchHeader": "next-router-prefetch",
+    "didPostponeHeader": "x-nextjs-postponed",
+    "contentTypeHeader": "text/x-component",
+    "suffix": ".rsc",
+    "prefetchSegmentHeader": "next-router-segment-prefetch",
+    "prefetchSegmentSuffix": ".segment.rsc",
+    "prefetchSegmentDirSuffix": ".segments",
+    "clientParamParsing": false,
+    "dynamicRSCPrerender": false
+  },
+  "rewriteHeaders": {
+    "pathHeader": "x-nextjs-rewritten-path",
+    "queryHeader": "x-nextjs-rewritten-query"
+  }
+}

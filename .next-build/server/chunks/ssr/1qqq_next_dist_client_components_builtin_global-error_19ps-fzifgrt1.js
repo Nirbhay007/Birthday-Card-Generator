@@ -1,0 +1,3 @@
+module.exports=[13661,(a,b,c)=>{let{createClientModuleProxy:d}=a.r(60013);a.n(d("[project]/node_modules/.pnpm/next@16.4.6_@babel+core@7.29.7_@opentelemetry+api@1.10.0_@playwright+test@1.64.1_react-_20dc30d0cf5236df33ff51e7ed087b42/node_modules/next/dist/client/components/builtin/global-error.js"))},26832,a=>{"use strict";var b=a.i(13661);a.n(b)},60422,function(a){a.n(a.i(26832))}];
+
+//# sourceMappingURL=1qqq_next_dist_client_components_builtin_global-error_19ps-fzifgrt1.js.map

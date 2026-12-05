@@ -23,8 +23,10 @@
       "service": "birthday-generator"
     }
   ],
-  // Durable Objects: the OpenNext ISR revalidation queue, and the sharded
-  // tag cache that makes revalidatePath() work (open-next.config.ts).
+  // Durable Objects: the OpenNext ISR revalidation queue, the sharded tag
+  // cache that makes revalidatePath() work (open-next.config.ts), and one
+  // PartyRoom per card for the live party (party/PartyRoom.js, exported by
+  // worker.js; the migration creates the class on deploy).
   "durable_objects": {
     "bindings": [
       {
@@ -34,6 +36,10 @@
       {
         "name": "NEXT_TAG_CACHE_DO_SHARDED",
         "class_name": "DOShardedTagCache"
+      },
+      {
+        "name": "PARTY_ROOM",
+        "class_name": "PartyRoom"
       }
     ]
   },
@@ -48,6 +54,12 @@
       "tag": "v2",
       "new_sqlite_classes": [
         "DOShardedTagCache"
+      ]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": [
+        "PartyRoom"
       ]
     }
   ],
@@ -70,7 +82,8 @@
       "localConnectionString": "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
     }
   ],
-  // R2 buckets — card media assets and OpenNext Incremental Cache
+  // R2 buckets — card media assets, OpenNext Incremental Cache, and reaction
+  // clips (private: no public URL, read only through the REACTIONS binding)
   "r2_buckets": [
     {
       "binding": "BIRTHDAY_ASSETS",
@@ -79,8 +92,33 @@
     {
       "binding": "NEXT_INC_CACHE_R2_BUCKET",
       "bucket_name": "birthday-generator-cache"
+    },
+    {
+      "binding": "REACTIONS",
+      "bucket_name": "birthday-reactions"
     }
   ],
+  // Song renders outlive a request (30 s) but not a queue consumer: worker.js
+  // queue() calls /api/songs/run once per message. One render per message, two
+  // at a time (the music provider's concurrency limit), then the dead-letter queue.
+  "queues": {
+    "producers": [
+      { "queue": "bgen-songs", "binding": "SONG_QUEUE" }
+    ],
+    "consumers": [
+      {
+        "queue": "bgen-songs",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 3,
+        "max_concurrency": 2,
+        "dead_letter_queue": "bgen-songs-dlq"
+      }
+    ]
+  },
+  // Workers AI: only used by the optional song-provider fallback
+  // (SONG_FALLBACK_PROVIDER=minimax).
+  "ai": { "binding": "AI" },
   // Workers Rate Limiting (src/lib/rateLimit.js). Counters are per binding,
   // per key and per Cloudflare location. Bindings are not inherited by
   // env.dev, which declares its own namespaces below.
@@ -89,7 +127,8 @@
     { "name": "RL_WRITE", "namespace_id": "2002", "simple": { "limit": 30, "period": 60 } },
     { "name": "RL_UPLOAD", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
     { "name": "RL_ORDER", "namespace_id": "2004", "simple": { "limit": 12, "period": 60 } },
-    { "name": "RL_PUBLIC", "namespace_id": "2005", "simple": { "limit": 120, "period": 60 } }
+    { "name": "RL_PUBLIC", "namespace_id": "2005", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RL_SONG", "namespace_id": "2006", "simple": { "limit": 6, "period": 60 } }
   ],
   // The deployed version's id namespaces worker.js's edge cache keys, so
   // cached HTML never outlives the build whose JS chunks it points at.
@@ -144,6 +183,10 @@
           {
             "name": "NEXT_TAG_CACHE_DO_SHARDED",
             "class_name": "DOShardedTagCache"
+          },
+          {
+            "name": "PARTY_ROOM",
+            "class_name": "PartyRoom"
           }
         ]
       },
@@ -158,6 +201,12 @@
           "tag": "v2",
           "new_sqlite_classes": [
             "DOShardedTagCache"
+          ]
+        },
+        {
+          "tag": "v3",
+          "new_sqlite_classes": [
+            "PartyRoom"
           ]
         }
       ],
@@ -176,14 +225,35 @@
         {
           "binding": "NEXT_INC_CACHE_R2_BUCKET",
           "bucket_name": "birthday-generator-cache"
+        },
+        {
+          "binding": "REACTIONS",
+          "bucket_name": "birthday-reactions-dev"
         }
       ],
+      "queues": {
+        "producers": [
+          { "queue": "bgen-songs-dev", "binding": "SONG_QUEUE" }
+        ],
+        "consumers": [
+          {
+            "queue": "bgen-songs-dev",
+            "max_batch_size": 1,
+            "max_batch_timeout": 1,
+            "max_retries": 3,
+            "max_concurrency": 2,
+            "dead_letter_queue": "bgen-songs-dev-dlq"
+          }
+        ]
+      },
+      "ai": { "binding": "AI" },
       "ratelimits": [
         { "name": "RL_CREATE", "namespace_id": "3001", "simple": { "limit": 10, "period": 60 } },
         { "name": "RL_WRITE", "namespace_id": "3002", "simple": { "limit": 30, "period": 60 } },
         { "name": "RL_UPLOAD", "namespace_id": "3003", "simple": { "limit": 30, "period": 60 } },
         { "name": "RL_ORDER", "namespace_id": "3004", "simple": { "limit": 12, "period": 60 } },
-        { "name": "RL_PUBLIC", "namespace_id": "3005", "simple": { "limit": 120, "period": 60 } }
+        { "name": "RL_PUBLIC", "namespace_id": "3005", "simple": { "limit": 120, "period": 60 } },
+        { "name": "RL_SONG", "namespace_id": "3006", "simple": { "limit": 6, "period": 60 } }
       ],
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {

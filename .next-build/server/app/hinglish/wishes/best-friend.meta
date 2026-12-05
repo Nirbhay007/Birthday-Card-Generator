@@ -1,0 +1,44 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/hinglish/layout,_N_T_/hinglish/wishes/layout,_N_T_/hinglish/wishes/[slug]/layout,_N_T_/hinglish/wishes/[slug]/page,_N_T_/hinglish/wishes/best-friend"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/hinglish/wishes/$d$slug/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 160,
+                    "slots": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/c2c51886e120f9cf239e921d1498cb5fc015efe8cbadf516a74476c38491bee4/$/hinglish/wishes/best-friend",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/hinglish/wishes/[slug]/page"
+    },
+    "isFallback": false
+  }
+}

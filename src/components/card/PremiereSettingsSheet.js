@@ -3,6 +3,8 @@
 import dynamic from 'next/dynamic';
 import Sheet from '@/components/ui/Sheet';
 import FlameSpinner from '@/components/ui/FlameSpinner';
+import SocialSettings from '@/components/social/owner/SocialSettings';
+import { PARTY_LIVE, REACTIONS_LIVE } from '@/lib/features';
 
 const PremiereSetup = dynamic(() => import('@/components/upsell/PremiereSetup'), {
     ssr: false,
@@ -15,9 +17,14 @@ const PremiereSetup = dynamic(() => import('@/components/upsell/PremiereSetup'),
 
 /**
  * PremiereSettingsSheet({ open, onClose, page, initial, onSaved })
- * Owner-only (Premiere / Group cards): midnight reveal, voice note and secret
- * gift, edited in place with WP5's PremiereSetup.
- * onSaved({ field, value }) lets the card update without a reload.
+ * Owner-only (Premiere / Group cards): midnight reveal, voice note, secret
+ * gift and the night sky they were born under, edited in place with
+ * PremiereSetup, then the reaction and live-party switches (SocialSettings,
+ * only while one of those features is live; with both off it is not mounted, so
+ * it never calls a route that would not answer).
+ * `initial` is { voiceUrl, revealAt, secretGift, born, age }.
+ * onSaved({ field, value }) lets the card update without a reload; PremiereSetup
+ * reports voiceUrl / revealAt / secretGift / born, SocialSettings 'social'.
  */
 export default function PremiereSettingsSheet({ open, onClose, page, initial, onSaved }) {
     return (
@@ -39,6 +46,9 @@ export default function PremiereSettingsSheet({ open, onClose, page, initial, on
                         tone="velvet"
                         embedded
                     />
+                    {REACTIONS_LIVE || PARTY_LIVE ? (
+                        <SocialSettings page={page} onSaved={onSaved} tone="velvet" className="mt-6" />
+                    ) : null}
                 </div>
             </div>
         </Sheet>

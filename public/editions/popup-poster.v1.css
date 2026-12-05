@@ -1,0 +1,48 @@
+/* Pop-up card poster (v1). Served immutable from /editions/: change the content
+   only by shipping popup-poster.v2.css and bumping the link in posters.js.
+   It is the server-rendered gate, the loading frame, the reduced-motion frame
+   and the cover of the live card (popup/PopupCard.js swings it open).
+   Cream cardstock, fixed ink (AA on every look); the look supplies the bunting
+   (--confetti-*), the age badge (--accent-color) and the heading font.
+   Reads --ed-tx / --ed-ty (the light, -1..1), --ed-card-h (card height). */
+.ed-poster--popup{
+  --pu-h:var(--ed-card-h,min(42dvh,22rem));--tx:var(--ed-tx,0);--ty:var(--ed-ty,0);
+  position:relative;display:block;isolation:isolate;overflow:hidden;
+  width:calc(var(--pu-h)*.8);height:var(--pu-h);border-radius:calc(var(--pu-h)*.035);
+  background:linear-gradient(90deg,rgba(60,40,15,.2),rgba(60,40,15,0) 7%),radial-gradient(120% 80% at 20% 0,#fffaf0,#f6ead2 70%);
+  box-shadow:calc(var(--tx)*-8px) calc(14px - var(--ty)*4px) 28px -10px rgba(0,0,0,.5);
+  outline:1.5px dashed rgba(120,84,40,.4);outline-offset:calc(var(--pu-h)*-.03);
+  color:#3b2a1a;text-align:center;font-family:var(--font-body,inherit)
+}
+[data-theme=retro] .ed-poster--popup{--wide:.62}
+[data-theme=newyear] .ed-poster--popup{--wide:.82}
+.ed-poster--popup .ed-poster-art{
+  position:absolute;left:0;right:0;top:0;height:13%;
+  background:linear-gradient(90deg,var(--confetti-1,#e6495e) 14.3%,var(--confetti-2,#f2a93b) 0 28.6%,var(--confetti-3,#4fb3a5) 0 42.9%,var(--confetti-4,#fff) 0 57.2%,var(--confetti-5,#7c5cd6) 0 71.5%,var(--confetti-1,#e6495e) 0 85.8%,var(--confetti-2,#f2a93b) 0);
+  -webkit-mask:conic-gradient(from -21deg at 50% 100%,#000 42deg,transparent 0) 0 0/calc(100%/7) 100%;
+  mask:conic-gradient(from -21deg at 50% 100%,#000 42deg,transparent 0) 0 0/calc(100%/7) 100%
+}
+.ed-poster--popup::before,.ed-poster--popup::after,.ed-poster--popup .ed-poster-name,.ed-poster--popup .ed-poster-meta{position:absolute;left:0;right:0;z-index:1}
+.ed-poster--popup::before{
+  content:"Happy Birthday";top:19%;font-size:max(9px,calc(var(--pu-h)*.04));font-weight:700;
+  letter-spacing:.24em;text-transform:uppercase;color:#7a4f22
+}
+.ed-poster--popup .ed-poster-name{
+  top:27%;height:31%;margin:0 auto;max-width:86%;overflow:hidden;display:grid;place-items:center;
+  font-family:var(--font-heading);font-weight:700;line-height:1.1;text-wrap:balance;overflow-wrap:anywhere;
+  font-size:max(14px,calc(var(--pu-h)*.14*var(--wide,1)*min(1,6/var(--ed-chars,6))));
+  text-shadow:calc(var(--tx)*-1px) calc(1px - var(--ty)*1px) 0 rgba(255,255,255,.9),calc(var(--tx)*1px) calc(var(--ty)*-1px - 1px) 0 rgba(60,40,15,.22)
+}
+.ed-poster--popup::after{
+  content:attr(data-big);left:50%;right:auto;top:62%;display:grid;place-items:center;
+  width:calc(var(--pu-h)*.17);height:calc(var(--pu-h)*.17);margin-left:calc(var(--pu-h)*-.085);border-radius:50%;
+  background:var(--accent-color,#d4af37);color:var(--on-accent,#1c1917);
+  box-shadow:0 0 0 calc(var(--pu-h)*.012) #fffaf0,0 0 0 calc(var(--pu-h)*.02) var(--accent-color,#d4af37);
+  font-family:var(--font-heading);font-weight:800;line-height:1;
+  font-size:calc(var(--pu-h)*.072*var(--wide,1)*min(1,2/var(--ed-big,2)))
+}
+.ed-poster--popup .ed-poster-meta{
+  bottom:6%;margin:0 auto;max-width:82%;max-height:2.6em;overflow:hidden;font-size:max(9px,calc(var(--pu-h)*.03));
+  line-height:1.3;letter-spacing:.03em;text-wrap:balance;color:#6b5338
+}
+.ed-poster--popup[data-kicker]::before{content:attr(data-kicker)}

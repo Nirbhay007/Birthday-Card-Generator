@@ -2,10 +2,11 @@
 
 import { useId, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { CalendarClock, Check, Gift, Mic, Moon } from 'lucide-react';
+import { CalendarClock, Check, Gift, Mic, Moon, MoonStar } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import VoiceRecorder from '@/components/ui/VoiceRecorder';
 import { toast } from '@/components/ui/toast';
+import NightSkyStep from '@/components/scenes/birth/NightSkyStep';
 import { COUNTS } from '@/lib/pricing';
 import { uploadFile } from '@/lib/upload';
 import { track } from '@/lib/track';
@@ -101,7 +102,7 @@ function StepBadge({ n, done, tone }) {
     );
 }
 
-function StepHead({ n, done, tone, icon: Icon, title, children }) {
+export function StepHead({ n, done, tone, icon: Icon, title, children }) {
     const t = TONES[tone] || TONES.velvet;
     return (
         <div className="flex items-start gap-3">
@@ -119,15 +120,18 @@ function StepHead({ n, done, tone, icon: Icon, title, children }) {
 }
 
 /**
- * PremiereSetup({ pageId, birthdayDate, initial: { voiceUrl, revealAt, secretGift }, onSaved, tone = 'velvet'|'paper' })
+ * PremiereSetup({ pageId, birthdayDate, initial: { voiceUrl, revealAt, secretGift, born, age }, onSaved, tone = 'velvet'|'paper' })
  *
- * The three Premiere touches, each saved on its own via PATCH /api/birthday/{id}
+ * The four Premiere touches, each saved on its own via PATCH /api/birthday/{id}
  * (edit token from localStorage bgen_edit_token_<id>):
  *   (a) Midnight reveal: revealAt = local midnight of their birthday, ISO.
  *   (b) Voice note: VoiceRecorder → uploadFile(kind 'voice') → voiceUrl.
  *   (c) Secret gift: up to 140 characters, scratched to reveal after the candles.
+ *   (d) The sky they were born under: `born` (client Born) saved by NightSkyStep;
+ *       `age` is the age they turn, used only to suggest the birth year.
  * Toast + check-draw on each save; tracks premiere_setup_saved.
- * Exported for WP6's PremiereSettingsSheet. onSaved({ field, value }).
+ * Exported for WP6's PremiereSettingsSheet. onSaved({ field, value }); for the
+ * birth details field is 'born' and value the stored client Born (null: removed).
  * `embedded`: inside a host that already has its own title (the card's
  * Premiere settings sheet): no card shell and no second header.
  */
@@ -142,7 +146,7 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
     const [revealOn, setRevealOn] = useState(!!init.revealAt);
     const [voice, setVoice] = useState(init.voiceUrl ? { url: init.voiceUrl, remote: true, mimeType: '', durationMs: 0 } : null);
     const [gift, setGift] = useState(init.secretGift || '');
-    const [done, setDone] = useState({ reveal: !!init.revealAt, voice: !!init.voiceUrl, gift: !!init.secretGift });
+    const [done, setDone] = useState({ reveal: !!init.revealAt, voice: !!init.voiceUrl, gift: !!init.secretGift, born: !!init.born });
     const [busy, setBusy] = useState({ reveal: false, voice: false, gift: false });
     const [savedGift, setSavedGift] = useState(init.secretGift || '');
     const removeIntent = useRef(false);
@@ -151,14 +155,15 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
     // Owner data often arrives after mount: adopt it while the creator has not
     // touched the field yet ("adjust state on prop change", no effect).
     const [seen, setSeen] = useState(init);
-    if (initial && initial !== seen && (initial.voiceUrl !== seen?.voiceUrl || initial.revealAt !== seen?.revealAt || initial.secretGift !== seen?.secretGift)) {
+    if (initial && initial !== seen && (initial.voiceUrl !== seen?.voiceUrl || initial.revealAt !== seen?.revealAt || initial.secretGift !== seen?.secretGift || initial.born?.on !== seen?.born?.on)) {
         setSeen(initial);
         if (initial.revealAt && !done.reveal) { setRevealOn(true); setDone((d) => ({ ...d, reveal: true })); }
         if (initial.voiceUrl && !voice) { setVoice({ url: initial.voiceUrl, remote: true, mimeType: '', durationMs: 0 }); setDone((d) => ({ ...d, voice: true })); }
         if (initial.secretGift && !gift) { setGift(initial.secretGift); setSavedGift(initial.secretGift); setDone((d) => ({ ...d, gift: true })); }
+        if (initial.born && !done.born) setDone((d) => ({ ...d, born: true }));
     }
 
-    const DONE_KEY = { revealAt: 'reveal', voiceUrl: 'voice', secretGift: 'gift' };
+    const DONE_KEY = { revealAt: 'reveal', voiceUrl: 'voice', secretGift: 'gift', born: 'born' };
     const saved = (field, value, message) => {
         setDone((d) => ({ ...d, [DONE_KEY[field]]: value != null && value !== '' }));
         track('premiere_setup_saved', { path: planPath('premiere') });
@@ -269,7 +274,7 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
     };
 
     const fieldClass = cn('w-full rounded-xl border px-4 text-base focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2', t.field);
-    const items = [done.reveal, done.voice, done.gift].filter(Boolean).length;
+    const items = [done.reveal, done.voice, done.gift, done.born].filter(Boolean).length;
 
     return (
         <section
@@ -278,14 +283,14 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
             className={cn(!embedded && cn('p-4 sm:p-5', t.shell), className)}
         >
             {embedded ? (
-                <p className={cn('text-sm font-semibold tabular-nums', t.sub)} aria-live="polite">{items} of 3 set · each saves on its own</p>
+                <p className={cn('text-sm font-semibold tabular-nums', t.sub)} aria-live="polite">{items} of 4 set · each saves on its own</p>
             ) : (
                 <div className="flex items-start justify-between gap-3">
                     <div>
                         <h3 id={titleId} className="font-display text-xl font-bold leading-tight tracking-[-0.02em]">Make it a midnight surprise</h3>
                         <p className={cn('mt-1 text-sm leading-snug', t.sub)}>Each touch saves on its own. Change them any time.</p>
                     </div>
-                    <p className={cn('shrink-0 pt-1 text-sm font-semibold tabular-nums', t.sub)} aria-live="polite">{items}/3</p>
+                    <p className={cn('shrink-0 pt-1 text-sm font-semibold tabular-nums', t.sub)} aria-live="polite">{items}/4</p>
                 </div>
             )}
 
@@ -341,7 +346,7 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
                     {busy.voice ? <p className={cn('mt-2 flex items-center gap-2 text-sm', t.sub)} role="status">Saving your voice note…</p> : null}
                 </li>
 
-                <li className="py-4">
+                <li className={cn('border-b py-4', t.rule)}>
                     <StepHead n={3} done={done.gift} tone={tone} icon={Gift} title="Secret gift">
                         They scratch it to reveal after the candles.
                     </StepHead>
@@ -371,6 +376,20 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
                     <p className={cn('mt-1.5 text-right text-xs tabular-nums', t.sub)} aria-live="polite">
                         {gift.length}/{COUNTS.secretGiftChars}
                     </p>
+                </li>
+
+                <li className="py-4">
+                    <StepHead n={4} done={done.born} tone={tone} icon={MoonStar} title="The sky they were born under">
+                        The real night sky from the day they were born, with their name in stars after the candles.
+                    </StepHead>
+                    <NightSkyStep
+                        pageId={pageId}
+                        initial={init.born || null}
+                        age={init.age ?? null}
+                        birthdayDate={birthdayDate}
+                        tone={tone}
+                        onSaved={(value) => saved('born', value, null)}
+                    />
                 </li>
             </ol>
 

@@ -91,7 +91,7 @@ test.describe('dress rehearsal', () => {
 });
 
 test.describe('owner dock', () => {
-  test('a free owner gets the Preview menu with the rehearsal and Try looks @mobile', async ({ page, cards }) => {
+  test('a free owner gets the Preview menu with the rehearsal and Try openings, looks and songs @mobile', async ({ page, cards }) => {
     const card = await cards.create();
     const name = card.payload.recipientName;
     await asOwner(page, card);
@@ -104,11 +104,14 @@ test.describe('owner dock', () => {
     const menu = page.getByRole('menu', { name: 'Preview options' });
     await expect(menu).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: new RegExp(`Preview it as ${name} will see it`) })).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: /Try looks and songs/ })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /Try openings, looks and songs/ })).toBeVisible();
 
-    await menu.getByRole('menuitem', { name: /Try looks and songs/ }).click();
-    const tray = page.getByRole('region', { name: new RegExp(`Try looks and songs on ${name}`) });
+    await menu.getByRole('menuitem', { name: /Try openings, looks and songs/ }).click();
+    const tray = page.getByRole('region', { name: new RegExp(`Try openings, looks and songs on ${name}`) });
     await expect(tray).toBeVisible();
+    // The tray opens on the Openings tab; looks and songs are one tab away.
+    await expect(tray.getByRole('tab', { name: 'Openings' })).toHaveAttribute('aria-selected', 'true');
+    await tray.getByRole('tab', { name: 'Looks' }).click();
     // Nothing is saved until "Keep": picking a look alone changes no data.
     await tray.getByRole('button', { name: /Royal/ }).first().click().catch(() => {});
     const row = await cards.get(card.id);

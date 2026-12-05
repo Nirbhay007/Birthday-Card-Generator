@@ -10,7 +10,7 @@ import Button from '@/components/ui/Button';
 import FlameSpinner from '@/components/ui/FlameSpinner';
 import { Price } from '@/components/ui/Price';
 import CardPreview from '@/components/card-preview/CardPreview';
-import { getPlan, FREE_TRACKS } from '@/lib/entitlements';
+import { getPlan, EDITION_PLAN, FREE_TRACKS, isFreeLook } from '@/lib/entitlements';
 import { PLAN_IDS, PLAN_RANK, PLAN_TO_TIER, PLANS, PREMIERE_ENABLED, TIER_TO_PLAN, TRUST, explainRecommendation, formatMoney, higherPlan, planCopy } from '@/lib/pricing';
 import { getPlanIntent } from '@/lib/prefill';
 import { loadBuyerContact } from '@/lib/payments';
@@ -25,6 +25,7 @@ import PlanPicker, { CheckoutStatus } from './upsell/PlanPicker';
 import ReminderToggle from './upsell/ReminderToggle';
 import ActivationCelebration from './upsell/ActivationCelebration';
 import { useCardCheckout, fetchOwnerCard, planPath, readEditToken, trackOnce } from './upsell/useCardCheckout';
+import { SITE_URL } from '@/lib/site';
 
 const PremiereSetup = dynamic(() => import('./upsell/PremiereSetup'), {
     ssr: false,
@@ -35,7 +36,7 @@ const PremiereSetup = dynamic(() => import('./upsell/PremiereSetup'), {
     ),
 });
 
-const FALLBACK_ORIGIN = 'https://birthday.nirbhay.online';
+const FALLBACK_ORIGIN = SITE_URL;
 
 /** Full document navigation (never a client transition): the paid card must be a fresh server render. */
 function hardNavigate(path) {
@@ -94,6 +95,8 @@ function normalizeCard(card) {
         birthdayDate: card.birthdayDate ? String(card.birthdayDate).slice(0, 10) : null,
         theme: card.theme || 'fun',
         music: card.music || 'classic',
+        // A festival card's own look is free on it (isFreeLook).
+        occasion: card.occasion || null,
         originalTheme: card.originalTheme || card.theme || 'fun',
         originalMusic: card.originalMusic || card.music || 'classic',
         plan,
@@ -104,8 +107,15 @@ function normalizeCard(card) {
             voice: !!card.saved?.voice,
             reveal: !!card.saved?.reveal,
             secretGift: !!card.saved?.secretGift,
+            // 'vip' | 'premiere' when the saved opening needs that plan (feeds the recommendation).
+            editionPlan: card.saved?.editionPlan === 'vip' || card.saved?.editionPlan === 'premiere' ? card.saved.editionPlan : null,
         },
     };
+}
+
+/** A look that is a VIP pick on this card: not free, and not the card's own festival look. */
+function vipLookOf(card) {
+    return isFreeLook(card.originalTheme, card.occasion) ? null : pickedVipLook(card.originalTheme);
 }
 
 /* ── Honest, computed-from-the-card copy ─────────────────────────────────── */
@@ -131,7 +141,7 @@ function birthdayChip(dateStr, now) {
 
 /** "Your Royal Gold look, Rock & Roll Birthday and 5 more photos are saved on {name}'s card. One tap switches them on." */
 function vipLossLine(card) {
-    const look = pickedVipLook(card.originalTheme);
+    const look = vipLookOf(card);
     const song = card.originalMusic && !FREE_TRACKS.includes(card.originalMusic) && card.originalMusic !== 'custom'
         ? getTrackName(card.originalMusic)
         : null;
@@ -266,11 +276,15 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
         () => ({ ...card, photos: card.photos.length ? card.photos : (ownerPhotos || []) }),
         [card, ownerPhotos],
     );
-    const saved = useMemo(() => ({
-        voice: card.saved.voice || !!owner?.voiceUrl,
-        reveal: card.saved.reveal || !!owner?.revealAt,
-        secretGift: card.saved.secretGift || !!owner?.secretGift,
-    }), [card.saved, owner]);
+    const saved = useMemo(() => {
+        const ownerOpeningPlan = EDITION_PLAN[owner?.edition];
+        return {
+            voice: card.saved.voice || !!owner?.voiceUrl,
+            reveal: card.saved.reveal || !!owner?.revealAt,
+            secretGift: card.saved.secretGift || !!owner?.secretGift,
+            editionPlan: card.saved.editionPlan || (ownerOpeningPlan === 'vip' || ownerOpeningPlan === 'premiere' ? ownerOpeningPlan : null),
+        };
+    }, [card.saved, owner]);
 
     const checkout = useCardCheckout({
         cardId: card.id,
@@ -298,6 +312,9 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
                 voiceUrl: data.owner?.voiceUrl || null,
                 revealAt: data.owner?.revealAt || null,
                 secretGift: data.owner?.secretGift || null,
+                // The saved birth details and opening (additive; absent on an older server).
+                born: data.owner?.born || null,
+                edition: typeof data.owner?.edition === 'string' ? data.owner.edition : null,
                 // { email, phone } when a yearly reminder is already on (additive; may be absent).
                 reminder: reminder && typeof reminder.email === 'string' && reminder.email ? reminder : null,
                 photos: data.photos.map(photoUrl).filter(Boolean),
@@ -365,7 +382,7 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
         intent: getPlanIntent(),
         saved,
         lockedPhotosCount: card.lockedPhotosCount,
-        pickedVipTheme: !!pickedVipLook(card.originalTheme),
+        pickedVipTheme: !!vipLookOf(card),
         pickedVipTrack: !!card.originalMusic && !FREE_TRACKS.includes(card.originalMusic),
         currentPlan: plan,
         // Today's or a past birthday: VIP is recommended and no midnight is promised.
@@ -380,6 +397,9 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
 
     const name = card.recipientName;
     const canUpgrade = plan !== 'group';
+    // 'See it open:' chips on the VIP and Premiere cards: the same rehearsal, on that opening.
+    // It needs only a card below Premiere (the plan cards shown are above it by definition).
+    const canPreviewOpenings = !!onRehearse && PLAN_RANK[plan] < PLAN_RANK.premiere;
     const chip = birthdayChip(card.birthdayDate, now);
     const vipLine = free ? vipLossLine(card) : null;
     const premLine = PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere ? premiereLossLine(saved, midnight) : null;
@@ -423,7 +443,13 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
                         <PremiereSetup
                             pageId={card.id}
                             birthdayDate={card.birthdayDate}
-                            initial={{ voiceUrl: owner?.voiceUrl || null, revealAt: owner?.revealAt || null, secretGift: owner?.secretGift || null }}
+                            initial={{
+                                voiceUrl: owner?.voiceUrl || null,
+                                revealAt: owner?.revealAt || null,
+                                secretGift: owner?.secretGift || null,
+                                born: owner?.born || null,
+                                age: card?.age ?? null,
+                            }}
                         />
                     ) : null}
                     {(sp === 'premiere' || sp === 'group') && !canEdit ? (
@@ -553,6 +579,7 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
                         onContactChange={setContact}
                         ownerVoiceUrl={PLAN_RANK[plan] < PLAN_RANK.premiere ? owner?.voiceUrl || null : null}
                         midnight={midnight}
+                        onPreviewOpening={canPreviewOpenings ? (openingPlan, edition) => onRehearse(openingPlan, { edition }) : undefined}
                     />
                 </Reveal>
             </div>
@@ -659,8 +686,10 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
 /**
  * PostCreationModal({ isOpen, onClose(result?), entry = 'created'|'upgrade'|'resume', initialPlan = null, card, query, onRehearse })
  *
- * `onRehearse(plan)` (optional): when given, free and VIP cards get 'Preview it
- * as {name} will see it' (the owner's dress rehearsal on the recommended plan).
+ * `onRehearse(plan, { edition }?)` (optional): when given, free and VIP cards
+ * get 'Preview it as {name} will see it' (the owner's dress rehearsal on the
+ * recommended plan), and the open VIP and Premiere plan cards get 'See it open:'
+ * chips that rehearse that plan with one opening: onRehearse('vip', { edition: 'foil' }).
  * The card page closes the sheet and starts it.
  *
  * `query` ({ uploadWarning, resume, rt }) comes from BirthdayExperience, which

@@ -64,6 +64,36 @@ model BirthdayPage {
   delivery         CardDelivery?
   groupWishes      GroupWish[]
 
+  // v3 openings (migration 20261207000000_editions). All nullable.
+  edition   String? // popup | foil | plane | stardust; null = Gift box
+  fromPlace String? // Paper plane only: JSON {"id","n","cc","lat","lng"} built from the city catalogue
+  toPlace   String? // same shape; cleared whenever the opening is not 'plane'
+
+  // v3 "Their song" (migration 20261208000000_songs). Written by publishTake.
+  songUrl  String? // same-origin /api/songs/audio/<file> of the published take
+  songInfo Json? // { title, lyricsUrl, durationMs, timing: 'word'|'line', language }
+
+  // v3 occasion cards (migration 20261210000000_occasions). Null = birthday, English.
+  occasion String?
+  cardLang String?
+
+  // v3 night sky (migration 20261212000000_scenes). Free cards clear it with
+  // their photos. bornTime is 'HH:MM' local to the birthplace; bornLat and
+  // bornLon are rounded to 0.1 degrees.
+  bornOn    DateTime? @db.Date
+  bornTime  String?
+  bornPlace String?
+  bornLat   Float?
+  bornLon   Float?
+  bornTz    String?
+
+  // v3 reaction replay + live party (migration 20261215000000_social).
+  reactionAsk     Boolean? // owner asked the recipient to record a reaction
+  reactionAdultAt DateTime? // owner ticked "{name} is 18 or older"
+  reactionMax     Int? // null = 1, at most 3
+  partyOff        Boolean? // true = the live party room is switched off
+  reactions       Reaction[]
+
   // Creation throttle lookups (per-IP, newest first).
   @@index([ipAddress, createdAt])
 }
@@ -74,6 +104,11 @@ model Photo {
   order  Int          @default(0)
   pageId String
   page   BirthdayPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  // v3 memory lane (migration 20261212000000_scenes): when it was taken.
+  takenYear  Int?
+  takenMonth Int?
+  caption    String? // plain text, at most 80 characters
 
   // Postgres does not index foreign keys automatically; photo joins/cleanup
   // filter by pageId and grow one row per uploaded photo.
@@ -114,7 +149,7 @@ model PremiumOrder {
   createdAt         DateTime  @default(now())
   paidAt            DateTime?
   pageId            String? // Linked BirthdayPage id for card VIP upgrades
-  tier              String?   @default("universe") // 'card_vip' | 'card_premiere' | 'group_card' | 'universe'
+  tier              String?   @default("universe") // 'card_vip' | 'card_premiere' | 'group_card' | 'universe' | 'pass' | 'song'
   // Magic-link token: unlock_<random>. Whoever opens /premium?...&key=<token>
   // is treated as the payer — no accounts needed. Shareable by design
   // (giver pays, recipient opens), unguessable (192-bit random + DB check).
@@ -147,9 +182,14 @@ model PremiumOrder {
   // attempt), so it never sits at the front of the queue again.
   recoverySkippedAt DateTime?
 
+  // "Their song" orders (tier 'song'): the Song this payment unlocks
+  // (migration 20261208000000_songs).
+  songId String?
+
   @@index([status, createdAt])
   @@index([pageId])
   @@index([status, recoverySentAt, createdAt])
+  @@index([songId])
 }
 
 // Scheduled delivery for a card. One row per card: rescheduling updates the
@@ -213,7 +253,7 @@ model ShareEvent {
   @@index([pageId, channel, sessionId, createdAt])
 }
 
-// Birthday Pass: one paid PremiumOrder (tier 'pass') can raise up to 25
+// Birthday Pass: one paid PremiumOrder (tier 'pass') can raise up to 5
 // cards to Premiere for a year. One row per card redeemed with that pass.
 // The unique pair makes a double-tap or retry redeem a card only once.
 model PassRedemption {
@@ -224,4 +264,105 @@ model PassRedemption {
 
   @@unique([orderId, pageId])
   @@index([orderId])
+}
+
+// "Their song" (migration 20261208000000_songs): standalone tables with no
+// foreign keys, so deleting a card never races a render in flight (the cleanup
+// cron removes songs and their files itself).
+//
+// status: draft | paid | refunded | deleted. One open draft per card.
+// `orderId` is claimed conditionally by the grant, so a double webhook or a
+// second payment can never start a second song.
+model Song {
+  id              String    @id @default(cuid())
+  pageId          String
+  status          String    @default("draft")
+  orderId         String?   @unique // PremiumOrder.orderId that paid for it
+  brief           Json? // the five answers (wiped 30 days after the song is ready)
+  lyrics          Json? // LyricsDoc
+  lyricsVersion   Int       @default(0)
+  draftsUsed      Int       @default(0)
+  takesAllowed    Int       @default(2)
+  publishedTakeId String?
+  ipHash          String? // sha256(ipBucket + SONG_IP_SALT), for the per-IP daily cap
+  consentAt       DateTime?
+  paidAt          DateTime?
+  readyAt         DateTime?
+  readyEmailAt    DateTime? // claimed once before the "ready" email goes out
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @default(now()) @updatedAt
+
+  @@index([pageId])
+  @@index([status, updatedAt])
+  @@index([ipHash, createdAt])
+}
+
+// One render of a Song. Slots n are 1-5; unique (songId, n) makes the
+// automatic first take and a double tap idempotent.
+// status: queued | rendering | ready | failed | deleted.
+model SongTake {
+  id          String    @id @default(cuid())
+  songId      String
+  n           Int
+  status      String    @default("queued")
+  spec        Json? // frozen provider input (styles, chunks, lyrics)
+  provider    String?
+  providerRef String?
+  audioKey    String? // R2 songs/<ms>-<48hex>.mp3
+  lyricsKey   String? // R2 timing document (.json)
+  durationMs  Int?
+  timing      String? // 'word' | 'line'
+  attempts    Int       @default(0)
+  leaseUntil  DateTime? // a worker owns the take until then (6 minutes)
+  errorCode   String?
+  costMicros  Int? // provider cost, millionths of a dollar
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+
+  @@unique([songId, n])
+  @@index([status, leaseUntil])
+}
+
+// One row per UTC day ('YYYY-MM-DD'): the counters behind the daily caps and
+// the monthly music-minutes limit. `pausedUntil` stops sales after a provider
+// quota error.
+model SongUsage {
+  day         String    @id
+  drafts      Int       @default(0)
+  orders      Int       @default(0)
+  musicMs     Int       @default(0)
+  llmMicros   Int       @default(0)
+  pausedUntil DateTime?
+  updatedAt   DateTime  @default(now()) @updatedAt
+}
+
+// A reaction video the recipient chose to send (migration
+// 20261215000000_social). The bytes live in the private REACTIONS bucket; this
+// row is the consent record. Deleted with its card (cascade).
+// status: uploading | ready | deleted.
+// deleteReason: recipient | owner | expired | support | orphan.
+model Reaction {
+  id              String       @id @default(cuid())
+  pageId          String
+  page            BirthdayPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  storageKey      String       @unique
+  mime            String
+  sizeBytes       Int
+  durationMs      Int
+  ticketNonce     String       @unique // single-use upload ticket
+  deleteTokenHash String // SHA-256 of the recipient's delete token
+  consentVersion  String // e.g. 'rx-2026-12'
+  status          String       @default("uploading")
+  createdAt       DateTime     @default(now())
+  expiresAt       DateTime
+  notifiedAt      DateTime?
+  watchedAt       DateTime?
+  reminderSentAt  DateTime?
+  deletedAt       DateTime?
+  deleteReason    String?
+
+  @@index([pageId, createdAt])
+  @@index([status, expiresAt])
 }

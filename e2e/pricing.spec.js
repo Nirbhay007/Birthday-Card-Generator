@@ -1,6 +1,17 @@
 const { test, expect } = require('../qa/fixtures/test');
 // Every amount comes from the single price source.
-const { PREMIERE_ENABLED, TIERS, formatMoney, priceOf } = require('../src/lib/pricing.js');
+const {
+  FEATURE_MATRIX,
+  PLANS,
+  PREMIERE_ENABLED,
+  SONG,
+  TIERS,
+  TIER_IDS,
+  formatMoney,
+  priceOf,
+  songAddonNote,
+  upgradeQuote,
+} = require('../src/lib/pricing.js');
 
 /**
  * The plan ladder on the marketing site (.revamp/pricing.md).
@@ -26,6 +37,67 @@ test.describe('pricing ladder', () => {
     expect(TIERS.group_card.prices).toEqual({ IN: { minor: 14900, currency: 'INR' }, INTL: { minor: 499, currency: 'USD' } });
     expect(TIERS.universe.prices).toEqual({ IN: { minor: 9900, currency: 'INR' }, INTL: { minor: 399, currency: 'USD' } });
     expect(LADDER_LABELS).toEqual(['₹0', '₹49', '₹99', '₹149']);
+  });
+
+  test('Their song is a per-card add-on at ₹199 / $5.99 that grants no plan @smoke', async () => {
+    expect(TIERS.song.prices).toEqual({ IN: { minor: 19900, currency: 'INR' }, INTL: { minor: 599, currency: 'USD' } });
+    expect(TIERS.song.plan).toBeNull();
+    expect(TIERS.song.grants).toBeNull();
+    expect(TIERS.song.requiresPage).toBe(true);
+    expect(TIER_IDS).toContain('song');
+    expect(priceOf('song', 'IN').label).toBe('₹199');
+    expect(priceOf('song', 'INTL').label).toBe('$5.99');
+    // Not a plan: no pay-the-difference, whatever plan the card is on.
+    for (const plan of ['free', 'vip', 'premiere', 'group']) {
+      expect(upgradeQuote('song', plan, 'IN')).toMatchObject({ minor: 19900, included: false, isUpgrade: false });
+    }
+    expect(SONG).toMatchObject({ takes: 2, freeDrafts: 3, paidDrafts: 3, maxSlots: 5 });
+  });
+
+  test('plan copy: five lines per plan, openings and scenes named, "song" means Their song only @smoke', async () => {
+    expect(PLANS.vip.outcomes).toEqual([
+      'Opens as a pop-up card or a holo foil they tilt',
+      'All 16 looks and 12 background songs, with party sounds',
+      '12 photos as a dated memory lane, kept forever',
+      'Your message handwritten in ink on parchment',
+      'A keepsake image they can save, with no BirthdayGen promos',
+    ]);
+    expect(PLANS.premiere.outcomes).toEqual([
+      'Opens at exactly 12:00 AM, your time, on their birthday',
+      'Flies in as a paper plane from your city, or their photo turns to stardust',
+      'Your voice when they open it, and a film from your photos',
+      'A secret gift they scratch to reveal, and the sky the night they were born',
+      'See when they open it, and their reaction if they record one',
+    ]);
+    expect(PLANS.group.outcomes).toContain('A live party room: friends open it together');
+    expect(PLANS.group.outcomes.join(' ')).not.toContain('Hide any wish');
+    for (const plan of ['vip', 'premiere', 'group']) {
+      expect(PLANS[plan].outcomes, `${plan} shows five lines`).toHaveLength(5);
+      // A bare "songs" in plan copy would blur the background music with the add-on.
+      expect(PLANS[plan].outcomes.join(' ').replace(/background songs/g, '')).not.toMatch(/\bsongs?\b/i);
+    }
+  });
+
+  test('feature matrix names openings and scenes; the song add-on stays outside it @smoke', async () => {
+    const ids = FEATURE_MATRIX.map((row) => row.id);
+    for (const id of ['openings', 'memoryLane', 'nightSky', 'reaction', 'party']) {
+      expect(ids, `${id} row`).toContain(id);
+    }
+    const row = (id) => FEATURE_MATRIX.find((r) => r.id === id);
+    expect(row('openings')).toMatchObject({ free: 'Gift box', premiere: 'All 5', group: 'All 5', isNew: true });
+    expect(row('memoryLane')).toMatchObject({ free: false, vip: true, premiere: true });
+    expect(row('nightSky')).toMatchObject({ vip: false, premiere: true });
+    expect(row('reaction')).toMatchObject({ vip: false, premiere: true, group: true });
+    expect(row('party')).toMatchObject({ premiere: false, group: true });
+    expect(row('songs').label).toBe('Background songs');
+    expect(ids).not.toContain('song');
+
+    const inr = songAddonNote('IN');
+    const intl = songAddonNote('INTL');
+    expect(inr.title).toBe('Add-on: Their song');
+    expect(inr.line).toContain('₹199');
+    expect(intl.line).toContain('$5.99');
+    expect(inr.line).toContain('AI');
   });
 
   test('the homepage server HTML shows every ladder price @smoke', async ({ request }) => {

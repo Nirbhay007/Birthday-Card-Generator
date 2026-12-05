@@ -1,0 +1,3 @@
+{
+  "/api/alerts/client-error/route": "app/api/alerts/client-error/route.js"
+}

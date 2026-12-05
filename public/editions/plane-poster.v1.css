@@ -1,0 +1,56 @@
+/* Paper plane poster (v1). Served immutable from /editions/: change the content
+   only by shipping plane-poster.v2.css and bumping the link in posters.js.
+   It is the server-rendered gate, the loading frame, the reduced-motion frame
+   and the card under the live map (plane/PlaneFlight.js lays the route over it).
+   An airmail card: creased paper, red and blue chevron border, a perforated
+   stamp whose value is the age, an ink postmark. Reads --font-heading and
+   --ed-plane-w (card width). Colours are fixed paper and ink, so it reads on every look. */
+.ed-poster--plane{
+  --pl-w:var(--ed-plane-w,min(100vw - 56px,20rem,45dvh));--s:calc(var(--pl-w)*.022);--wide:1;
+  position:relative;display:block;box-sizing:border-box;isolation:isolate;
+  width:var(--pl-w);height:calc(var(--pl-w)*.8);border:calc(var(--pl-w)*.034) solid transparent;border-radius:calc(var(--pl-w)*.025);
+  background:
+    linear-gradient(90deg,transparent calc(33.3% - 1px),rgba(70,50,20,.1) 33.3%,rgba(255,255,255,.55) calc(33.3% + 1px),transparent calc(33.3% + 2px),transparent calc(66.6% - 1px),rgba(70,50,20,.1) 66.6%,rgba(255,255,255,.55) calc(66.6% + 1px),transparent calc(66.6% + 2px)) padding-box,
+    linear-gradient(transparent calc(50% - 1px),rgba(70,50,20,.07) 50%,transparent calc(50% + 1px)) padding-box,
+    linear-gradient(160deg,#f8f1de,#efe4c6) padding-box,
+    repeating-linear-gradient(135deg,#c8312b 0 calc(var(--s)*2.5),#fff8ea calc(var(--s)*2.5) calc(var(--s)*4),#2f56b8 calc(var(--s)*4) calc(var(--s)*6.5),#fff8ea calc(var(--s)*6.5) calc(var(--s)*8)) border-box;
+  box-shadow:0 .9rem 1.6rem -.7rem rgba(0,0,0,.5),0 0 0 1px rgba(60,40,10,.2);
+  color:#24305e;text-align:left;font-family:var(--font-body,system-ui,sans-serif)
+}
+[data-theme=retro] .ed-poster--plane{--wide:.62}
+.ed-poster--plane::before,.ed-poster--plane::after,.ed-poster--plane .ed-poster-name,.ed-poster--plane .ed-poster-meta{position:absolute;z-index:3}
+.ed-poster--plane::before{
+  content:attr(data-big);top:calc(var(--pl-w)*.035);right:calc(var(--pl-w)*.04);
+  display:grid;place-items:center;box-sizing:border-box;width:calc(var(--pl-w)*.16);height:calc(var(--pl-w)*.2);
+  border:calc(var(--pl-w)*.011) dotted #f6eed8;border-radius:2px;transform:rotate(2.5deg);
+  background:radial-gradient(circle at 50% 118%,rgba(255,255,255,.4),transparent 62%),linear-gradient(165deg,#e8584f,#a8247a);
+  box-shadow:0 1px 2px rgba(0,0,0,.3);color:#fff;font-family:var(--font-heading);font-weight:800;line-height:1;
+  font-size:calc(var(--pl-w)*.082*var(--wide)*min(1,2/var(--ed-big,2)));text-shadow:0 1px 0 rgba(0,0,0,.3)
+}
+.ed-poster--plane::after{
+  content:"Par avion \00b7  Air mail";top:calc(var(--pl-w)*.05);left:calc(var(--pl-w)*.045);padding:.3em 0;
+  border-block:1.5px solid currentColor;color:#b3261e;font:800 max(8px,calc(var(--pl-w)*.03))/1.2 var(--font-body,system-ui,sans-serif);letter-spacing:.18em;text-transform:uppercase
+}
+.ed-poster--plane .ed-poster-art{
+  position:absolute;inset:0;z-index:0;
+  background:radial-gradient(circle at 12% 66%,#24305e 0 calc(var(--pl-w)*.011),transparent calc(var(--pl-w)*.012)),radial-gradient(circle at 88% 66%,#c8312b 0 calc(var(--pl-w)*.013),transparent calc(var(--pl-w)*.014))
+}
+.ed-poster--plane .ed-poster-art::before{
+  content:"";position:absolute;left:12%;right:12%;top:36%;height:30%;opacity:.75;
+  border:max(1.5px,calc(var(--pl-w)*.007)) dashed #24305e;border-bottom:0;border-radius:50% 50% 0 0/100% 100% 0 0
+}
+.ed-poster--plane .ed-poster-art::after{
+  content:"";position:absolute;left:14.3%;top:55.7%;width:calc(var(--pl-w)*.1);aspect-ratio:10/9;transform:translate(-50%,-50%) rotate(-60deg);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-5 -4.5 10 9'%3E%3Cpath d='M4 0-4-3.4-1.6 0z' fill='%23fff'/%3E%3Cpath d='M4 0-1.6 0-4 3.4z' fill='%23cbd5ee'/%3E%3Cpath d='M4 0-4-3.4-1.6 0-4 3.4zM4 0h-5.6' fill='none' stroke='%2324305e' stroke-width='.28' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat
+}
+.ed-poster--plane .ed-poster-name{
+  left:calc(var(--pl-w)*.05);bottom:calc(var(--pl-w)*.06);max-width:48%;max-height:2.3em;overflow:hidden;padding-bottom:.08em;
+  border-bottom:1.5px solid rgba(36,48,94,.5);font-family:var(--font-heading);font-weight:700;line-height:1.12;text-wrap:balance;overflow-wrap:anywhere;
+  font-size:max(12px,calc(var(--pl-w)*.07*var(--wide)*min(1,8/var(--ed-chars,8))))
+}
+.ed-poster--plane .ed-poster-meta{
+  right:calc(var(--pl-w)*.05);bottom:calc(var(--pl-w)*.045);max-width:46%;max-height:2.6em;overflow:hidden;box-sizing:content-box;padding:.3em .7em;
+  border:2px solid currentColor;border-radius:calc(var(--pl-w)*.05);outline:1px solid currentColor;outline-offset:2px;transform:rotate(-6deg);
+  color:rgba(36,48,94,.85);text-align:center;text-wrap:balance;font:800 max(8px,calc(var(--pl-w)*.026))/1.25 var(--font-body,system-ui,sans-serif);letter-spacing:.08em;text-transform:uppercase
+}
+@media (prefers-reduced-motion:reduce){.ed-poster--plane .ed-poster-art::after{left:85.7%;transform:translate(-50%,-50%) rotate(60deg)}}

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Wind, RotateCcw, Sparkles } from 'lucide-react';
 import { celebrate, haptic, prefersReducedMotion } from '@/lib/motion';
+import { RAW_MIC_CONSTRAINTS, acquireAudioStream } from '@/lib/media/micBroker';
 
 const AUDIO_DUCK_EVENT = 'bgen:audio_duck';
 // The mic never stays open for good: after this long without a blow it stops
@@ -10,7 +11,7 @@ const AUDIO_DUCK_EVENT = 'bgen:audio_duck';
 const LISTEN_MS = 20000;
 // Browsers' voice processing treats a blow as wind noise and removes it; the
 // meter needs the raw signal.
-const MIC_CONSTRAINTS = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+const MIC_CONSTRAINTS = RAW_MIC_CONSTRAINTS;
 
 /**
  * Ages 1–9 get that many candles; 10 and over get number candles (styled
@@ -247,7 +248,9 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
         revealFlames(prefersReducedMotion());
         let stream = null;
         try {
-            stream = await navigator?.mediaDevices?.getUserMedia({ audio: MIC_CONSTRAINTS, video: false });
+            // A reaction recording that is live already holds the mic: share it
+            // (micBroker clones its track) instead of opening a second capture.
+            stream = await acquireAudioStream(MIC_CONSTRAINTS);
             if (!stream) throw new Error('No microphone');
             // The tap fallback, Stop, the page hiding or leaving won while the
             // permission prompt was up: release the mic instead of listening.

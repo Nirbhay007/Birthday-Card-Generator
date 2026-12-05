@@ -1,0 +1,10 @@
+var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/tools/age-calculator/opengraph-image/route.js")
+R.c("server/chunks/[externals]_next_dist_compiled_@vercel_og_index_node_18t-58v5kq6yg.js")
+R.c("server/chunks/_0tjh2_xjd-8as._.js")
+R.c("server/chunks/[root-of-the-server]__1we9685qkhun7._.js")
+R.c("server/chunks/[root-of-the-server]__0zpohriz6xjou._.js")
+R.c("server/chunks/1qqq_next_0mb0ahsi0ewc5._.js")
+R.c("server/chunks/node_modules__pnpm_1g7gy6tj8u0sv._.js")
+R.c("server/chunks/1oeh_server_app_tools_age-calculator_opengraph-image_route_actions_10e-rrqngv4hv.js")
+R.m(13714)
+module.exports=R.m(13714).exports

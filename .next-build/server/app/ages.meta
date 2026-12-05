@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/ages/layout,_N_T_/ages/page,_N_T_/ages"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/ages/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 160,
+            "slots": null
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/f6683f0108da67ff0ce0fd5042d14ea8af650660e69226ec375af2470e4e9043/$/ages",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/ages/page"
+    },
+    "isFallback": false
+  }
+}

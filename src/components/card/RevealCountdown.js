@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Lock, PenLine } from 'lucide-react';
 import { haptic, prefersReducedMotion } from '@/lib/motion';
+import { getCardCopy } from '@/lib/occasionCopy';
 import { GateBadge, GiftArt } from './GiftGateStatic';
 import { lightBurst } from './GiftGate';
 
@@ -115,7 +116,7 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, ready
         : `${left.days ? `${left.days} days ` : ''}${left.hours} hours ${left.minutes} minutes`;
 
     return (
-        <section className={`bgc-gate${isOwner ? ' is-owner' : ''}`} aria-label={`A sealed birthday surprise for ${name}`}>
+        <section className={`bgc-gate${isOwner ? ' is-owner' : ''}`} aria-label={getCardCopy(page?.occasion, page?.cardLang).sealedSection(name)}>
             <div className="flex flex-col items-center gap-6">
                 <GateBadge page={page} />
                 <div className="grid place-items-center" style={{ width: 168, height: 168 }}>

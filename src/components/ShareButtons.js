@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Share2, Copy, Check, MessageCircle, Send } from 'lucide-react';
 import { trackShare } from '@/lib/shareTracking';
+import { SITE_URL } from '@/lib/site';
 
 /**
  * Card footer share row. Themed with the card variables (no white slabs on
@@ -34,7 +35,7 @@ export default function ShareButtons({ title, text, pageId, source = 'card_foote
             }
             // When testing locally, use the public domain so WhatsApp scraper can fetch previews & friends can open it
             if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') {
-                const prodBase = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+                const prodBase = SITE_URL;
                 return new URL(u.pathname + u.search + u.hash, prodBase).toString();
             }
             return u.toString();

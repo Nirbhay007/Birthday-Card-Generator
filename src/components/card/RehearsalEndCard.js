@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { Crown, Gift, Mic } from 'lucide-react';
+import { Crown, Gift, Mic, Moon } from 'lucide-react';
 import { usePrice } from '@/hooks/usePrice';
 import { COUNTS, PLAN_TO_TIER, PLANS, TRUST, midnightAvailable, planCopy } from '@/lib/pricing';
 
@@ -12,13 +12,24 @@ import { COUNTS, PLAN_TO_TIER, PLANS, TRUST, midnightAvailable, planCopy } from 
  * quiet panel with one button that opens the Premiere setup sheet.
  *   kind 'voice' → where the voice note player goes
  *   kind 'gift'  → where the scratch card goes (after the candles)
+ *   kind 'sky'   → where the night sky they were born under goes (after the reply card)
  */
+const PLACEHOLDERS = {
+    voice: { Icon: Mic, label: 'Voice note, not recorded yet', title: 'Your voice note plays here.', button: 'Record your voice note' },
+    gift: { Icon: Gift, label: 'Secret gift, not written yet', title: 'Your secret gift scratches open here.', button: 'Write your secret gift' },
+    sky: { Icon: Moon, label: 'Night sky, birth date not added yet', title: 'The sky the night they were born appears here.', button: 'Add their birth date' },
+};
+
 export function RehearsalPlaceholder({ kind = 'voice', name = 'them', onSetup }) {
-    const voice = kind === 'voice';
-    const Icon = voice ? Mic : Gift;
+    const { Icon, label, title, button } = PLACEHOLDERS[kind] || PLACEHOLDERS.voice;
+    const detail = kind === 'sky'
+        ? `The date ${name} was born, and a time and place if you know them.`
+        : kind === 'gift'
+            ? `One line for ${name}, up to ${COUNTS.secretGiftChars} characters.`
+            : 'Record it in 30 s.';
     return (
         <section
-            aria-label={voice ? 'Voice note, not recorded yet' : 'Secret gift, not written yet'}
+            aria-label={label}
             className="bgc-panel rounded-3xl p-4 sm:p-5"
             style={{ borderStyle: 'dashed' }}
         >
@@ -27,16 +38,12 @@ export function RehearsalPlaceholder({ kind = 'voice', name = 'them', onSetup })
                     <Icon size={24} strokeWidth={1.75} className="bgc-ink" />
                 </span>
                 <div className="min-w-0 flex-1 text-left">
-                    <p className="m-0 text-[15px] font-semibold leading-snug">
-                        {voice ? 'Your voice note plays here.' : 'Your secret gift scratches open here.'}
-                    </p>
-                    <p className="bgc-muted m-0 mt-0.5 text-sm leading-snug">
-                        {voice ? 'Record it in 30 s.' : `One line for ${name}, up to ${COUNTS.secretGiftChars} characters.`}
-                    </p>
+                    <p className="m-0 text-[15px] font-semibold leading-snug">{title}</p>
+                    <p className="bgc-muted m-0 mt-0.5 text-sm leading-snug">{detail}</p>
                 </div>
             </div>
             <button type="button" onClick={onSetup} className="bgc-btn bgc-btn-ghost mt-4 h-11 w-full px-5 text-sm">
-                {voice ? 'Record your voice note' : 'Write your secret gift'}
+                {button}
             </button>
         </section>
     );
@@ -49,7 +56,7 @@ export function RehearsalPlaceholder({ kind = 'voice', name = 'them', onSetup })
  * <price>'. The price is upgradeQuote(): a VIP card moving to Premiere pays
  * only the difference, and the card says so. No countdown, no scarcity: the
  * preview has no time limit.
- *   saved   { voice, reveal, secretGift } as saved on the card; for a Premiere or
+ *   saved   { voice, reveal, secretGift, born } as saved on the card; for a Premiere or
  *           Group rehearsal, what is not saved yet is listed with a way to add it
  *   onSwitchOn()  opens the upgrade sheet on `plan`
  *   onSetup()     opens the Premiere setup sheet
@@ -93,6 +100,7 @@ export default function RehearsalEndCard({ name = 'them', plan = 'vip', currentP
         if (!saved?.voice) list.push('your voice note');
         if (!saved?.reveal && midnight) list.push('your midnight reveal');
         if (!saved?.secretGift) list.push('your secret gift');
+        if (!saved?.born) list.push('their birth date, for the night sky');
     }
 
     return (

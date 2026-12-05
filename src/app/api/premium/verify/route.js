@@ -3,16 +3,20 @@ import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import { parseBuyerEmail, sendReceiptForOrder } from '@/lib/email';
 import { afterResponse, queueAlert } from '@/lib/alerts';
-import { CARD_TIER_IDS, grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
+import { CARD_TIER_IDS, isTierId, tierFromNotesProduct } from '@/lib/pricing';
 import {
     applyOrderGrant,
     applyTestGrant,
     checkDuplicatePassPayment,
     checkDuplicateUniversePayment,
+    hasOrderGrant,
     mintUnlockToken,
     recordPaidEvent,
 } from '@/lib/grants';
 import { mintTestPass } from '@/lib/pass';
+import { requireOwnerOfSong } from '@/lib/songs/auth';
+import { cleanRowId } from '@/lib/songs/core';
+import { mintTestSongOrder, songSaleBlocker } from '@/lib/songs/grant';
 import { safeEqual } from '@/lib/premiumTokens';
 import {
     TEST_KEYS_ON_PRODUCTION_ERROR,
@@ -61,6 +65,10 @@ function warmAfterGrant(request, grant) {
  *   4. applyOrderGrant(): plan only goes up, once per order (grantedAt).
  *   5. premium_paid is recorded once, on the transition to paid (minor
  *      units + currency + tier + card).
+ *   A song order ('song') names the Song it paid for (the row's songId; Razorpay
+ *   notes.songId when the row is recovered): applyOrderGrant starts that song's
+ *   first take instead of raising a plan (lib/songs/grant.js). Its card is the
+ *   song's own, and its `unlock_` key never opens the Love Letter Universe.
  *   A Birthday Pass ('pass') takes the same path with no card: its key is
  *   `pass_<48 hex>` (mintUnlockToken('pass')), a pageId from the client is
  *   ignored, nothing is granted on any card here (lib/pass.js redeems it per
@@ -68,7 +76,7 @@ function warmAfterGrant(request, grant) {
  *   The body may carry buyerContact: with a valid signature it replaces the
  *   order's receipt address (a reopened order keeps the address typed when
  *   it was created) until the receipt has been claimed.
- *   → { success, testMode:false, isVip, plan, tier, pageId,
+ *   → { success, testMode:false, isVip, plan, tier, pageId, songId?,
  *       unlockKey | receiptKept:false, grantFailed? }
  *   pageId stays in the response: worker.js purges the card's edge cache
  *   from it, and a grant that changed the card also sets x-bgen-purge-card.
@@ -86,9 +94,12 @@ function warmAfterGrant(request, grant) {
  *   database failure answers 503 { success:false, retry:true } (the client
  *   keeps the key and says "try again"), never "this link is not valid".
  *
- * provider 'test' { pageId?, tier?, region?, buyerContact? } — simulated purchase. Only
+ * provider 'test' { pageId?, tier?, region?, buyerContact?, songId? } — simulated purchase. Only
  *   outside production, or with ALLOW_TEST_PAYMENTS=1. 403 otherwise.
  *   → { success, testMode:true, isVip, pageId, tier, plan }
+ *   tier 'song' needs the card owner's `x-edit-token` and a songId: it writes
+ *   a paid TEST order and starts the song's first take (the real grant, no
+ *   revenue event, no receipt) → { ..., songId, orderId } or the song's refusal.
  *   tier 'pass' instead mints a paid TEST pass (provider 'test' on the row,
  *   no revenue event, no receipt) and returns its unlockKey, so the /pass
  *   flow can be exercised without Razorpay keys.
@@ -143,6 +154,7 @@ const ORDER_SELECT = {
     boundTo: true,
     amount: true,
     currency: true,
+    songId: true,
 };
 
 /**
@@ -150,7 +162,7 @@ const ORDER_SELECT = {
  * persisted). `transitioned` is true for exactly one caller per order (this
  * request, a replay, or the webhook), which keeps premium_paid single.
  */
-async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pageId, snapshotUrl }) {
+async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pageId, songId, snapshotUrl }) {
     const now = new Date();
     // The recipient the key is bound to: Razorpay's notes (recovered rows),
     // else the `to` of the snapshot. An existing row that never got one (made
@@ -179,6 +191,7 @@ async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pa
                     unlockToken: mintUnlockToken(tier || 'universe'),
                     pageId: pageId || null,
                     tier: tier || 'universe',
+                    ...(songId ? { songId } : {}),
                     ...(boundTo ? { boundTo } : {}),
                     ...snap,
                 },
@@ -284,6 +297,7 @@ async function verifyRazorpay(body, request) {
                 tier: noteTier,
                 // A pass is the buyer's, never bound to a card.
                 pageId: noteTier === 'pass' ? null : cleanPageId(rz.notes?.pageId),
+                songId: noteTier === 'song' ? cleanRowId(rz.notes?.songId) : null,
                 boundTo: noteTier === 'universe' ? normalizeBoundTo(rz.notes?.boundTo) : null,
                 amount: minor,
                 currency: rz.currency,
@@ -343,6 +357,7 @@ async function verifyRazorpay(body, request) {
                 recovered,
                 tier,
                 pageId: effectivePageId,
+                songId: recovered?.songId || null,
                 snapshotUrl,
             });
             transitioned = marked.transitioned;
@@ -365,8 +380,8 @@ async function verifyRazorpay(body, request) {
 
     // 5. Switch the card on (never for the universe; never downgrades).
     let grant = null;
-    if (tier && grantsFor(tier) && effectivePageId) {
-        grant = await applyOrderGrant({ orderId: oid, tier, pageId: effectivePageId });
+    if (tier && hasOrderGrant(tier) && effectivePageId) {
+        grant = await applyOrderGrant({ orderId: oid, tier, pageId: effectivePageId, songId: existing?.songId || recovered?.songId || null });
         warmAfterGrant(request, grant);
     }
     const grantFailed = reconcileFailed || !!grant?.error;
@@ -410,6 +425,9 @@ async function verifyRazorpay(body, request) {
         plan: grant?.plan ?? null,
         tier,
         pageId: effectivePageId,
+        ...(tier === 'song' && (grant?.songId || existing?.songId || recovered?.songId)
+            ? { songId: grant?.songId || existing?.songId || recovered?.songId }
+            : {}),
         // unlockKey present ⟺ receipt persisted. Absent ⟺ session-only
         // unlock; the client must say so honestly (see receiptKept).
         ...(unlockKey ? { unlockKey } : { receiptKept: false }),
@@ -428,6 +446,8 @@ function createdBeforeCutoff(row) {
 }
 
 function cardKeyBlockedFromUniverse(row) {
+    // A song order's key was never a universe key, whatever its date.
+    if (row?.tier === 'song') return true;
     if (!row?.tier || !CARD_TIER_IDS.includes(row.tier)) return false;
     return !createdBeforeCutoff(row);
 }
@@ -497,6 +517,43 @@ async function verifyKey(body) {
     return NextResponse.json({ success: false, error: 'This link is no longer valid.' }, { status: 200 });
 }
 
+/** A simulated song purchase: only the owner of the card the song is on may make one. */
+async function verifyTestSong(body, request) {
+    const owner = await requireOwnerOfSong(request, body?.songId, body);
+    if (!owner.ok) return owner.response;
+    const { song } = owner;
+    const blocker = songSaleBlocker(song);
+    if (blocker) return NextResponse.json({ success: false, code: blocker, error: 'This song cannot be bought now.' }, { status: 409 });
+    let test;
+    try {
+        test = await mintTestSongOrder({
+            songId: song.id,
+            pageId: song.pageId,
+            region: body?.region === 'INTL' ? 'INTL' : 'IN',
+            buyerContact: cleanBuyerContact(body?.buyerContact),
+        });
+    } catch (error) {
+        console.error('Test song order failed (verify):', error?.message || error);
+        return retryLater('Could not create the test song order.');
+    }
+    const { grant, orderId } = test;
+    if (!grant.granted && !grant.alreadyGranted) {
+        // Never started (already paid, deleted, or a transient failure): say why.
+        const code = grant.reason || 'grant_failed';
+        return NextResponse.json({ success: false, code, error: 'The song could not be started.' }, { status: grant.error ? 503 : 409 });
+    }
+    return NextResponse.json({
+        success: true,
+        testMode: true,
+        isVip: false,
+        pageId: song.pageId,
+        tier: 'song',
+        plan: null,
+        songId: song.id,
+        orderId,
+    });
+}
+
 async function verifyTest(body, request) {
     if (!testPaymentsAllowed()) {
         return bad('Test mode is disabled.', 403);
@@ -520,6 +577,7 @@ async function verifyTest(body, request) {
             unlockKey: test.unlockKey,
         });
     }
+    if (testTier === 'song') return verifyTestSong(body, request);
     const testPageId = cleanPageId(body?.pageId);
     let grant = null;
     if (testPageId) {

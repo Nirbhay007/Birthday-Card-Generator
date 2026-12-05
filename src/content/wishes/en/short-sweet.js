@@ -1,0 +1,123 @@
+const hub = {
+    slug: 'short-sweet',
+    lang: 'en',
+    kind: 'special',
+    review: { status: 'approved', by: 'live before v3', on: '2026-12-05' },
+    updated: '2026-12-05',
+    nav: 'Short & Sweet',
+    h1: 'Short & Sweet Birthday Wishes for Cards, Texts and WhatsApp',
+    title: '{n} Short Birthday Wishes: Sweet One-Liners ({year})',
+    description: 'Short birthday wishes in one or two lines: sweet, cheeky and blessing-style messages for cards, texts and WhatsApp. Copy one in a tap or make it a card.',
+    short: 'One-line birthday wishes for cards, texts, WhatsApp and gift tags.',
+    intro: [
+        'Short wishes earn their place when the moment is small: a text before a meeting, a note inside a gift, a line under a photo. This collection keeps every message to one or two lines and sorts them by tone, so you can send a sweet one to a cousin, a cheeky one to a friend and a quiet blessing to someone older. Because they are brief, a short wish works best with one small detail like their name or a joke you share. Copy one, change a word and send it in seconds.',
+    ],
+    generator: { relationship: 'Friend', theme: 'fun', occasion: null },
+    preview: { name: 'Ananya', theme: 'fun' },
+    sections: [
+        {
+            id: 'one-liners',
+            title: 'Under ten words',
+            wishes: [
+                { id: 'ss-one-liners-01', text: 'Happy birthday! Today, the cake is the boss.', tags: ['One-liner', 'Playful'] },
+                { id: 'ss-one-liners-02', text: 'Another year, another reason to celebrate you.', tags: ['One-liner', 'Warm'] },
+                { id: 'ss-one-liners-03', text: 'Make a wish, then eat the cake anyway.', tags: ['One-liner', 'Cheeky'] },
+                { id: 'ss-one-liners-04', text: 'Happy birthday, you bright spark.', tags: ['One-liner', 'Sweet'] },
+                { id: 'ss-one-liners-05', text: 'Cheers to you, today and always.', tags: ['One-liner', 'Warm'] },
+                { id: 'ss-one-liners-06', text: 'Here is to a day as lovely as you.', tags: ['One-liner', 'Sweet'] },
+                { id: 'ss-one-liners-07', text: 'Happy birthday! May every wish come true.', tags: ['One-liner', 'Classic'] },
+                { id: 'ss-one-liners-08', text: 'You make the world warmer. Happy birthday.', tags: ['One-liner', 'Heartfelt'] },
+                { id: 'ss-one-liners-09', text: 'Big cake, bigger smile. Happy birthday!', tags: ['One-liner', 'Cheerful'] },
+                { id: 'ss-one-liners-10', text: 'Today belongs to you. Enjoy every minute.', tags: ['One-liner', 'Warm'] },
+            ],
+        },
+        {
+            id: 'sweet',
+            title: 'Sweet and warm',
+            wishes: [
+                { id: 'ss-1', text: 'Wishing you a year filled with sunshine, gentle blessings, and boundless laughter. Happy Birthday!', tags: ['Aesthetic', 'Short'] },
+                { id: 'ss-4', text: 'May your day be as special, lovely, and radiant as you are to everyone around you. Happy Birthday!', tags: ['Sweet', 'Warm'] },
+                { id: 'ss-sweet-03', text: 'You are a gift to everyone who knows you. Happy birthday, and thank you for being you.', tags: ['Sweet', 'Grateful'] },
+                { id: 'ss-sweet-04', text: 'May this year be as kind to you as you are to everyone around you.', tags: ['Warm', 'Kind'] },
+                { id: 'ss-sweet-05', text: 'Happy birthday! I hope today feels like a warm hug that lasts all day.', tags: ['Sweet', 'Cosy'] },
+                { id: 'ss-sweet-06', text: 'Thinking of you today and wishing you every little joy. Happy birthday!', tags: ['Sweet', 'Caring'] },
+                { id: 'ss-sweet-07', text: 'Wishing you a day full of laughter, flowers and your favourite food. Happy birthday!', tags: ['Sweet', 'Cheerful'] },
+                { id: 'ss-sweet-08', text: 'Here is to another year of your gentle kindness. Happy birthday!', tags: ['Warm', 'Heartfelt'] },
+            ],
+        },
+        {
+            id: 'text-messages',
+            title: 'For WhatsApp and text messages',
+            wishes: [
+                { id: 'ss-2', text: 'Happy Birthday! Keep shining, keep dreaming, and never stop being your authentic wonderful self.', tags: ['Inspirational', 'Modern'] },
+                { id: 'ss-3', text: 'Cheers to another chapter of health, happiness, and unforgettable moments. Have a fabulous birthday!', tags: ['Crisp', 'Cheerful'] },
+                { id: 'ss-5', text: 'Sending you huge birthday love and the warmest hugs across the miles. Enjoy your day to the fullest!', tags: ['Friendly', 'Short'] },
+                { id: 'ss-text-messages-04', text: 'Happy birthday! Phone is on, cake is waiting, and so am I for your reply.', tags: ['Text', 'Playful'] },
+                { id: 'ss-text-messages-05', text: 'Happy birthday! Hope your day has love, good food and absolutely zero work emails.', tags: ['Text', 'Cheerful'] },
+                { id: 'ss-text-messages-06', text: 'HAPPY BIRTHDAY! Now go and eat something delicious. That is not a request.', tags: ['Text', 'Funny'] },
+                { id: 'ss-text-messages-07', text: 'Wishing you a super birthday! Call me later, I want to hear about everything.', tags: ['Text', 'Friendly'] },
+                { id: 'ss-text-messages-08', text: 'Quick note to say I am thinking of you today. Happy birthday, and have the best time!', tags: ['Text', 'Caring'] },
+            ],
+        },
+        {
+            id: 'cheeky',
+            title: 'Cheeky and playful',
+            wishes: [
+                { id: 'ss-cheeky-01', text: 'Happy birthday! You are not old, you are just collecting more candles.', tags: ['Cheeky', 'Age'] },
+                { id: 'ss-cheeky-02', text: 'Another year older and still the best dressed person at the party.', tags: ['Cheeky', 'Compliment'] },
+                { id: 'ss-cheeky-03', text: 'Happy birthday! May your cake be huge and your worries be tiny.', tags: ['Cheeky', 'Fun'] },
+                { id: 'ss-cheeky-04', text: 'You do not look a day over fabulous. Happy birthday!', tags: ['Cheeky', 'Compliment'] },
+                { id: 'ss-cheeky-05', text: 'Do not count the candles, count the friends who showed up for cake. Happy birthday!', tags: ['Cheeky', 'Friendship'] },
+                { id: 'ss-cheeky-06', text: 'Happy birthday! Eat the cake first, think about the gym later, maybe never.', tags: ['Cheeky', 'Funny'] },
+                { id: 'ss-cheeky-07', text: 'Happy birthday to someone whose stories get better every year, and mostly bigger. Love you!', tags: ['Cheeky', 'Friendship'] },
+                { id: 'ss-cheeky-08', text: 'Level up complete. Happy birthday, champion!', tags: ['Cheeky', 'Gamer'] },
+            ],
+        },
+        {
+            id: 'blessings',
+            title: 'Quiet blessings in a line',
+            wishes: [
+                { id: 'ss-blessings-01', text: 'May you have good health, quiet joy and people who love you. Happy birthday!', tags: ['Blessing', 'Warm'] },
+                { id: 'ss-blessings-02', text: 'Wishing you peace in your heart and sweetness in your days. Happy birthday!', tags: ['Blessing', 'Gentle'] },
+                { id: 'ss-blessings-03', text: 'May the year ahead be gentle, kind and full of good news. Happy birthday!', tags: ['Blessing', 'Hopeful'] },
+                { id: 'ss-blessings-04', text: 'May your year be full of open doors, good news and chai at the right temperature.', tags: ['Blessing', 'Cosy'] },
+                { id: 'ss-blessings-05', text: 'Wishing you strength for the hard days and laughter for the easy ones. Happy birthday.', tags: ['Blessing', 'Heartfelt'] },
+                { id: 'ss-blessings-06', text: 'May this year bring you courage to start, patience to continue and joy to finish. Happy birthday!', tags: ['Blessing', 'Motivating'] },
+                { id: 'ss-blessings-07', text: 'Blessings and best wishes on your birthday. May your dreams find their way to you.', tags: ['Blessing', 'Classic'] },
+                { id: 'ss-blessings-08', text: 'May your cup be full, your road be smooth and your heart be light. Happy birthday!', tags: ['Blessing', 'Poetic'] },
+            ],
+        },
+    ],
+    guide: null,
+    tips: [
+        'Keep it to one idea. A short wish that tries to do three things ends up doing none.',
+        'Add the name first, "Riya, happy birthday!", and a short wish suddenly feels personal.',
+        'Pair a one-liner with a photo or a sticker. The picture carries the feeling, the line adds the warmth.',
+        'Use the cheeky ones only with people who tease you back. For elders, pick a blessing.',
+    ],
+    faqs: [
+        {
+            q: 'What is a good short birthday wish for a friend?',
+            a: 'Try: "Happy birthday! Another year older and you are still the person I want at every party." It is two sentences, it teases lightly and it shows you know them. Swap "party" for their favourite thing to make it theirs.',
+        },
+        {
+            q: 'How short is too short for a birthday wish?',
+            a: 'Two words are fine for a close friend, but a name plus one warm line is better. "Riya, happy birthday! Hope today is as lovely as you are" feels personal without taking long. Skip a bare "HBD" for anyone older or senior.',
+        },
+        {
+            q: 'What do I write inside a gift card or on a gift tag?',
+            a: 'One line is enough: the name, a wish and a small touch. For example: "To Aman, who loves chai and bad jokes. Happy birthday!" Keep it light and warm, and let the gift do the talking.',
+        },
+        {
+            q: 'Can I turn a short wish into a card?',
+            a: 'Yes. Tap "Use in card" under any wish, add their name and a photo, and share the link. Making a card is free, and a short wish sits nicely on top of a big photo and a candle they can blow out.',
+        },
+    ],
+    related: {
+        wishes: ['captions', 'whatsapp-status', 'quotes', 'funny', 'friend'],
+        occasions: [],
+        tools: [],
+    },
+};
+
+export default hub;

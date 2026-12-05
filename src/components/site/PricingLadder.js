@@ -7,6 +7,7 @@ import CardPreview from '@/components/card-preview/CardPreview';
 import Price, { PriceToggle } from '@/components/ui/Price';
 import { cn } from '@/lib/utils';
 import { PLANS, PREMIERE_ENABLED } from '@/lib/pricing';
+import { PARTY_LIVE } from '@/lib/features';
 import InViewMark from './InViewMark';
 import TrackedLink from './TrackedLink';
 import PlanCta, { FreePrice } from './PlanCta';
@@ -198,6 +199,9 @@ export default function PricingLadder() {
                         {[
                             ...(premiere ? [{ href: '/demo/premiere', label: 'See a Premiere demo', key: 'demo_premiere' }] : []),
                             { href: '/demo/vip', label: 'See a VIP demo', key: 'demo_vip' },
+                            { href: '/demo/popup', label: 'See a pop-up card open', key: 'demo_popup' },
+                            ...(premiere ? [{ href: '/demo/plane', label: 'See a paper plane arrive', key: 'demo_plane' }] : []),
+                            ...(PARTY_LIVE ? [{ href: '/demo/group', label: 'See a live party', key: 'demo_group' }] : []),
                             { href: '/pass', label: 'Making several cards? Birthday Pass', key: 'pass' },
                             { href: '/teams', label: 'For teams', key: 'teams' },
                         ].map((item) => (

@@ -1,0 +1,39 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/wishes/layout,_N_T_/wishes/[slug]/layout,_N_T_/wishes/[slug]/page,_N_T_/wishes/mother-in-law"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/wishes/$d$slug/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 160,
+                "slots": null
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/5656898dccb94ae0fd177f5ff48a138ed17b5f7fd4fc4af2cf83087ca5932961/$/wishes/mother-in-law",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/wishes/[slug]/page"
+    },
+    "isFallback": false
+  }
+}

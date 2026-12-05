@@ -1,0 +1,143 @@
+const hub = {
+    slug: 'kids',
+    lang: 'en',
+    kind: 'special',
+    review: { status: 'draft', by: '', on: '' },
+    updated: '2026-12-05',
+    nav: 'Kids',
+    h1: 'Birthday Wishes for Kids: Cute, Funny and Sweet Messages',
+    title: 'Birthday Wishes for Kids: {n} Cute & Funny Messages ({year})',
+    description: 'Birthday wishes for kids: first birthdays, messages from parents, wishes for classmates and tweens. Short, silly and sweet lines to read aloud or make a card.',
+    short: 'Cute, silly birthday messages for babies, little kids, classmates and tweens.',
+    intro: [
+        'Writing for a child is different from writing for an adult. Short sentences, a little rhythm and a mention of something they love right now, whether that is dinosaurs, cricket or a cartoon cat, will make them sit up and listen. These wishes cover a first birthday, parents writing to their own child, classmates writing to each other and tweens who think they are too old for glitter. Read one aloud and watch for a smile. Change the age and one favourite thing, and a simple wish becomes the one they ask you to read again.',
+    ],
+    generator: { relationship: null, theme: 'dino', occasion: null },
+    preview: { name: 'Aarav', theme: 'dino' },
+    sections: [
+        {
+            id: 'short',
+            title: 'Tiny wishes for tiny people',
+            wishes: [
+                { id: 'kids-short-01', text: 'Happy birthday, little star! Today is all about cake and cuddles.', tags: ['Short', 'Sweet'] },
+                { id: 'kids-short-02', text: 'Roar! It is your birthday, mighty dino!', tags: ['Short', 'Dino'] },
+                { id: 'kids-short-03', text: 'Happy birthday! May your day be full of balloons and giggles.', tags: ['Short', 'Cheerful'] },
+                { id: 'kids-short-04', text: 'Another year bigger, braver and a little bit louder. Happy birthday!', tags: ['Short', 'Playful'] },
+                { id: 'kids-short-05', text: 'Happy birthday to the best kid in the whole world!', tags: ['Short', 'Warm'] },
+                { id: 'kids-short-06', text: 'Time to blow out the candles and make a big wish!', tags: ['Short', 'Candles'] },
+                { id: 'kids-short-07', text: 'Happy birthday, superhero! Today, you save the cake.', tags: ['Short', 'Superhero'] },
+                { id: 'kids-short-08', text: 'You make our world sparkle. Happy birthday, sweet one!', tags: ['Short', 'Loving'] },
+            ],
+        },
+        {
+            id: 'first-birthday',
+            title: 'For a first birthday',
+            wishes: [
+                { id: 'kids-first-birthday-01', text: 'Happy first birthday, little one! You have turned our days upside down and our hearts inside out. Here is to the first of many cakes.', tags: ['First birthday', 'Warm'] },
+                { id: 'kids-first-birthday-02', text: 'One whole year of you! Thank you for the sleepless nights, the sticky smiles and the best hugs we have ever had. Happy birthday!', tags: ['First birthday', 'Grateful'] },
+                { id: 'kids-first-birthday-03', text: 'Happy 1st birthday, baby! May your wobbly walks lead to big adventures and may your giggles never stop.', tags: ['First birthday', 'Hopeful'] },
+                { id: 'kids-first-birthday-04', text: 'Our little bundle is one today! From the first cry to the first smile, you have been our biggest gift. Happy birthday.', tags: ['First birthday', 'Tender'] },
+                { id: 'kids-first-birthday-05', text: 'Happy first birthday! Today you might smash the cake, and we will all cheer. Welcome to your first party, little champion.', tags: ['First birthday', 'Funny'] },
+                { id: 'kids-first-birthday-06', text: 'To our darling who turned one: you are loved by more people than you can count. Happy birthday, sweet baby.', tags: ['First birthday', 'Loving'] },
+                { id: 'kids-first-birthday-07', text: 'One year of you, and the world has more laughter in it. Happy birthday, tiny human!', tags: ['First birthday', 'Sweet'] },
+            ],
+        },
+        {
+            id: 'from-parents',
+            title: 'From Mom and Dad',
+            wishes: [
+                { id: 'kids-from-parents-01', text: 'Happy birthday to our little explorer! Every day with you is a new discovery, and we would not change a minute. With all our love, Mummy and Papa.', tags: ['Parents', 'Warm'] },
+                { id: 'kids-from-parents-02', text: 'To our brave, curious child: you teach us something new every day. Happy birthday, with all our love.', tags: ['Parents', 'Proud'] },
+                { id: 'kids-from-parents-03', text: 'Happy birthday, my little one! I hope today is full of your favourite things: cake, cousins and a very late bedtime.', tags: ['Mom', 'Playful'] },
+                { id: 'kids-from-parents-04', text: 'You grew taller, wiser and a lot more talkative this year. We love every single word. Happy birthday, chatterbox!', tags: ['Parents', 'Funny'] },
+                { id: 'kids-from-parents-05', text: 'Happy birthday to the child who makes every ordinary day feel like a party. We are so proud of who you are becoming.', tags: ['Parents', 'Proud'] },
+                { id: 'kids-from-parents-06', text: 'Mama and Papa love you to the moon and back, and then once more for your birthday. Happy birthday, sweetheart!', tags: ['Parents', 'Sweet'] },
+                { id: 'kids-from-parents-07', text: 'Today you get to be the king or queen of the house. Choose the cake, choose the game and choose the music. Happy birthday, champion!', tags: ['Parents', 'Fun'] },
+            ],
+        },
+        {
+            id: 'young-kids',
+            title: 'For ages 3 to 8',
+            wishes: [
+                { id: 'kids-young-kids-01', text: 'Happy birthday! Today you may roar like a dinosaur, jump like a frog and have a second slice of cake.', tags: ['Ages 3-8', 'Dino'] },
+                { id: 'kids-young-kids-02', text: 'Happy birthday, superhero! May your cape be bright, your friends be many and your cake be chocolate.', tags: ['Ages 3-8', 'Superhero'] },
+                { id: 'kids-young-kids-03', text: 'You are six today, which means you can finally reach the top shelf of the biscuit tin. Happy birthday!', tags: ['Ages 3-8', 'Funny'] },
+                { id: 'kids-young-kids-04', text: 'Happy birthday to a kid who builds castles, finds worms and has the best laugh in town.', tags: ['Ages 3-8', 'Playful'] },
+                { id: 'kids-young-kids-05', text: 'Another year of silly faces and bedtime stories. Happy birthday, my funny little friend!', tags: ['Ages 3-8', 'Warm'] },
+                { id: 'kids-young-kids-06', text: 'Happy birthday to the little one who dances like nobody is watching and sings like everybody is listening!', tags: ['Ages 3-8', 'Joyful'] },
+                { id: 'kids-young-kids-07', text: 'Balloons are red, balloons are blue, it is your birthday and we love you!', tags: ['Ages 3-8', 'Rhyme'] },
+                { id: 'kids-young-kids-08', text: 'Happy birthday! May today bring pizza, puddles to jump in and a cake with extra sprinkles.', tags: ['Ages 3-8', 'Fun'] },
+            ],
+        },
+        {
+            id: 'classmates',
+            title: 'From friends and classmates',
+            wishes: [
+                { id: 'kids-classmates-01', text: 'Happy birthday! Thank you for sharing your tiffin with me. I hope your cake is as big as your smile.', tags: ['Classmate', 'Sweet'] },
+                { id: 'kids-classmates-02', text: 'Happy birthday to my best friend in class! I will save you the front seat on the bus.', tags: ['Classmate', 'Friendly'] },
+                { id: 'kids-classmates-03', text: 'Happy birthday! You are the fastest runner and the best at hide and seek. Have a great day!', tags: ['Classmate', 'Playful'] },
+                { id: 'kids-classmates-04', text: 'Happy birthday to my friend who always shares their crayons and laughs at my jokes. Eat lots of cake!', tags: ['Classmate', 'Kind'] },
+                { id: 'kids-classmates-05', text: 'Happy birthday! I am so happy you are in my class. Can we go on the slide at the party?', tags: ['Classmate', 'Excited'] },
+                { id: 'kids-classmates-06', text: 'Happy birthday to someone who makes recess better. See you at the party, and bring the best games!', tags: ['Classmate', 'Fun'] },
+                { id: 'kids-classmates-07', text: 'Happy birthday! Thank you for being my friend. You are the best partner for every science project.', tags: ['Classmate', 'Grateful'] },
+            ],
+        },
+        {
+            id: 'tweens',
+            title: 'For tweens, 9 to 13',
+            wishes: [
+                { id: 'kids-tweens-01', text: 'Happy 10th birthday! Ten years of your jokes, ideas and cartwheels. Cheers to the next ten of being you.', tags: ['Age 10', 'Proud'] },
+                { id: 'kids-tweens-02', text: 'Happy birthday! Double digits are different. Enjoy the freedom, the friends and the extra five minutes of screen time.', tags: ['Tween', 'Funny'] },
+                { id: 'kids-tweens-03', text: 'Happy 12th birthday! You are growing into someone special, kind and funny. Never lose the sparkle.', tags: ['Age 12', 'Warm'] },
+                { id: 'kids-tweens-04', text: 'Happy birthday to a kid who is almost a teen but still enjoys cake. We love both versions of you.', tags: ['Tween', 'Playful'] },
+                { id: 'kids-tweens-05', text: 'Happy 13th! The teenage years are coming and the eye rolls come with them. We love you anyway. Happy birthday!', tags: ['Age 13', 'Funny'] },
+                { id: 'kids-tweens-06', text: 'Happy birthday! May this year bring new friends, new skills and a big win in whatever game you love most.', tags: ['Tween', 'Motivating'] },
+            ],
+        },
+        {
+            id: 'long',
+            title: 'Longer letters to keep',
+            wishes: [
+                { id: 'kids-long-01', text: 'Happy birthday, my darling. When you were born, the whole room went quiet, and then everybody smiled. You have kept us smiling ever since, with your questions, your cartwheels and your habit of narrating every moment of the day. I hope you never lose your curiosity, your kindness to animals and your belief that every puddle is for jumping in. Today you are another year taller, and we are another year prouder. We love you to the stars and back, and then back again, just to be safe.', tags: ['Parents', 'Long'] },
+                { id: 'kids-long-02', text: 'Happy first birthday, little one. A year ago you arrived, and the world got a little warmer. You have already learned to laugh, to wave and to demand a snack with excellent timing. We do not know yet who you will be, but we already know you are loved by a very large family. May this year of walking, talking and getting into everything be full of wonder. Welcome to your first cake. Please do not eat the candles.', tags: ['First birthday', 'Long'] },
+                { id: 'kids-long-03', text: 'Happy birthday to the coolest kid I know. I love how you ask the biggest questions at the dinner table and how seriously you take every game of hide and seek. You remind me that the best parts of life are simple: a good friend, a good story and a very big piece of cake. Never stop being curious, brave and a little bit silly. I cannot wait to see what you build, draw and dream up this year.', tags: ['Relative', 'Long'] },
+                { id: 'kids-long-04', text: 'Happy birthday! I am so glad we sit together and trade snacks. You always laugh at my jokes, even the bad ones, and you never mind when I lose at tag. I hope your party has loud music, a tall cake and the best games. Thank you for being such a kind friend. I will race you to the cake as soon as the song ends. Remember to save the big piece for me.', tags: ['Classmate', 'Long'] },
+                { id: 'kids-long-05', text: 'Happy birthday, my little one. The house is quieter when you are not here, and my cupboard still keeps your favourite biscuits. You are the sunshine in my day and the reason I keep checking my phone for photos. I hope your birthday is full of balloons, friends and presents. Be kind, be brave and keep asking questions. I am sending you hugs, blessings and a very large helping of love. Come and visit soon, and I will make your favourite sweet.', tags: ['Grandparent', 'Long'] },
+                { id: 'kids-long-06', text: 'Happy birthday, champ. Another year of your laughter has made me a better dad. You test my patience, melt my heart with your hugs and show me the world as if it were brand new. I hope you never stop dancing in the kitchen or telling me about your day in great detail. I am proud of who you are, not just what you do. Today is all about you: choose the cake, the game and the film. I will be right beside you.', tags: ['Dad', 'Long'] },
+            ],
+        },
+    ],
+    guide: null,
+    tips: [
+        'Keep sentences short and use their name. Children love hearing it read aloud.',
+        'Mention what they love right now, such as a dinosaur, a cricket bat or a best friend. It shows you are paying attention.',
+        'For babies and toddlers, write for the grown-ups to read aloud. First-birthday messages often become keepsakes.',
+        'Add a photo of them with a favourite toy and let them blow out the candle on the card. Little ones love that part.',
+        'If the card will be shared, leave out private details like the school name or home address.',
+    ],
+    faqs: [
+        {
+            q: 'What do I write in a birthday card for a young child?',
+            a: 'Use short sentences and one thing they love. For example: "Happy birthday, Aarav! May your day have balloons, cake and a very loud roar." Add their age and read it aloud so they can hear their name.',
+        },
+        {
+            q: 'What is a sweet message for a baby\'s first birthday?',
+            a: 'Write to the baby and to the parents together: "One year of you, and the world has more laughter in it. Happy first birthday, little one." Parents often keep these notes, so a warm and simple line is best.',
+        },
+        {
+            q: 'What should a child write to a classmate on their birthday?',
+            a: 'Keep it in a kid\'s voice: "Happy birthday! Thank you for sharing your tiffin. I hope your cake is as big as your smile." One kind detail about the friend, like the games you play together, makes it special.',
+        },
+        {
+            q: 'Is it safe to send a birthday card link for a child?',
+            a: 'Share the link only with people you trust, such as parents and close family, and leave out the full name, school and address. Keep the message to a first name and a warm wish.',
+        },
+    ],
+    related: {
+        wishes: ['son', 'daughter', 'nephew', 'niece', 'family'],
+        occasions: [],
+        tools: ['age-calculator', 'birthday-countdown'],
+    },
+};
+
+export default hub;

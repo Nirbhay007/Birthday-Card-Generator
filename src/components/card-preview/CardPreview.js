@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element -- previews must render blob: and R2 URLs as-is */
 import { Crown } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { FREE_THEMES, FREE_PHOTO_LIMIT } from '@/lib/entitlements';
+import { FREE_PHOTO_LIMIT, isFreeLook } from '@/lib/entitlements';
 import styles from './CardPreview.module.css';
 
 const SIZE_CLASS = { tile: styles.tile, sm: styles.sm, md: styles.md, phone: styles.phone, lg: styles.lg };
@@ -109,6 +109,7 @@ function Photos({ photos, variant, lockedCount }) {
 
 /**
  * CardPreview({ theme = 'fun', name = 'Ananya', sender = '', message = '', age = null, photos = [],
+ *               heading = 'Happy Birthday', occasion = null,
  *               variant = 'free'|'paid', mode = 'full'|'gift'|'reveal'|'cake',
  *               size = 'thumb'|'tile'|'sm'|'md'|'phone'|'lg', ribbon = null|'vip'|'premiere',
  *               crown = false, lockedCount = 0, scene, overlay, ariaHidden = true, className })
@@ -116,6 +117,9 @@ function Photos({ photos, variant, lockedCount }) {
  * Hook-free and server-compatible: every preview on the site is this
  * component, never a screenshot. The free variant shows what really goes
  * live (VIP looks fall back to 'fun', 3 photos plus a gold "+N VIP" tile).
+ * `heading` replaces "Happy Birthday" ("Merry Christmas", "Happy Diwali");
+ * `occasion` (an occasion id, null for a birthday) keeps a festival's own look
+ * free in the free variant (isFreeLook), the same rule the real card follows.
  *
  * Choreography hooks: the wrapper carries data-theme/variant/mode/scene/size,
  * and parts carry data-part (frame, gift, lid, ribbon, hint, title, name,
@@ -132,6 +136,8 @@ export default function CardPreview({
     message = '',
     age = null,
     photos = [],
+    heading = 'Happy Birthday',
+    occasion = null,
     variant = 'free',
     mode = 'full',
     size = 'md',
@@ -143,7 +149,7 @@ export default function CardPreview({
     ariaHidden = true,
     className,
 }) {
-    const displayTheme = variant === 'free' && !FREE_THEMES.includes(theme) ? 'fun' : (theme || 'fun');
+    const displayTheme = variant === 'free' && !isFreeLook(theme, occasion) ? 'fun' : (theme || 'fun');
     const displayName = (typeof name === 'string' ? name.trim() : '') || 'Ananya';
     const staged = scene !== undefined && scene !== null;
     const rootData = {
@@ -152,6 +158,7 @@ export default function CardPreview({
         'data-mode': mode,
         'data-size': size,
         'data-scene': staged ? scene : undefined,
+        'data-occasion': occasion || undefined,
         'aria-hidden': ariaHidden ? true : undefined,
     };
 
@@ -175,7 +182,7 @@ export default function CardPreview({
     const header = (
         <div className={styles.head}>
             {crown ? <Crown className={styles.crown} strokeWidth={1.75} aria-hidden="true" /> : null}
-            <p className={styles.title} data-part="title">Happy Birthday</p>
+            <p className={styles.title} data-part="title">{heading || 'Happy Birthday'}</p>
             <p className={styles.name} data-part="name">{staged ? <Letters text={displayName} /> : displayName}</p>
             {age && (size === 'phone' || size === 'lg') ? <p className={styles.age}>Turning {age}</p> : null}
         </div>

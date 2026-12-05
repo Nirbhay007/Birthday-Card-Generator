@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { ArrowRight, MessageCircleHeart } from 'lucide-react';
 import { track } from '@/lib/track';
 import { writePrefill } from '@/lib/prefill';
+import { getCardCopy } from '@/lib/occasionCopy';
 
 export const REPLY_TEXT = 'I just blew out the candles on my birthday surprise. Thank you!';
 
@@ -29,15 +30,16 @@ export function trackOnce(event, extra) {
 /**
  * The thank-you the recipient sends back on WhatsApp. Free cards add a link
  * to BirthdayGen (?ref=reply) so the sender can make one too; paid cards
- * carry no BirthdayGen promo, so their reply is the thank-you alone.
+ * carry no BirthdayGen promo, so their reply is the thank-you alone. `text`
+ * is the thank-you itself (an occasion card words it for its occasion).
  */
-export function replyMessage({ withLink = false } = {}) {
-    if (!withLink) return REPLY_TEXT;
+export function replyMessage({ withLink = false, text = REPLY_TEXT } = {}) {
+    if (!withLink) return text;
     let origin = '';
     try {
         origin = window.location.origin;
     } catch { }
-    return origin ? `${REPLY_TEXT} Make someone a surprise too: ${origin}/?ref=reply` : REPLY_TEXT;
+    return origin ? `${text} Make someone a surprise too: ${origin}/?ref=reply` : text;
 }
 
 /** A name short enough to sit inside a button label. */
@@ -64,7 +66,8 @@ export default function ReplyCard({ page, quiet = false, noPromo = false }) {
     const isDemo = !!page?.isDemo;
     const sender = typeof page?.senderName === 'string' ? page.senderName.trim() : '';
     const makeBackLabel = sender ? `Make ${shortName(sender)} a surprise back` : 'Make your own surprise';
-    const replyHref = `https://wa.me/?text=${encodeURIComponent(replyMessage({ withLink: !noPromo }))}`;
+    const replyText = getCardCopy(page?.occasion, page?.cardLang).replyText;
+    const replyHref = `https://wa.me/?text=${encodeURIComponent(replyMessage({ withLink: !noPromo, text: replyText }))}`;
 
     useEffect(() => {
         if (!quiet && !noPromo && !isDemo) trackOnce('recipient_remix_shown', { path: '/b/[id]' });

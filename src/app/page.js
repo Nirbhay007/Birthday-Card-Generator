@@ -21,9 +21,12 @@ import ComparisonTable from '@/components/site/ComparisonTable';
 import FinalCta from '@/components/site/FinalCta';
 import StickyCreateBar from '@/components/site/StickyCreateBar';
 import InViewMark from '@/components/site/InViewMark';
+import OccasionSwitcher from '@/components/site/OccasionSwitcher';
 import { cn } from '@/lib/utils';
-import { getSoftwareApplicationSchema, getFAQSchema, getHowToSchema, serializeJsonLd } from '@/lib/seo';
+import { getSiteSchemas, getSoftwareApplicationSchema, getFAQSchema, serializeJsonLd } from '@/lib/seo';
 import { COUNTS, PLANS, PREMIERE_ENABLED, REFUND_LIVE, REFUND_POLICY, priceOf } from '@/lib/pricing';
+import { OCCASION_CARDS_ENABLED } from '@/lib/features';
+import { SITE_URL } from '@/lib/site';
 import { WISH_CATEGORIES } from '@/lib/wishesData';
 import styles from './page.module.css';
 
@@ -42,7 +45,7 @@ export const metadata = {
     },
 };
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 
 // Every price below comes from pricing.js (server HTML is INR-first).
 const P = {
@@ -76,7 +79,7 @@ const FAQS = [
     {
         question: PREMIERE_ENABLED ? 'What do VIP and Premiere add?' : 'What does VIP add?',
         answer: [
-            `VIP (${P.vip}) makes the card gorgeous: all ${COUNTS.looks} looks, ${COUNTS.songs} songs, all ${COUNTS.maxPhotos} photos kept forever, a keepsake image and no BirthdayGen promos on their card.`,
+            `VIP (${P.vip}) makes the card gorgeous: all ${COUNTS.looks} looks, ${COUNTS.songs} background songs, all ${COUNTS.maxPhotos} photos kept forever, a keepsake image and no BirthdayGen promos on their card.`,
             PREMIERE_ENABLED
                 ? `Premiere (${P.premiere}) is the midnight surprise: everything in VIP, plus it opens at 12:00 AM on their birthday (in your time zone), plays your voice note, ends with a birthday film and hides a secret gift they scratch to reveal.`
                 : null,
@@ -89,11 +92,11 @@ const FAQS = [
     },
     {
         question: 'Can I customize the design themes and add photos?',
-        answer: `Yes. A free card includes ${COUNTS.freeLooks} looks (Fun & Colorful and Classic Ivory), the classic birthday song and ${COUNTS.freePhotos} photos. VIP adds ${COUNTS.vipLooks} more looks, ${COUNTS.extraSongs} more songs and up to ${COUNTS.maxPhotos} photos. You can preview every look before you pay.`,
+        answer: `Yes. A free card includes ${COUNTS.freeLooks} looks (Fun & Colorful and Classic Ivory), the classic background song and ${COUNTS.freePhotos} photos. VIP adds ${COUNTS.vipLooks} more looks, ${COUNTS.extraSongs} more background songs and up to ${COUNTS.maxPhotos} photos. You can preview every look before you pay.`,
     },
     {
         question: 'Can I make a birthday website for free?',
-        answer: `Yes. Pick a free look, add their name, your message and up to ${COUNTS.freePhotos} photos, choose the classic song or none, and share the link. You only pay if you want more, from ${P.vip}.`,
+        answer: `Yes. Pick a free look, add their name, your message and up to ${COUNTS.freePhotos} photos, choose the classic background song or none, and share the link. You only pay if you want more, from ${P.vip}.`,
     },
     {
         question: 'How long does a created birthday page stay active?',
@@ -161,16 +164,19 @@ function Tag({ tone = 'paper', children }) {
 }
 
 export default function Home() {
+    const siteSchemas = getSiteSchemas(baseUrl);
     const softwareSchema = getSoftwareApplicationSchema(baseUrl);
     const faqSchema = getFAQSchema(FAQS);
-    const howToSchema = getHowToSchema(baseUrl);
     const wishCount = WISH_CATEGORIES.reduce((n, c) => n + c.wishes.length, 0);
 
     return (
         <>
+            {/* WebSite, Organization and WebApplication live here only, not on every route. */}
+            {siteSchemas.map((schema) => (
+                <script key={schema['@type']} type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(schema) }} />
+            ))}
             <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(softwareSchema) }} />
             <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }} />
-            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(howToSchema) }} />
 
             <SiteNav current="home" />
 
@@ -210,6 +216,7 @@ export default function Home() {
                                         ))}
                                     </ul>
                                 </div>
+                                {OCCASION_CARDS_ENABLED ? <OccasionSwitcher /> : null}
                             </div>
                             <HeroStage />
                         </div>
@@ -385,7 +392,7 @@ export default function Home() {
                                     <strong className="font-semibold text-ink">BirthdayGen</strong> is a free, web-based birthday website generator that turns
                                     standard greetings into interactive celebrations. Unlike traditional static e-cards, BirthdayGen websites
                                     offer <strong className="font-semibold text-ink">real-time microphone virtual candle blowing</strong>, custom memory photo
-                                    carousels, responsive theme switching, and background birthday song audio playback, accessible instantly on
+                                    carousels, responsive theme switching, and background birthday music playback, accessible instantly on
                                     mobile and desktop without app downloads. The core website is free to make and share; optional one-time
                                     upgrades are {PAID_LADDER}.
                                 </p>

@@ -8,16 +8,25 @@ import CelebrationBackground from '@/components/CelebrationBackground';
 import CandleBlower from '@/components/CandleBlower';
 import AudioPlayer from '@/components/AudioPlayer';
 import GiftGate from '@/components/card/GiftGate';
+import { GateBadge, GateHint, gateLine } from '@/components/card/GiftGateStatic';
 import RevealCountdown from '@/components/card/RevealCountdown';
 import HeartsBurst from '@/components/card/HeartsBurst';
 import ReplyCard, { trackOnce } from '@/components/card/ReplyCard';
 import { useBackToClose } from '@/hooks/useBackToClose';
 import { trackShare } from '@/lib/shareTracking';
 import { track } from '@/lib/track';
-import { FREE_THEMES, getEntitlements, resolveActiveMusic, resolveActiveTheme } from '@/lib/entitlements';
+import { EDITION_IDS, EDITION_PLAN, getEntitlements, isFreeLook, resolveActiveEdition, resolveActiveMusic, resolveActiveTheme } from '@/lib/entitlements';
 // planRank, not pricing: the recipient bundle must not carry the price catalogue.
 import { PLAN_RANK } from '@/lib/planRank';
 import { getLook } from '@/lib/cardLooks';
+import { PARTY_LIVE } from '@/lib/features';
+import { getCardCopy } from '@/lib/occasionCopy';
+// Light on purpose (ids, copy, poster markup): every card carries them; the openings and scenes themselves are lazy.
+import { EditionPoster, firstPhotoUrl } from '@/components/editions/posters';
+import { EDITION_HINTS, editionId, preloadEdition } from '@/components/editions/registry';
+import { SCENES } from '@/components/scenes/registry';
+import { nameWords, revealTimings } from '@/lib/editions/moments';
+import { mergePhotoMeta, splitLanePhotos } from '@/lib/memoryLane';
 
 // Heavy or conditional pieces load on demand (client-only page section).
 // Everything owner-only (the dock, the creator notice, the upgrade nudge, and
@@ -47,6 +56,16 @@ const RehearsalPlaceholder = dynamic(() => import('@/components/card/RehearsalEn
 // loaded only when the card's plan has them.
 const CelebrationSounds = dynamic(() => import('@/components/card/CelebrationSounds'), { ssr: false });
 const HandwrittenMessage = dynamic(() => import('@/components/card/HandwrittenMessage'), { ssr: false });
+// Scenes of the open card (src/components/scenes): the Premiere night sky and the
+// VIP memory lane, each its own chunk, mounted only when the card has them.
+const NightSkyScene = dynamic(() => import('@/components/scenes/NightSkyScene'), { ssr: false });
+const MemoryLaneScene = dynamic(() => import('@/components/scenes/MemoryLaneScene'), { ssr: false });
+const LaneOwnerButton = dynamic(() => import('@/components/scenes/lane/LaneOwnerButton'), { ssr: false });
+// "Their song" (a vinyl card after the message), the occasion cards' tap-to-celebrate moment, and the
+// reaction / live-party layer: each its own chunk, mounted only on a card that has it.
+const TheirSongCard = dynamic(() => import('@/components/song/TheirSongCard'), { ssr: false });
+const CelebrateMoment = dynamic(() => import('@/components/card/CelebrateMoment'), { ssr: false });
+const SocialLayer = dynamic(() => import('@/components/social/SocialLayer'), { ssr: false });
 
 // OwnerDock's stack height before it has measured itself (it reports the real
 // one through onHeight): the page reserves this much room at the bottom.
@@ -140,6 +159,24 @@ function modalQueryOf(q) {
     };
 }
 
+/**
+ * ?party=1 is the live party's guest link. A guest is a friend, not the birthday
+ * person: nothing they do counts (views, candles, love). The flag is remembered for
+ * this tab's session, so reloading or leaving the address bar's query behind keeps it.
+ */
+function readPartyGuest(pageId, q) {
+    const key = `bgen_party_guest_${pageId}`;
+    try {
+        if (q.get('party') === '1') {
+            sessionStorage.setItem(key, '1');
+            return true;
+        }
+        return !!sessionStorage.getItem(key);
+    } catch {
+        return q.get('party') === '1';
+    }
+}
+
 const REHEARSE_PLANS = ['vip', 'premiere', 'group'];
 
 /** ?rehearse=vip|premiere|group → the plan, else null. Only the owner's own device acts on it. */
@@ -164,6 +201,7 @@ const DEMO_FLAGS = {
     schedule: false,
     proofDismissed: false,
     rehearse: null,
+    partyGuest: false,
 };
 
 function readFlags(pageId, preview, search) {
@@ -195,6 +233,7 @@ function readFlags(pageId, preview, search) {
         // else: a recipient holding the creator's address-bar link sees the
         // plain card, and the param is stripped from their bar at mount.
         rehearse: ownerKey && !isViewerParam(q) ? rehearseParam(q) : null,
+        partyGuest: readPartyGuest(pageId, q),
     };
 }
 
@@ -243,55 +282,107 @@ function notify(options) {
     import('@/components/ui/toast').then(({ toast }) => toast(options)).catch(() => { });
 }
 
-/**
- * Split a message into sentences, keeping every character (e2e reads the
- * whole text). Line breaks the sender typed are kept (rendered pre-line),
- * with runs of blank lines capped at one.
- */
-function sentences(text) {
-    const clean = String(text || '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    const parts = clean.match(/[^.!?…]+(?:[.!?…]+["'”’)\]]*)?\s*/g);
-    return parts && parts.length ? parts : [clean];
+const EDITION_HOST_TIMEOUT_MS = 4000;
+const RECORD_COUNT = 3;
+const RECORD_HOLD_MS = 4000;
+const RECORD_GIVE_UP_MS = 20000;
+
+/** The opening an owner is trying on or rehearsing: the id, and the cities only a Paper plane uses. */
+function openingOf(id, places) {
+    return { edition: id, places: id === 'plane' ? places : null };
+}
+
+/** The higher of two plan ids ('free' < 'vip' < 'premiere' < 'group'); a missing one loses. */
+function higherPlan(a, b) {
+    return (PLAN_RANK[b] || 0) > (PLAN_RANK[a] || 0) ? b : a;
+}
+
+// The opening engine (EditionGate, EditionHero, EditionEffects), fetched once, and only for
+// a card that opens with something other than the Gift box.
+let editionHostModule = null;
+let editionHostPromise = null;
+function loadEditionHost() {
+    if (editionHostModule) return Promise.resolve(editionHostModule);
+    if (!editionHostPromise) {
+        editionHostPromise = import('@/components/editions/EditionHost')
+            .then((mod) => {
+                editionHostModule = mod;
+                return mod;
+            })
+            .catch((error) => {
+                editionHostPromise = null;
+                throw error;
+            });
+    }
+    return editionHostPromise;
 }
 
 /**
- * The name, letter by letter, grouped into words: each word is one
- * inline-block, so a line only breaks between words (a word wraps inside
- * itself only when it alone is wider than the screen). A hyphen ends a word
- * too (it stays on the first half), so 'Anne-Marie' may break after it.
- * --name-chars (the longest word) scales the font down so long names stay whole.
+ * The engine for `id` (an opening's id, or null for the Gift box), with the
+ * opening's own chunk warmed alongside it. `failed` turns true on a chunk
+ * error, or when the recipient has waited at the gate for over 4 s, and then
+ * stays true: the classic Gift box takes over and a late arrival never swaps
+ * the gate back mid-tap, so the card always opens.
  */
-function nameWords(name) {
-    const words = [];
-    let current = null;
-    let spaced = false;
-    Array.from(name).slice(0, 40).forEach((ch, i) => {
-        if (/\s/.test(ch)) {
-            current = null;
-            spaced = true;
-            return;
-        }
-        if (!current) {
-            current = { letters: [], spaceBefore: spaced && words.length > 0 };
-            words.push(current);
-            spaced = false;
-        }
-        current.letters.push({ ch, i });
-        if (ch === '-' || ch === '\u2010') current = null;
-    });
-    return words;
+function useEditionHost(id, waiting) {
+    const [host, setHost] = useState(editionHostModule);
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => {
+        if (!id || host || failed) return undefined;
+        let alive = true;
+        preloadEdition(id);
+        loadEditionHost()
+            .then((mod) => { if (alive) setHost(mod); })
+            .catch(() => { if (alive) setFailed(true); });
+        return () => { alive = false; };
+    }, [id, host, failed]);
+
+    useEffect(() => {
+        if (!id || !waiting || host || failed) return undefined;
+        const timer = window.setTimeout(() => setFailed(true), EDITION_HOST_TIMEOUT_MS);
+        return () => window.clearTimeout(timer);
+    }, [id, waiting, host, failed]);
+
+    return { host: id ? host : null, failed };
 }
 
-function RevealHeader({ page, paid, headingRef, handwriting = false }) {
+/**
+ * The gate while the opening engine loads: the same poster the server painted,
+ * as a real button. A tap is remembered (window.__bgcTap) and EditionGate plays
+ * it the moment it is ready, whether or not the server's early-tap script ran.
+ */
+function OpeningPlaceholder({ id, page, photos }) {
+    const name = page.recipientName || 'Friend';
+    const copy = getCardCopy(page.occasion, page.cardLang);
+    return (
+        <section className={`bgc-gate ed-gate ed-gate--${id}`} aria-label={copy.gateSection(name)}>
+            <div className="flex flex-col items-center gap-5">
+                <GateBadge page={page} />
+                <h1 className="bgc-gate-name">{name}</h1>
+                <p className="bgc-gate-from">{gateLine(page)}</p>
+                <button
+                    type="button"
+                    className="bgc-gift-btn ed-gate-btn mt-3"
+                    data-early-gift=""
+                    aria-label={copy.gateLabel(name)}
+                    onClick={() => { try { window.__bgcTap = Date.now(); } catch { } }}
+                >
+                    <span className="ed-stage">
+                        <EditionPoster id={id} page={page} photoUrl={id === 'stardust' ? firstPhotoUrl(photos) : ''} />
+                    </span>
+                    <GateHint>{EDITION_HINTS[id]}</GateHint>
+                </button>
+            </div>
+        </section>
+    );
+}
+
+function RevealHeader({ page, paid, headingRef, handwriting = false, heading = 'Happy Birthday' }) {
     const name = page.recipientName || 'Friend';
     const words = nameWords(name);
-    const letterCount = words.reduce((n, w) => n + w.letters.length, 0);
-    const longest = Math.max(1, ...words.map((w) => w.letters.length));
-    const parts = page.message ? sentences(page.message) : [];
-    const lettersEnd = 160 + Math.min(letterCount, 24) * 40;
-    const sentenceStart = 360;
-    const step = parts.length > 1 ? Math.min(120, 1200 / parts.length) : 0;
-    const senderDelay = sentenceStart + Math.min(1200, parts.length * step) + 160;
+    // The reveal's timing lives in one place, so the openings' sign-off cue cannot drift from it.
+    const { parts, longest, lettersEnd, sentenceStart, step, senderDelay } = revealTimings(page);
 
     return (
         <header className="text-center">
@@ -300,7 +391,7 @@ function RevealHeader({ page, paid, headingRef, handwriting = false }) {
             ) : null}
             {/* Focus lands here when the gift opens (tabIndex -1), so keyboard
                 and screen-reader users continue from the reveal. */}
-            <h1 ref={headingRef} tabIndex={-1} className="bgc-heading bgc-rise m-0 text-[2rem] font-bold leading-tight focus:outline-none sm:text-[2.75rem]">Happy Birthday</h1>
+            <h1 ref={headingRef} tabIndex={-1} className="bgc-heading bgc-rise m-0 text-[2rem] font-bold leading-tight focus:outline-none sm:text-[2.75rem]">{heading}</h1>
             <p className="bgc-name mt-1" style={{ '--name-chars': longest }}>
                 <span aria-hidden="true">
                     {words.map((word, wi) => (
@@ -319,7 +410,7 @@ function RevealHeader({ page, paid, headingRef, handwriting = false }) {
                 <span className="sr-only">{name}</span>
             </p>
             {parts.length ? (
-                <div className="bgc-panel bgc-rise mx-auto mt-7 max-w-xl rounded-[28px] px-5 py-6 text-left sm:px-8 sm:text-center" style={{ '--d': `${Math.min(lettersEnd, 520)}ms` }}>
+                <div className="bgc-panel bgc-rise mx-auto mt-7 max-w-xl rounded-[28px] px-5 py-6 text-left sm:px-8 sm:text-center" data-ed-anchor="message" style={{ '--d': `${Math.min(lettersEnd, 520)}ms` }}>
                     {handwriting ? (
                         // Paid cards (ent.handwriting): the message writes itself in ink.
                         <HandwrittenMessage
@@ -405,6 +496,8 @@ function LiveExperience(props) {
 
 function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo = false, search = '' }) {
     const [clientVipData, setClientVipData] = useState(null);
+    // The owner block of GET /api/birthday/[id] (opens, loves, saved Premiere inputs and openings).
+    const [ownerData, setOwnerData] = useState(null);
     // The real card: what is saved and paid for.
     const realPage = clientVipData?.page || page;
     const realPhotos = useMemo(() => {
@@ -421,33 +514,68 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
     // A buyer who opened their receipt on another device sees the card as
     // the recipient would, but nothing they do is counted.
     const ownerHint = flags.ownerHint && !isOwner;
+    // A friend who opened the live party's guest link (?party=1): not the birthday person, so
+    // never a recipient view (no view, candle or love is counted for a guest).
+    const partyGuest = !demo && flags.partyGuest && !isOwner;
     // Demo cards count nothing: they are never a "recipient view" that writes.
-    const recipientView = !demo && !isOwner && !previewMode && !flags.viewer && !ownerHint;
+    const recipientView = !demo && !isOwner && !previewMode && !flags.viewer && !ownerHint && !partyGuest;
 
     // Dress rehearsal: { plan, status: 'loading' | 'ready', data: { page, photos, status } }.
     // A param for a plan the card already has is ignored (nothing to rehearse).
     const [rehearsal, setRehearsal] = useState(() => {
         if (!flags.rehearse || PLAN_RANK[flags.rehearse] <= PLAN_RANK[planOf(page)]) return null;
-        return { plan: flags.rehearse, status: 'loading', data: null };
+        return { plan: flags.rehearse, edition: null, status: 'loading', data: null };
     });
     const rehearsing = ownerView && !!rehearsal;
     const rehearsalData = rehearsing && rehearsal.status === 'ready' ? rehearsal.data : null;
-    // Try-on: { theme?, music? } painted over the real card, never saved until kept.
+    // Try-on: { theme?, music?, edition? } painted over the real card, never saved until kept.
     const [trial, setTrial] = useState(null);
-    const trialVip = !!trial?.theme && !FREE_THEMES.includes(trial.theme);
+    const trialVip = !!trial?.theme && !isFreeLook(trial.theme, realPage.occasion);
 
-    // The card shown.
+    // The owner's saved cities for a Paper plane (the card page only carries them
+    // once the plan shows the plane), so a try-on or rehearsal can draw the route.
+    const ownerPlaces = useMemo(() => {
+        const owner = ownerData?.owner;
+        const from = owner && 'fromPlace' in owner ? owner.fromPlace : realPage.places?.from;
+        const to = owner && 'toPlace' in owner ? owner.toPlace : realPage.places?.to;
+        return from || to ? { from: from || null, to: to || null } : null;
+    }, [ownerData, realPage.places]);
+
+    // The card shown. An opening the owner is trying on, or rehearsing without having
+    // saved it, replaces the card's own.
+    const rehearsalEdition = rehearsal?.edition || null;
     const activePage = useMemo(() => {
-        if (rehearsalData) return rehearsalData.page;
-        if (trial) return { ...realPage, theme: trial.theme || realPage.theme, music: trial.music || realPage.music };
+        if (rehearsalData) {
+            return rehearsalEdition ? { ...rehearsalData.page, ...openingOf(rehearsalEdition, ownerPlaces) } : rehearsalData.page;
+        }
+        if (trial) {
+            return {
+                ...realPage,
+                theme: trial.theme || realPage.theme,
+                music: trial.music || realPage.music,
+                ...(trial.edition ? openingOf(trial.edition, ownerPlaces) : null),
+            };
+        }
         return realPage;
-    }, [rehearsalData, trial, realPage]);
+    }, [rehearsalData, rehearsalEdition, trial, realPage, ownerPlaces]);
     const activePhotos = rehearsalData ? rehearsalData.photos : realPhotos;
+    // How the shown card opens: an opening id, or null for the Gift box.
+    const openingId = editionId(activePage.edition);
 
     // What the shown card can do vs. what the real card can do. Owner
     // decisions (customize, scheduling, the dock) read the real one.
     const ent = useMemo(() => ({ ...getEntitlements(activePage), ...(activePage.ent || {}) }), [activePage]);
     const realEnt = useMemo(() => ({ ...getEntitlements(realPage), ...(realPage.ent || {}) }), [realPage]);
+    // The memory lane takes the dated photos (VIP and up); the rest stay in the gallery.
+    const lane = useMemo(() => splitLanePhotos(activePhotos, !!ent.memoryLane), [activePhotos, ent.memoryLane]);
+    // Premiere with birth details: the sky the night they were born plays after the candles.
+    const skyEligible = SCENES.nightSky.eligible({ ...activePage, ent });
+    // The words this card says for its occasion (Happy Birthday, Merry Christmas, ...).
+    const copy = getCardCopy(activePage.occasion, activePage.cardLang);
+    const celebrates = copy.moment === 'celebrate';
+    // "Their song" replaces the card's music (the chip still mutes it); an owner's try-on of another song goes on top.
+    const song = activePage.song?.url ? activePage.song : null;
+    const songPlays = !!song && !trial?.music;
     const plan = realEnt.plan || planOf(realPage);
     const paid = !!realEnt.paid;
     // Dressed as a paid card: the real plan, the rehearsal's, or a VIP look being tried on.
@@ -476,9 +604,10 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         if (ownerHere ? revealPending(page) : page.sealed) return 'countdown';
         return 'gate';
     });
+    // The opening engine, once the card has one to play (fetched while a sealed card counts down, too).
+    const { host: editionHost, failed: editionFailed } = useEditionHost(openingId, stage === 'gate' && !sealedWait);
     const [candleDone, setCandleDone] = useState(false);
     const [heartCount, setHeartCount] = useState(page.loves || 0);
-    const [ownerData, setOwnerData] = useState(null);
     const [ownerLoading, setOwnerLoading] = useState(flags.owner && !flags.viewer);
     const [showCreatorNotice, setShowCreatorNotice] = useState(true);
     const [copiedNotice, setCopiedNotice] = useState(false);
@@ -491,6 +620,10 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
     const [tryNonce, setTryNonce] = useState(0);
     // The room the dock (or the try-on tray) takes at the bottom; they report it.
     const [dockH, setDockH] = useState(DOCK_HEIGHT);
+    // Bumped to mount a fresh gate: "Replay the opening", and a try-on of another opening.
+    const [gateNonce, setGateNonce] = useState(0);
+    // The owner's "Record the opening": { n } counts 3-2-1, then { n: 0 } while it plays and holds.
+    const [recording, setRecording] = useState(null);
 
     // ?created=1 opens the post-create sheet (prices, share, upgrade) only in
     // the creator's own browser: a link copied from the address bar must
@@ -511,6 +644,10 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
     const stageBeforeRef = useRef(rehearsal ? { stage } : null);
     const rehearsingRef = useRef(rehearsing);
     const endRehearsalRef = useRef(null);
+    // 'open' when an opening try-on pulled an open card back to its gate: closing the tray returns there.
+    const trayStageRef = useRef(null);
+    const recordingRef = useRef(false);
+    const ownerPlacesRef = useRef(ownerPlaces);
     const blowTrackedRef = useRef(false);
     const candlePostedRef = useRef(false);
     const viewPostedRef = useRef(false);
@@ -530,6 +667,8 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         entRef.current = realEnt;
         stageRef.current = stage;
         rehearsingRef.current = rehearsing;
+        ownerPlacesRef.current = ownerPlaces;
+        recordingRef.current = !!recording;
     });
 
     // Drop the one-shot flags from the address bar (they are in `flags`). Runs
@@ -592,6 +731,8 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                 const currentRank = PLAN_RANK[planOf(base)] || 0;
                 const planToUse = PLAN_RANK[nextPlan] >= currentRank ? nextPlan : planOf(base);
                 const nextEnt = getEntitlements({ plan: planToUse, isVip: true, isVipPro: true, isGroup: planToUse === 'group' });
+                // The opening the owner saved while it was locked now plays (with the cities the owner saved).
+                const nextEdition = resolveActiveEdition({ edition: base.originalEdition || base.edition }, nextEnt);
                 return {
                     page: {
                         ...base,
@@ -601,6 +742,7 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                         isGroup: base.isGroup || planToUse === 'group',
                         theme: base.originalTheme || base.theme || 'royal',
                         music: e?.detail?.track || base.originalMusic || base.music || 'classic',
+                        ...openingOf(nextEdition, ownerPlacesRef.current),
                         lockedPhotosCount: 0,
                         ent: { ...(base.ent || {}), ...nextEnt },
                     },
@@ -663,7 +805,8 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                     || freshPhotos.length > (photos?.length || 0)
                     || (!!page.sealed && !fresh.sealed)
                     || (flags.owner && (fresh.theme !== page.theme || fresh.music !== page.music
-                        || fresh.voiceUrl !== page.voiceUrl || fresh.revealAt !== page.revealAt || fresh.secretGift !== page.secretGift));
+                        || fresh.voiceUrl !== page.voiceUrl || fresh.revealAt !== page.revealAt || fresh.secretGift !== page.secretGift
+                        || fresh.originalEdition !== page.originalEdition));
                 if (improved) {
                     setClientVipData({ page: fresh, photos: freshPhotos.length ? freshPhotos : photos });
                     // An upgrade return makes this browser the owner only with
@@ -854,17 +997,21 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         endRehearsalRef.current = endRehearsal;
     });
 
-    const startRehearsal = useCallback((target) => {
+    // `options.edition` rehearses that opening instead of the saved one (the plan
+    // sheet's "See it open" chips); `options` may also be an event, which has none.
+    const startRehearsal = useCallback((target, options) => {
         if (!ownerViewRef.current || rehearsingRef.current) return;
         const next = REHEARSE_PLANS.includes(target) ? target : 'vip';
+        const edition = typeof options?.edition === 'string' && EDITION_IDS.includes(options.edition) ? options.edition : null;
         stageBeforeRef.current = { stage: stageRef.current };
         rehearsingRef.current = true;
         // A try-on in progress gives way to the rehearsal.
+        trayStageRef.current = null;
         setTrayOpen(false);
         setTrial(null);
         setTryNonce(0);
         setRehearseParam(next);
-        setRehearsal({ plan: next, status: 'loading', data: null });
+        setRehearsal({ plan: next, edition, status: 'loading', data: null });
         try { window.scrollTo({ top: 0 }); } catch { }
     }, [setRehearseParam]);
 
@@ -927,10 +1074,11 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
     };
 
     // 'Preview it as them' from the upgrade sheet: close it, then rehearse.
-    const rehearseFromSheet = useCallback((target) => {
+    const rehearseFromSheet = useCallback((target, options) => {
+        if (options?.edition) track('edition_preview', { cardId: pageId, label: `sheet:${options.edition}` });
         closeVipModal('rehearse');
-        startRehearsal(target);
-    }, [closeVipModal, startRehearsal]);
+        startRehearsal(target, options);
+    }, [closeVipModal, startRehearsal, pageId]);
 
     // ── Try-on (free-plan owners): a look or song painted over the real card,
     // saved only by 'Keep'. Closing the tray puts the card back.
@@ -941,10 +1089,23 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         setTrayOpen(true);
     }, [pageId]);
 
+    // Back to the start of the card: its gate, with the candles unlit again. Used by
+    // "Replay the opening" and when the tray shows another opening on the owner's card.
+    const backToGate = useCallback(() => {
+        setCandleDone(false);
+        setGateNonce((n) => n + 1);
+        setStage('gate');
+        try { window.scrollTo({ top: 0 }); } catch { }
+    }, []);
+
     const closeTray = useCallback(() => {
         setTrayOpen(false);
         setTrial(null);
         setTryNonce(0);
+        // An opening try-on took the open card back to its gate: put it back.
+        const back = trayStageRef.current;
+        trayStageRef.current = null;
+        if (back) setStage((s) => (s === 'gate' ? back : s));
     }, []);
     useBackToClose(ownerView && trayMounted && trayOpen, closeTray, 'try-on');
 
@@ -952,17 +1113,90 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         setTrial((prev) => ({ ...(prev || {}), ...pick }));
         // A song tap also starts that song (AudioPlayer tryNonce).
         if (pick.music) setTryNonce((n) => n + 1);
-    }, []);
+        // An opening tap replays the gate on the owner's own card ("Tap the card above to open it").
+        if (typeof pick.edition === 'string' && EDITION_IDS.includes(pick.edition)) {
+            track('edition_preview', { cardId: pageId, label: `tryon:${pick.edition}` });
+            if (stageRef.current === 'open') trayStageRef.current = 'open';
+            if (stageRef.current !== 'gate') backToGate();
+            else setGateNonce((n) => n + 1);
+        }
+    }, [pageId, backToGate]);
 
     const resetTrial = useCallback(() => {
         setTrial(null);
         setTryNonce(0);
     }, []);
 
+    // ── "Record the opening" (owner only, from the dock): the card's chrome steps
+    // aside, 3-2-1 counts down over the closed card, the opening plays and the
+    // hero holds for a few seconds, for the phone's own screen recorder. Nothing is
+    // captured or sent by us.
+    const startRecording = useCallback(() => {
+        if (!ownerViewRef.current || rehearsingRef.current || recordingRef.current) return;
+        trayStageRef.current = null;
+        setTrayOpen(false);
+        setTrial(null);
+        setTryNonce(0);
+        backToGate();
+        setRecording({ n: RECORD_COUNT });
+    }, [backToGate]);
+
+    const cancelRecording = useCallback(() => setRecording(null), []);
+
+    const recordingN = recording ? recording.n : null;
+    useEffect(() => {
+        if (recordingN == null || recordingN <= 0) return undefined;
+        const timer = window.setTimeout(() => {
+            if (recordingN > 1) {
+                setRecording({ n: recordingN - 1 });
+                return;
+            }
+            setRecording({ n: 0 });
+            // The count is the tap: the gate, whichever it is (Gift box or an opening), opens.
+            try { document.querySelector('.bgc-gate button.bgc-gift-btn')?.click(); } catch { }
+        }, 1000);
+        return () => window.clearTimeout(timer);
+    }, [recordingN]);
+
+    // While it plays: hold on the hero once the card is open, and never get stuck.
+    const recordingPlays = recordingN === 0;
+    useEffect(() => {
+        if (!recordingPlays) return undefined;
+        const timer = window.setTimeout(() => setRecording(null), stage === 'open' ? RECORD_HOLD_MS : RECORD_GIVE_UP_MS);
+        return () => window.clearTimeout(timer);
+    }, [recordingPlays, stage]);
+
+    // A saved opening (the PATCH response `page`, from Keep or from the tray's
+    // "Add cities") onto the card: what it will play, the cities, and `saved`.
+    // The card still shows the Gift box until the plan includes the opening.
+    const applySavedOpening = useCallback((saved) => {
+        if (!saved || typeof saved.edition !== 'string') return;
+        setClientVipData((prev) => {
+            const base = prev?.page || page;
+            const edition = resolveActiveEdition({ edition: saved.edition }, getEntitlements(base));
+            const cities = saved.fromPlace || saved.toPlace ? { from: saved.fromPlace || null, to: saved.toPlace || null } : null;
+            return {
+                page: {
+                    ...base,
+                    originalEdition: saved.edition,
+                    ...openingOf(edition, cities),
+                    saved: { ...(base.saved || {}), ...(saved.saved || {}) },
+                },
+                photos: prev?.photos || photos,
+            };
+        });
+        setOwnerData((d) => ({
+            owner: { ...(d?.owner || {}), edition: saved.edition, fromPlace: saved.fromPlace || null, toPlace: saved.toPlace || null },
+        }));
+    }, [page, photos]);
+
     // Keep: save the picks with the existing PATCH (a free card may store a VIP
-    // look; it shows the free fallback until paid), then open VIP checkout for
-    // a VIP pick. A free-only pick just saves and shows.
-    const keepTrial = useCallback(async ({ pay }) => {
+    // look or a paid opening; it shows the free fallback until paid), then open
+    // checkout at the plan the picks need: VIP for a VIP look or song, the
+    // opening's own plan for an opening the card does not include yet (the
+    // highest wins). A free-only pick just saves and shows.
+    // `onKeep({ pay, plan })`: `pay` = a VIP look or song, `plan` = a plan the tray already knows is needed.
+    const keepTrial = useCallback(async ({ pay, plan: needed } = {}) => {
         if (!trial || trialBusy) return;
         const token = readToken(pageId);
         if (!token) {
@@ -971,10 +1205,12 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         }
         setTrialBusy(true);
         track('tryon_keep_click', { cardId: pageId, label: pay ? 'vip' : 'free' });
+        if (trial.edition) track('edition_keep_click', { cardId: pageId, label: trial.edition });
         try {
             const body = {};
             if (trial.theme) body.theme = trial.theme;
             if (trial.music) body.music = trial.music;
+            if (trial.edition) body.edition = trial.edition;
             const r = await fetch(`/api/birthday/${pageId}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json', 'x-edit-token': token },
@@ -999,15 +1235,21 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                     photos: prev?.photos || photos,
                 };
             });
+            if (trial.edition) applySavedOpening(saved);
+            // The plan the picks need: the caller's, VIP for a VIP look or song, an opening's own.
+            let target = pay ? 'vip' : null;
+            if (REHEARSE_PLANS.includes(needed)) target = higherPlan(target, needed);
+            const openingPlan = trial.edition ? EDITION_PLAN[trial.edition] : null;
+            if (REHEARSE_PLANS.includes(openingPlan) && !entRef.current.editions?.includes(trial.edition)) target = higherPlan(target, openingPlan);
             closeTray();
-            if (pay) openVipModal({ plan: 'vip', source: 'tryon' });
-            else notify({ title: 'Saved', description: 'Your card has its new look.', tone: 'success' });
+            if (target) openVipModal({ plan: target, source: 'tryon' });
+            else notify({ title: 'Saved', description: trial.edition ? 'Your card has its new opening.' : 'Your card has its new look.', tone: 'success' });
         } catch (err) {
             notify({ title: "Couldn't save that", description: err?.message || 'Try again in a moment.', tone: 'error' });
         } finally {
             setTrialBusy(false);
         }
-    }, [trial, trialBusy, pageId, page, photos, closeTray, openVipModal]);
+    }, [trial, trialBusy, pageId, page, photos, closeTray, openVipModal, applySavedOpening]);
 
     useEffect(() => {
         if (!sheetShown) {
@@ -1099,6 +1341,11 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
             import('canvas-confetti').catch(() => { });
             if (activePage.voiceUrl) import('@/components/card/VoiceNotePlayer').catch(() => { });
             if (ent.handwriting) import('@/components/card/HandwrittenMessage').catch(() => { });
+            // The scenes below the candles, for the cards that have them (their chunks stay off every other card).
+            if (skyEligible) SCENES.nightSky.load().catch(() => { });
+            if (lane.on) SCENES.memoryLane.load().catch(() => { });
+            if (songPlays) import('@/components/song/TheirSongCard').catch(() => { });
+            if (celebrates) import('@/components/card/CelebrateMoment').catch(() => { });
         };
         if (typeof window.requestIdleCallback === 'function') {
             const id = window.requestIdleCallback(warm, { timeout: 2500 });
@@ -1106,7 +1353,7 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         }
         const t = window.setTimeout(warm, 1200);
         return () => window.clearTimeout(t);
-    }, [activePage.voiceUrl, ent.handwriting]);
+    }, [activePage.voiceUrl, ent.handwriting, skyEligible, lane.on, songPlays, celebrates]);
 
     const handleOpened = () => setStage('open');
     const handleCountdownDone = useCallback(() => setStage('gate'), []);
@@ -1271,13 +1518,14 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
 
     // ── Premiere settings save → reflect on the card without a reload.
     const onPremiereSaved = useCallback(({ field, value } = {}) => {
-        if (!['voiceUrl', 'revealAt', 'secretGift'].includes(field)) return;
+        if (!['voiceUrl', 'revealAt', 'secretGift', 'born'].includes(field)) return;
         setClientVipData((prev) => {
             const base = prev?.page || page;
             const saved = { ...(base.saved || {}) };
             if (field === 'voiceUrl') saved.voice = !!value;
             if (field === 'revealAt') saved.reveal = !!value;
             if (field === 'secretGift') saved.secretGift = !!value;
+            if (field === 'born') saved.born = !!value;
             return { page: { ...base, [field]: value || null, saved }, photos: prev?.photos || photos };
         });
         setOwnerData((d) => ({ owner: { ...(d?.owner || {}), [field]: value || null } }));
@@ -1288,6 +1536,7 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
             if (field === 'voiceUrl') rsaved.voice = !!value;
             if (field === 'revealAt') rsaved.reveal = !!value;
             if (field === 'secretGift') rsaved.secretGift = !!value;
+            if (field === 'born') rsaved.born = !!value;
             return { ...r, data: { ...r.data, page: { ...r.data.page, [field]: value || null, saved: rsaved } } };
         });
         // Turning the midnight lock off while its countdown is showing drops
@@ -1296,11 +1545,21 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
         if (field === 'revealAt' && !value) setStage((s) => (s === 'countdown' ? 'gate' : s));
     }, [page, photos]);
 
+    // The memory lane's years and captions, saved from the card (LaneOwnerButton): the shown photos
+    // and the rehearsal's follow at once. `items` = [{ id, year, month, caption }], `order` = ids.
+    const onLaneSaved = useCallback(({ items, order } = {}) => {
+        setClientVipData((prev) => ({ page: prev?.page || page, photos: mergePhotoMeta(prev?.photos || photos, items, order) }));
+        setRehearsal((r) => (r?.data ? { ...r, data: { ...r.data, photos: mergePhotoMeta(r.data.photos, items, order) } } : r));
+    }, [page, photos]);
+
     // The sheets below read the REAL card (the rehearsal and try-on only paint over it).
+    // `born` is what the owner saved ({ on, time, tz, place } | null), `age` the card's: the night sky step opens on both.
     const premiereInitial = useMemo(() => ({
         voiceUrl: ownerData?.owner?.voiceUrl ?? realPage.voiceUrl ?? null,
         revealAt: ownerData?.owner?.revealAt ?? realPage.revealAt ?? null,
         secretGift: ownerData?.owner?.secretGift ?? realPage.secretGift ?? null,
+        born: ownerData?.owner?.born ?? realPage.born ?? null,
+        age: realPage.age ?? null,
     }), [ownerData, realPage]);
 
     const modalCard = useMemo(() => ({
@@ -1316,19 +1575,24 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
     }), [realPage, realPhotos, premiereInitial]);
 
     // Audio keeps one instance across a hot-swap: clone the server slot with
-    // the live track instead of replacing it.
+    // the live track instead of replacing it. "Their song" is the 'custom' track
+    // with its own src, even when the card's music is off (the song may also
+    // arrive late: a sealed card hands it over when it unseals).
+    const audioProps = songPlays
+        ? { track: 'custom', src: song.url, customName: song.title || null }
+        : { track: activePage.music || 'classic', src: null, customName: null };
     let renderedAudio = null;
     if (React.isValidElement(audioSlot)) {
-        renderedAudio = React.cloneElement(audioSlot, { track: activePage.music || 'classic', placement: 'top-right', tryNonce });
-    } else if (activePage.music && activePage.music !== 'off') {
-        renderedAudio = <AudioPlayer track={activePage.music} placement="top-right" tryNonce={tryNonce} startOpen={stage === 'open'} />;
+        renderedAudio = React.cloneElement(audioSlot, { ...audioProps, placement: 'top-right', tryNonce });
+    } else if (songPlays || (activePage.music && activePage.music !== 'off')) {
+        renderedAudio = <AudioPlayer {...audioProps} placement="top-right" tryNonce={tryNonce} startOpen={stage === 'open'} />;
     }
 
     const footer = React.isValidElement(shareSlot) ? React.cloneElement(shareSlot, { page: activePage, ent }) : shareSlot;
 
     const name = activePage.recipientName || 'Friend';
     // The owner's own notice and dock give way to the ribbon while rehearsing.
-    const ownerChrome = ownerView && !rehearsing;
+    const ownerChrome = ownerView && !rehearsing && !recording;
     // While trying looks on, the notice steps aside so the card itself shows.
     const noticeVisible = ownerChrome && showCreatorNotice && !trayOpen;
     const hasTopBand = previewMode || noticeVisible || ownerHint;
@@ -1356,6 +1620,12 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
     const topPad = hasTopBand ? '40px' : 'max(72px, calc(env(safe-area-inset-top) + 56px))';
     const rehearsalLoading = rehearsing && !rehearsalData;
     const rehearsalPremiere = rehearsing && rehearsal.plan !== 'vip';
+    // The reaction ask and the live party room, for a card that has either. A rehearsal or demo of a
+    // Group card shows the party with three labelled pretend friends (nothing is joined or sent).
+    const simulatedGroup = (demo || rehearsing) && PARTY_LIVE && !!ent.party;
+    const socialOn = !rehearsalLoading && (!!activePage.reactionAsk || !!activePage.party || simulatedGroup);
+    const socialStage = stage === 'gate' && sealedWait ? 'countdown' : stage;
+    const { EditionGate, EditionHero, EditionEffects } = editionHost || {};
 
     return (
         <div
@@ -1435,7 +1705,23 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
             ) : null}
 
             {!rehearsalLoading && stage === 'gate' && !sealedWait ? (
-                <GiftGate page={activePage} isOwner={!rehearsing && !demo && (hasTopBand || ownerView)} onOpenStart={handleOpenStart} onOpened={handleOpened} />
+                openingId && !editionFailed ? (
+                    // How it opens: the Paper plane, the Holo foil... Until the engine has loaded, the same poster the server painted.
+                    EditionGate ? (
+                        <EditionGate
+                            key={`${openingId}:${gateNonce}`}
+                            page={activePage}
+                            photos={activePhotos}
+                            isOwner={!rehearsing && !demo && (hasTopBand || ownerView)}
+                            onOpenStart={handleOpenStart}
+                            onOpened={handleOpened}
+                        />
+                    ) : (
+                        <OpeningPlaceholder id={openingId} page={activePage} photos={activePhotos} />
+                    )
+                ) : (
+                    <GiftGate key={gateNonce} page={activePage} isOwner={!rehearsing && !demo && (hasTopBand || ownerView)} onOpenStart={handleOpenStart} onOpened={handleOpened} />
+                )
             ) : null}
 
             {!rehearsalLoading && stage === 'open' ? (
@@ -1448,7 +1734,14 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                     }}
                 >
                     <div className="mx-auto w-full max-w-xl">
-                        <RevealHeader page={activePage} paid={shownPaid} headingRef={headingRef} handwriting={!!ent.handwriting} />
+                        {openingId && !editionFailed && EditionHero ? (
+                            <>
+                                {/* The frame the opening ends on (its own "Replay the opening" under it), and its open-stage effects. */}
+                                <EditionHero page={activePage} photos={activePhotos} onReplay={recording ? undefined : backToGate} />
+                                <EditionEffects page={activePage} photos={activePhotos} />
+                            </>
+                        ) : null}
+                        <RevealHeader page={activePage} paid={shownPaid} headingRef={headingRef} handwriting={!!ent.handwriting} heading={copy.heading} />
 
                         {activePage.voiceUrl && ent.voiceNote !== false ? (
                             <div className="bgc-rise mt-8" style={{ '--d': '700ms' }}>
@@ -1460,8 +1753,18 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                             </div>
                         ) : null}
 
-                        <div className="theme-card bgc-rise mt-8 rounded-[28px] px-4 pb-4 pt-6 sm:px-8 sm:pt-8" style={{ '--d': '520ms' }}>
-                            <CandleBlower age={activePage.age} recipientName={activePage.recipientName} onBlow={handleCandleBlown} sticky />
+                        {songPlays ? (
+                            <div className="bgc-rise mt-8" style={{ '--d': '640ms' }}>
+                                <TheirSongCard song={song} name={activePage.recipientName} from={activePage.senderName} />
+                            </div>
+                        ) : null}
+
+                        <div className="theme-card bgc-rise mt-8 rounded-[28px] px-4 pb-4 pt-6 sm:px-8 sm:pt-8" data-ed-anchor="cake" style={{ '--d': '520ms' }}>
+                            {celebrates ? (
+                                <CelebrateMoment cta={copy.momentCta} glyph={copy.glyph} heading={copy.heading} recipientName={activePage.recipientName} onCelebrate={handleCandleBlown} />
+                            ) : (
+                                <CandleBlower age={copy.turning ? activePage.age : null} recipientName={activePage.recipientName} onBlow={handleCandleBlown} sticky />
+                            )}
                         </div>
 
                         {candleDone && ent.secretGift && secretText ? (
@@ -1474,24 +1777,58 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                             </div>
                         ) : null}
 
-                        {candleDone && ent.film ? (
+                        {candleDone && ent.film && (copy.id === 'birthday' || copy.filmDeck) ? (
                             <div className="mt-10">
-                                <FilmLauncher page={activePage} photoUrl={firstPhoto} quiet={!recipientView} />
+                                <FilmLauncher page={activePage} photoUrl={firstPhoto} quiet={!recipientView} deck={copy.filmDeck || 'birthday'} />
                             </div>
                         ) : null}
 
-                        {candleDone && (!ownerView || rehearsing) ? (
+                        {candleDone && (!ownerView || rehearsing) && !partyGuest ? (
                             <div className="mt-12">
                                 <ReplyCard page={activePage} quiet={!recipientView} noPromo={!!ent.noPromo} />
                             </div>
                         ) : null}
+
+                        {candleDone && skyEligible ? (
+                            <div className="mt-16">
+                                <NightSkyScene born={activePage.born} name={activePage.recipientName} />
+                            </div>
+                        ) : candleDone && rehearsalPremiere && ent.nightSky ? (
+                            <div className="mt-14">
+                                <RehearsalPlaceholder kind="sky" name={name} onSetup={openPremiereSheet} />
+                            </div>
+                        ) : null}
                     </div>
 
-                    {activePhotos.length > 0 || (ownerChrome && !shownPaid && activePage.lockedPhotosCount > 0) ? (
-                        <section className="bgc-reveal mx-auto mt-16 w-full max-w-3xl" aria-label="Photo Memories">
-                            <h2 className="bgc-heading m-0 mb-6 text-center text-[1.75rem] font-bold">Cherished memories</h2>
-                            <PhotoGallery
+                    {candleDone && lane.on ? (
+                        <div className="mx-auto mt-16 w-full max-w-3xl">
+                            <MemoryLaneScene
+                                photos={lane.dated}
+                                name={activePage.recipientName}
+                                age={activePage.age}
+                                birthdayDate={activePage.birthdayDate}
+                            />
+                        </div>
+                    ) : null}
+
+                    {ownerChrome && activePhotos.length >= 2 ? (
+                        <div className="mx-auto mt-10 flex w-full max-w-xl justify-center">
+                            <LaneOwnerButton
+                                pageId={pageId}
                                 photos={activePhotos}
+                                memoryLane={!!realEnt.memoryLane}
+                                birthdayDate={realPage.birthdayDate || ''}
+                                age={realPage.age ?? ''}
+                                onSaved={onLaneSaved}
+                            />
+                        </div>
+                    ) : null}
+
+                    {lane.rest.length > 0 || (ownerChrome && !shownPaid && activePage.lockedPhotosCount > 0) ? (
+                        <section className="bgc-reveal mx-auto mt-16 w-full max-w-3xl" aria-label="Photo Memories">
+                            <h2 className="bgc-heading m-0 mb-6 text-center text-[1.75rem] font-bold">{lane.on ? 'More memories' : 'Cherished memories'}</h2>
+                            <PhotoGallery
+                                photos={lane.rest}
                                 lockedCount={shownPaid ? 0 : (activePage.lockedPhotosCount || 0)}
                                 isOwner={ownerChrome}
                                 isVip={shownPaid}
@@ -1524,7 +1861,7 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                                     from={activePage.senderName || 'Someone who loves you'}
                                     photoUrl={firstPhoto}
                                     dedication={activePage.message || ''}
-                                    occasionLabel="A Birthday Surprise"
+                                    occasionLabel={copy.keepsakeLabel}
                                     theme={getLook(activePage.theme).keepsake}
                                     unlocked
                                 />
@@ -1593,6 +1930,7 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                     onPremiereSettings={openPremiereSheet}
                     onRehearse={startRehearsal}
                     onTryOn={openTray}
+                    onRecord={startRecording}
                     onHeight={setDockH}
                 />
             ) : null}
@@ -1609,11 +1947,40 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
                     onClose={closeTray}
                     busy={trialBusy}
                     onHeight={setDockH}
+                    pageId={pageId}
+                    plan={plan}
+                    shownEdition={realPage.originalEdition || 'classic'}
+                    places={ownerPlaces}
+                    onOpeningSaved={applySavedOpening}
+                    occasion={realPage.occasion}
                 />
+            ) : null}
+
+            {/* The count before "Record the opening" plays: 3, 2, 1 over the closed card. */}
+            {recording && recording.n > 0 ? (
+                <div className="fixed inset-0 z-[95] grid place-items-center bg-black/45 px-6 text-center" role="status" aria-live="assertive">
+                    <div>
+                        <p className="m-0 text-[7rem] font-bold leading-none text-white" aria-hidden="true">{recording.n}</p>
+                        <p className="m-0 mt-3 text-lg font-semibold text-white">Opening in {recording.n}</p>
+                        <button type="button" onClick={cancelRecording} className="bgc-btn bgc-btn-ghost mt-6 h-12 px-6 text-sm">Cancel</button>
+                    </div>
+                </div>
             ) : null}
 
             {/* Mounted from page load so it catches the synchronous gift-open gesture. */}
             {renderedAudio}
+            {socialOn ? (
+                <SocialLayer
+                    page={activePage}
+                    stage={socialStage}
+                    recipientView={recipientView}
+                    ownerView={ownerView}
+                    partyGuest={partyGuest}
+                    simulated={simulatedGroup}
+                    clockOffset={clockOffset}
+                    dockH={dockVar}
+                />
+            ) : null}
 
             {/* The celebration sound effects: paid cards only, one per card. */}
             {ent.soundscape ? <CelebrationSounds enabled={!!ent.soundscape} theme={activePage.theme} /> : null}

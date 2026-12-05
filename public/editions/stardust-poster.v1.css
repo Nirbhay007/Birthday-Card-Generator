@@ -1,0 +1,54 @@
+/* Stardust poster (v1). Served immutable from /editions/: change the content
+   only by shipping stardust-poster.v2.css and bumping the link in posters.js.
+   It is the server-rendered gate, the loading frame, the reduced-motion frame
+   and the base the live dust is drawn over (stardust/Stardust.js dims the photo
+   and paints the particles on a canvas above it).
+   Reads: --accent-color, --font-heading (the look), --ed-photo (the first photo,
+   set by posters.js; absent = the name sits in the porthole), --ed-chars. */
+.ed-poster--stardust{
+  --w:min(70vw,15rem);--d:calc(var(--w)*.74);--top:calc(var(--w)*.075);--ring:calc(var(--w)*.03);
+  position:relative;display:block;isolation:isolate;overflow:hidden;
+  width:var(--w);height:calc(var(--w)*1.14);border-radius:calc(var(--w)*.13);
+  background:
+    radial-gradient(1.5px 1.5px at 11% 17%,#fff,transparent),
+    radial-gradient(1px 1px at 87% 10%,#ffe9a8,transparent),
+    radial-gradient(1.2px 1.2px at 93% 46%,#fff,transparent),
+    radial-gradient(1px 1px at 6% 58%,#cfe0ff,transparent),
+    radial-gradient(1.3px 1.3px at 80% 90%,#fff,transparent),
+    radial-gradient(1px 1px at 22% 93%,#ffe9a8,transparent),
+    radial-gradient(120% 90% at 50% 22%,color-mix(in srgb,var(--accent-color,#f2c14e) 16%,#1a1f4d),#070a1a 72%);
+  box-shadow:inset 0 0 0 1px rgba(242,210,122,.22),0 20px 44px -16px rgba(0,0,0,.6);
+  color:#fff4d6;text-align:center;font-family:var(--font-body,inherit)
+}
+@supports (height:100dvh){.ed-poster--stardust{--w:clamp(9rem,min(70vw,(100dvh - 21rem)/1.12),15rem)}}
+.ed-poster--stardust .ed-poster-art{
+  position:absolute;z-index:0;left:calc((var(--w) - var(--d))/2);top:var(--top);width:var(--d);height:var(--d);border-radius:50%;
+  background:var(--ed-photo,none) 50% 0/cover no-repeat,radial-gradient(circle at 50% 38%,#151b49,#05070f 80%)
+}
+.ed-poster--stardust::before,.ed-poster--stardust::after{
+  content:"";position:absolute;pointer-events:none;border-radius:50%;
+  left:calc((var(--w) - var(--d))/2 - var(--ring));top:calc(var(--top) - var(--ring));
+  width:calc(var(--d) + 2*var(--ring));height:calc(var(--d) + 2*var(--ring))
+}
+.ed-poster--stardust::before{
+  z-index:2;background:conic-gradient(from 210deg,#fbe9a6,#c9972f,#fff0b3,#a97a1c,#f6dc86,#c9972f,#fbe9a6);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - var(--ring)),#000 calc(100% - var(--ring) + .5px));
+  mask:radial-gradient(farthest-side,transparent calc(100% - var(--ring)),#000 calc(100% - var(--ring) + .5px))
+}
+.ed-poster--stardust::after{z-index:-1;box-shadow:0 0 calc(var(--w)*.14) color-mix(in srgb,var(--accent-color,#f2c14e) 55%,transparent)}
+.ed-poster--stardust .ed-poster-name,.ed-poster--stardust .ed-poster-meta{position:absolute;left:0;right:0;z-index:3;margin:0 auto}
+.ed-poster--stardust .ed-poster-name{
+  bottom:calc(var(--w)*.17);max-width:86%;max-height:2.3em;overflow:hidden;
+  font-family:var(--font-heading);font-weight:700;line-height:1.12;text-wrap:balance;overflow-wrap:anywhere;
+  font-size:max(12px,calc(var(--w)*.1*min(1,8/var(--ed-chars,8))));
+  color:#f8e3a0;text-shadow:0 0 .6em rgba(242,193,78,.45)
+}
+.ed-poster--stardust:not([style*="--ed-photo"]) .ed-poster-name{
+  top:calc(var(--top) + var(--d)/2);bottom:auto;transform:translateY(-50%);
+  max-width:calc(var(--d)*.78);max-height:calc(var(--d)*.6);
+  font-size:max(14px,calc(var(--d)*.24*min(1,6/var(--ed-chars,6))))
+}
+.ed-poster--stardust .ed-poster-meta{
+  bottom:calc(var(--w)*.06);max-width:80%;font-size:max(10px,calc(var(--w)*.045));
+  letter-spacing:.08em;text-transform:uppercase;text-wrap:balance;color:rgba(255,244,214,.8)
+}

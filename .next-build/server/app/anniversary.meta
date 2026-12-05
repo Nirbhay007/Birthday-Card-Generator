@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/anniversary/layout,_N_T_/anniversary/page,_N_T_/anniversary"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/anniversary/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 160,
+            "slots": null
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/9093a781020a818170ca6929da0d702f83b78cf7675d8cbebd536f797d324c21/$/anniversary",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/anniversary/page"
+    },
+    "isFallback": false
+  }
+}

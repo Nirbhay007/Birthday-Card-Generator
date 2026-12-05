@@ -1,0 +1,3 @@
+module.exports=[14747,(a,b,c)=>{b.exports=a.x("path",()=>require("path"))},22772,a=>{a.v(b=>Promise.all(["server/chunks/ssr/[root-of-the-server]__0rbnw13yj-6pa._.js"].map(b=>a.l(b))).then(()=>b(53445)))},97645,a=>{"use strict";a.i(5314);var b=a.i(86517);let c={contentType:"image/png",size:{width:1200,height:630}};async function d(a){let{__metadata_id__:d,...e}=await a.params,f=(0,b.fillMetadataSegment)("/wishes",e,"twitter-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:f+"?cc1b366a5c119d44"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(c)]}a.s(["default",0,d],97645)},9230,function(a){a.n(a.i(97645))}];
+
+//# sourceMappingURL=%5Broot-of-the-server%5D__1623zaae-mncq._.js.map

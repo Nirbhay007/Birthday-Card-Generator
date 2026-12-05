@@ -1,0 +1,3 @@
+module.exports=[29692,a=>{"use strict";a.i(5314);var b=a.i(86517);let c={contentType:"image/png",size:{width:1200,height:630}};async function d(a){let{__metadata_id__:d,...e}=await a.params,f=(0,b.fillMetadataSegment)("/occasions",e,"opengraph-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:f+"?a566dfe5da274324"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(c)]}a.s(["default",0,d],29692)},68594,function(a){a.n(a.i(29692))}];
+
+//# sourceMappingURL=src_app_occasions_opengraph-image--metadata_1r2sd62gqhull.js.map

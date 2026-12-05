@@ -23,6 +23,7 @@ import { Resend } from 'resend';
 import prisma from '@/lib/prisma';
 import { renderReceiptEmail, renderRecoveryEmail } from '@/lib/emailTemplates';
 import { renderPassEmail } from '@/lib/passEmail';
+import { renderSongReceiptEmail } from '@/lib/songEmail';
 import { isBirthdayRelevant } from '@/lib/cardDates';
 import { pollTokenFor } from '@/lib/premiumTokens';
 import { isValidEmail } from '@/lib/utils';
@@ -330,12 +331,24 @@ export async function sendReceiptForOrder(orderId) {
     const tier = isTierId(order.tier) ? order.tier : 'universe';
     const isCard = !!TIERS[tier].plan;
     const isPass = tier === 'pass';
+    const isSong = tier === 'song';
     const cardBase = order.pageId ? `${siteUrl()}/b/${encodeURIComponent(order.pageId)}` : '';
     const ownerCardUrl = cardBase ? `${cardBase}?owner=1` : '';
-    const universeLink = isCard || isPass ? '' : magicLinkForOrder(order);
+    const universeLink = isCard || isPass || isSong ? '' : magicLinkForOrder(order);
     // The Birthday Pass has its own receipt (the pass link), rendered by
-    // lib/passEmail.js. Claim, retry, release and idempotency stay below.
-    const { subject, html, text } = isPass ? renderPassEmail({
+    // lib/passEmail.js; a song's (the studio link, never a magic link) by
+    // lib/songEmail.js. Claim, retry, release and idempotency stay below.
+    const { subject, html, text } = isSong ? renderSongReceiptEmail({
+        recipientName,
+        amount: order.amount,
+        currency: order.currency,
+        orderId: order.orderId,
+        paymentId: order.paymentId || '',
+        paidAt: order.paidAt,
+        studioUrl: order.pageId ? `${siteUrl()}/songs/studio/${encodeURIComponent(order.pageId)}` : '',
+        cardUrl: ownerCardUrl,
+        supportUrl: supportUrl(),
+    }) : isPass ? renderPassEmail({
         amount: order.amount,
         currency: order.currency,
         orderId: order.orderId,
@@ -364,7 +377,7 @@ export async function sendReceiptForOrder(orderId) {
 
     // The idempotency key makes the retry below (and a re-claim after a lost
     // response) safe: Resend answers the first send instead of emailing twice.
-    const idempotencyKey = isPass ? `pass-receipt:${orderId}` : `receipt:${orderId}`;
+    const idempotencyKey = isPass ? `pass-receipt:${orderId}` : isSong ? `song-receipt:${orderId}` : `receipt:${orderId}`;
     let result = await sendEmail({
         to: email,
         subject,
@@ -500,9 +513,10 @@ export async function sendRecoveryForOrder(orderId) {
     if (order.recoverySentAt) return { sent: false, reason: 'already_sent' };
     if (order.tier === 'card_premiere' && !PREMIERE_ENABLED) return { sent: false, reason: 'unavailable' };
     // The Birthday Pass has no resume link or recovery copy yet (a pass order
-    // has no card or recipient, and its resume URL would land on /premium).
-    // Skipped for good rather than nudged with the wrong email.
-    if (order.tier === 'pass') {
+    // has no card or recipient, and its resume URL would land on /premium), and
+    // a song's draft lives in its studio. Skipped for good rather than nudged
+    // with the wrong email.
+    if (order.tier === 'pass' || order.tier === 'song') {
         await markRecoverySkipped(orderId);
         return { sent: false, reason: 'unsupported_tier' };
     }

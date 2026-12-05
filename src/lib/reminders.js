@@ -7,6 +7,8 @@
  *   - sent inside the 7-day window before the next birthday;
  *   - skipped for opt-outs, missing dates and cards made days before the
  *     birthday (no instant "it's tomorrow!" surprise);
+ *   - skipped for occasion cards (Christmas, Diwali, ...): only birthday and
+ *     anniversary cards are reminded;
  *   - the claim is atomic, so overlapping cron invocations cannot double-send;
  *   - a failed send releases the claim and is retried by the next run.
  *
@@ -24,6 +26,10 @@ import { renderNudgeEmail, renderReminderEmail } from '@/lib/emailTemplates';
 import { getNudgeState, getReminderState } from '@/lib/reminderSchedule';
 import { PLANS, PREMIERE_ENABLED, upgradeQuote } from '@/lib/pricing';
 import { detectRegion } from '@/lib/region';
+
+// Occasion cards (Christmas, Diwali and the rest) have a date but no birthday
+// to remind anyone of: only birthday cards (occasion null) and anniversaries are.
+const REMINDED_OCCASIONS = { OR: [{ occasion: null }, { occasion: { in: ['birthday', 'anniversary'] } }] };
 
 /** Keep a run comfortably inside the 60s cron budget / Resend rate limit. */
 export const MAX_SENDS_PER_RUN = 50;
@@ -58,6 +64,7 @@ export async function findDueReminders(now = new Date()) {
         where: {
             reminderEmail: { not: null },
             reminderOptOutAt: null,
+            AND: [REMINDED_OCCASIONS],
         },
         select: {
             id: true,
@@ -182,6 +189,7 @@ export async function findDueNudges(now = new Date()) {
             reminderOptOutAt: null,
             firstViewedAt: null,
             birthdayDate: { gte: new Date(dayStart), lt: new Date(dayStart + 3 * DAY_MS) },
+            AND: [REMINDED_OCCASIONS],
             OR: [
                 { reminderEmail: { not: null } },
                 { delivery: { is: { creatorEmail: { not: null } } } },

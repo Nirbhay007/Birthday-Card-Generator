@@ -1,0 +1,39 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/tools/layout,_N_T_/tools/age-calculator/layout,_N_T_/tools/age-calculator/page,_N_T_/tools/age-calculator"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/tools/age-calculator/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 160,
+                "slots": null
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/d3542d0f5d6d946e9abe98a71cedd01034b63571cfffc2c7905d1d3bf22447d2/$/tools/age-calculator",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/tools/age-calculator/page"
+    },
+    "isFallback": false
+  }
+}

@@ -1,0 +1,10 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/wishes/picker.json/route.js")
+R.c("server/chunks/[externals]__054q20uvewr39._.js")
+R.c("server/chunks/1qqq_next_0mb0ahsi0ewc5._.js")
+R.c("server/chunks/_0ts5rvpdtm-8h._.js")
+R.c("server/chunks/[root-of-the-server]__0zpohriz6xjou._.js")
+R.c("server/chunks/src_content_0pputuuqt4k-k._.js")
+R.c("server/chunks/node_modules__pnpm_1g7gy6tj8u0sv._.js")
+R.c("server/chunks/_next-internal_server_app_wishes_picker_json_route_actions_1w1jh05dsf7i4.js")
+R.m(74185)
+module.exports=R.m(74185).exports

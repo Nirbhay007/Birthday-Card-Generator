@@ -12,19 +12,18 @@
  * used by the client GiftGate and RevealCountdown so the swap is seamless.
  */
 import { Crown, Hand, Flame } from 'lucide-react';
+import { getCardCopy } from '@/lib/occasionCopy';
 
-export const PAID_BADGE = {
-    vip: 'VIP Birthday Surprise',
-    premiere: 'Premiere Birthday Surprise',
-    group: 'Group Birthday Surprise',
-};
+export const PAID_PLAN_NAME = { vip: 'VIP', premiere: 'Premiere', group: 'Group' };
 
-/** 'VIP Birthday Surprise' | 'Premiere Birthday Surprise' | 'Group Birthday Surprise' | null (free). */
+/**
+ * 'VIP Birthday Surprise' | 'Premiere Birthday Surprise' | 'Group Birthday Surprise' | null (free).
+ * An occasion card names its occasion: 'VIP Christmas Surprise'.
+ */
 export function badgeFor(page) {
     if (!page) return null;
-    if (PAID_BADGE[page.plan]) return PAID_BADGE[page.plan];
-    if (page.isGroup) return PAID_BADGE.group;
-    return page.isVip || page.isVipPro ? PAID_BADGE.vip : null;
+    const plan = PAID_PLAN_NAME[page.plan] || (page.isGroup ? PAID_PLAN_NAME.group : page.isVip || page.isVipPro ? PAID_PLAN_NAME.vip : null);
+    return plan ? getCardCopy(page.occasion, page.cardLang).badge(plan) : null;
 }
 
 export function gateLine(page) {
@@ -91,19 +90,24 @@ export function GateHint({ children = 'Tap the gift' }) {
  * tap (window.__bgcTap) and shows it was felt; GiftGate opens the gift as
  * soon as it mounts. The style goes in <head>, which hydration ignores.
  */
-const EARLY_TAP_SCRIPT = `(function(){var d=document;d.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest||!t.closest('[data-early-gift]'))return;window.__bgcTap=Date.now();if(d.getElementById('bgc-early-tap'))return;var s=d.createElement('style');s.id='bgc-early-tap';s.textContent='[data-early-gift] .bgc-gift{animation:none;transform:scale(.94);transition:transform .2s}[data-early-gift] .bgc-hint{animation:none;opacity:.6}';d.head.appendChild(s);},true);})();`;
+const EARLY_TAP_SCRIPT = `(function(){var d=document;d.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest||!t.closest('[data-early-gift]'))return;window.__bgcTap=Date.now();if(d.getElementById('bgc-early-tap'))return;var s=d.createElement('style');s.id='bgc-early-tap';s.textContent='[data-early-gift] .bgc-gift,[data-early-gift] .ed-poster{animation:none;transform:scale(.94);transition:transform .2s}[data-early-gift] .bgc-hint{animation:none;opacity:.6}';d.head.appendChild(s);},true);})();`;
 
 /**
- * GiftGateStatic({ page, sealed })
+ * GiftGateStatic({ page, sealed, opening })
  * `sealed` renders the Premiere countdown look (no live numbers and no clock
  * time: the server cannot know the viewer's clock or timezone; the client
  * fills them in).
+ * `opening` = { id, art, hint } swaps the gift for an opening's poster
+ * (components/editions/posters.js: <EditionPoster />) with the same early-tap
+ * contract, so a tap before hydration plays the opening once it is ready.
+ * The markup matches EditionGate's, so the swap does not move anything.
  */
-export default function GiftGateStatic({ page, sealed = false }) {
+export default function GiftGateStatic({ page, sealed = false, opening = null }) {
     const name = page?.recipientName || 'Friend';
+    const copy = getCardCopy(page?.occasion, page?.cardLang);
     if (sealed) {
         return (
-            <section className="bgc-gate" aria-label={`A sealed birthday surprise for ${name}`}>
+            <section className="bgc-gate" aria-label={copy.sealedSection(name)}>
                 <div className="flex flex-col items-center gap-6">
                     <GateBadge page={page} />
                     <div className="grid place-items-center" style={{ width: 168, height: 168 }}>
@@ -121,16 +125,20 @@ export default function GiftGateStatic({ page, sealed = false }) {
         );
     }
     return (
-        <section className="bgc-gate" aria-label={`A birthday surprise for ${name}`}>
+        <section className={`bgc-gate${opening ? ` ed-gate ed-gate--${opening.id}` : ''}`} aria-label={copy.gateSection(name)}>
             <div className="flex flex-col items-center gap-5">
                 <GateBadge page={page} />
                 <h1 className="bgc-gate-name">{name}</h1>
                 <p className="bgc-gate-from">{gateLine(page)}</p>
-                <div className="bgc-gift-btn mt-3" aria-hidden="true" data-early-gift="">
-                    <span className="bgc-gift-box">
-                        <GiftArt />
-                    </span>
-                    <GateHint />
+                <div className={`bgc-gift-btn${opening ? ' ed-gate-btn' : ''} mt-3`} aria-hidden="true" data-early-gift="">
+                    {opening ? (
+                        <span className="ed-stage">{opening.art}</span>
+                    ) : (
+                        <span className="bgc-gift-box">
+                            <GiftArt />
+                        </span>
+                    )}
+                    <GateHint>{opening?.hint || 'Tap the gift'}</GateHint>
                 </div>
             </div>
             <script dangerouslySetInnerHTML={{ __html: EARLY_TAP_SCRIPT }} />

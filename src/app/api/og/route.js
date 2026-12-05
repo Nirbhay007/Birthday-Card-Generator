@@ -1,4 +1,4 @@
-import { THEME_BG, OG_PLAN_LABEL, normalizeOgInput, ogStorageKey, ogPublicUrl } from '@/lib/og';
+import { THEME_BG, OG_PLAN_LABEL, OG_OCCASION_HEADING, normalizeOgInput, ogStorageKey, ogPublicUrl } from '@/lib/og';
 
 
 const IMMUTABLE_CACHE = 'public, immutable, no-transform, max-age=31536000, s-maxage=31536000';
@@ -84,14 +84,20 @@ export async function GET(request) {
         const { ImageResponse } = await import('next/og');
 
         const planLabel = OG_PLAN_LABEL[input.plan] || '';
+        // Occasion cards say their own line and never mention candles or an age.
+        const occasion = input.occasion;
+        const heading = (occasion && OG_OCCASION_HEADING[occasion]) || 'Happy Birthday';
+        const surprise = occasion ? 'surprise' : 'birthday surprise';
         const badge = paid
             ? `A ${planLabel} surprise for ${input.name}`
             : input.sender
-                ? `A birthday surprise from ${input.sender}`
-                : 'You have a birthday surprise';
-        const footer = input.age
-            ? `Turning ${input.age} · Tap to open and blow out the candles`
-            : 'Tap to open and blow out the candles';
+                ? `A ${surprise} from ${input.sender}`
+                : `You have a ${surprise}`;
+        const footer = occasion
+            ? 'Tap to open your surprise'
+            : input.age
+                ? `Turning ${input.age} · Tap to open and blow out the candles`
+                : 'Tap to open and blow out the candles';
         const nameSize = input.name.length > 14 ? 92 : input.name.length > 9 ? 112 : 132;
 
         return new ImageResponse(
@@ -161,7 +167,7 @@ export async function GET(request) {
                                 letterSpacing: -1,
                             }}
                         >
-                            Happy Birthday
+                            {heading}
                         </div>
 
                         <div

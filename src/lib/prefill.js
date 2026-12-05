@@ -9,6 +9,7 @@
  * throw on sessionStorage access.
  */
 import { prefersReducedMotion } from './reducedMotion';
+import { CARD_OCCASIONS } from './occasions.js';
 
 export const PREFILL_KEY = 'bgen-prefill'; // sessionStorage JSON
 export const PREFILL_EVENT = 'bgen:prefill'; // window CustomEvent, detail = merged prefill object
@@ -17,8 +18,26 @@ export const CREATE_STARTED_KEY = 'bgen-create-started'; // sessionStorage '1'
 
 const INTENT_PLANS = ['vip', 'premiere', 'group'];
 // 'reply': the recipient's "Make {sender} a surprise back" (ReplyCard).
-const SOURCES = ['hero', 'tryon', 'pricing', 'showcase', 'remix', 'hub', 'sticky', 'reply'];
+// 'occasion' | 'tool' | 'lang': an occasion hub, a free tool, a Hindi/Hinglish hub.
+const SOURCES = ['hero', 'tryon', 'pricing', 'showcase', 'remix', 'hub', 'sticky', 'reply', 'occasion', 'tool', 'lang'];
 const TEXT_FIELDS = { recipientName: 80, senderName: 80, relationship: 40, theme: 32 };
+// The only card language besides English (the greeting heading; the message stays as typed).
+const CARD_LANGS = ['hi'];
+const AGE_MIN = 1;
+const AGE_MAX = 120;
+
+/** 'YYYY-MM-DD' that is a real calendar date, else null. */
+function validDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const d = new Date(`${value}T00:00:00Z`);
+    return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value ? null : value;
+}
+
+/** Integer 1-120 from a number or a numeric string, else null. */
+function validAge(value) {
+    const n = typeof value === 'string' && /^\d{1,3}$/.test(value) ? parseInt(value, 10) : value;
+    return Number.isInteger(n) && n >= AGE_MIN && n <= AGE_MAX ? n : null;
+}
 
 function storage() {
     try {
@@ -67,9 +86,12 @@ export function readPrefill() {
 /**
  * Merge `partial` into the stored prefill, store it, dispatch PREFILL_EVENT
  * with the merged object and, when partial.plan is set, record the plan intent.
- * partial: { recipientName?, senderName?, relationship?, theme?, plan?, source? }
+ * partial: { recipientName?, senderName?, relationship?, theme?, plan?, source?,
+ *             occasion?, cardLang?, date?, age? }
  * (senderName is applied by CreateForm only for source 'remix' | 'reply')
- * A null value clears that key. Returns the merged object.
+ * occasion: a CARD_OCCASIONS id other than 'birthday' (christmas, diwali, ...);
+ * cardLang: 'hi'; date: YYYY-MM-DD, the card's date; age: whole number 1-120.
+ * A null value clears that key; an invalid value is dropped. Returns the merged object.
  */
 export function writePrefill(partial) {
     const merged = { ...(readPrefill() || {}) };
@@ -87,6 +109,24 @@ export function writePrefill(partial) {
         if ('source' in partial) {
             if (partial.source === null) delete merged.source;
             else if (SOURCES.includes(partial.source)) merged.source = partial.source;
+        }
+        if ('occasion' in partial) {
+            if (partial.occasion === null || partial.occasion === 'birthday') delete merged.occasion;
+            else if (CARD_OCCASIONS.includes(partial.occasion)) merged.occasion = partial.occasion;
+        }
+        if ('cardLang' in partial) {
+            if (partial.cardLang === null) delete merged.cardLang;
+            else if (CARD_LANGS.includes(partial.cardLang)) merged.cardLang = partial.cardLang;
+        }
+        if ('date' in partial) {
+            const date = validDate(partial.date);
+            if (partial.date === null) delete merged.date;
+            else if (date) merged.date = date;
+        }
+        if ('age' in partial) {
+            const age = validAge(partial.age);
+            if (partial.age === null) delete merged.age;
+            else if (age !== null) merged.age = age;
         }
     }
 

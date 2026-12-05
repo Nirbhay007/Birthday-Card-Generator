@@ -51,6 +51,38 @@ export const THEME_BG = {
 export const OG_PAID_PLANS = ['vip', 'premiere', 'group'];
 export const OG_PLAN_LABEL = { vip: 'VIP', premiere: 'Premiere', group: 'Group' };
 
+// Occasion cards (Christmas, Diwali, ...) put the occasion's own line where a
+// birthday card says "Happy Birthday". Latin text only: Satori cannot shape
+// Devanagari, so a Hindi card's preview uses this English line too. Keyed by
+// the ids in src/lib/occasions.js (not imported: this file ships in the OG
+// route); birthday is never in the map, so its URLs and keys stay as they were.
+export const OG_OCCASION_HEADING = {
+    anniversary: 'Happy Anniversary',
+    christmas: 'Merry Christmas',
+    'new-year': 'Happy New Year',
+    'valentines-day': "Happy Valentine's Day",
+    eid: 'Eid Mubarak',
+    holi: 'Happy Holi',
+    'mothers-day': "Happy Mother's Day",
+    'fathers-day': "Happy Father's Day",
+    'friendship-day': 'Happy Friendship Day',
+    'raksha-bandhan': 'Happy Raksha Bandhan',
+    'teachers-day': "Happy Teachers' Day",
+    diwali: 'Happy Diwali',
+    wedding: 'Happy Wedding Day',
+    graduation: 'Congratulations, Graduate',
+    farewell: 'Farewell and Best Wishes',
+    'get-well': 'Get Well Soon',
+    'thank-you': 'Thank You',
+    congratulations: 'Congratulations',
+    retirement: 'Happy Retirement',
+};
+
+/** → the occasion id when it has its own preview line, else '' (birthday, null, unknown). */
+export function ogOccasion(value) {
+    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(OG_OCCASION_HEADING, value) ? value : '';
+}
+
 // Matches the truncation the route has always applied, so keys and rendered
 // text agree for absurdly long names.
 const MAX_FIELD_LENGTH = 24;
@@ -86,12 +118,17 @@ function stripUnsupportedScript(value, fallback = '') {
  * purpose — URLSearchParams encodes spaces as "+", which would produce a new
  * cache key and force every existing card to re-render.
  */
-export function buildOgPath({ recipientName, age, theme, senderName, plan }) {
+export function buildOgPath({ recipientName, age, theme, senderName, plan, occasion }) {
     const senderParam = senderName ? `&sender=${encodeURIComponent(senderName)}` : '';
     // Optional and appended last, so every free-card URL (and its storage key)
     // stays byte-identical to the ones emitted before `plan` existed.
     const planParam = OG_PAID_PLANS.includes(plan) ? `&plan=${plan}` : '';
-    return `/api/og?name=${encodeURIComponent(recipientName)}${age ? `&age=${age}` : ''}&theme=${encodeURIComponent(theme || 'elegant')}${senderParam}${planParam}`;
+    // Same rule for `occasion`: only non-birthday cards carry it, and their age
+    // is not shown ("Turning 5" would be wrong on an anniversary card).
+    const occasionId = ogOccasion(occasion);
+    const occasionParam = occasionId ? `&occasion=${occasionId}` : '';
+    const ageParam = age && !occasionId ? `&age=${age}` : '';
+    return `/api/og?name=${encodeURIComponent(recipientName)}${ageParam}&theme=${encodeURIComponent(theme || 'elegant')}${senderParam}${planParam}${occasionParam}`;
 }
 
 /**
@@ -100,12 +137,14 @@ export function buildOgPath({ recipientName, age, theme, senderName, plan }) {
  */
 export function normalizeOgInput(searchParams) {
     const plan = searchParams.get('plan');
+    const occasion = ogOccasion(searchParams.get('occasion'));
     return {
         name: stripUnsupportedScript(searchParams.get('name'), 'Friend').slice(0, MAX_FIELD_LENGTH),
-        age: searchParams.get('age') || '',
+        age: occasion ? '' : searchParams.get('age') || '',
         theme: searchParams.get('theme') || 'fun',
         sender: stripUnsupportedScript(searchParams.get('sender'), '').slice(0, MAX_FIELD_LENGTH),
         plan: OG_PAID_PLANS.includes(plan) ? plan : '',
+        occasion,
     };
 }
 
@@ -138,12 +177,14 @@ function slug(value) {
  * same way).
  */
 export function ogStorageKey(input) {
-    // The plan suffix is only added when present, so keys for every existing
-    // (plan-less) image are unchanged.
+    // The plan and occasion suffixes are only added when present, so keys for
+    // every existing (plan-less, birthday) image are unchanged.
     const planPart = input.plan ? `|${input.plan}` : '';
-    const canonical = `${input.name}|${input.age}|${input.theme}|${input.sender}${planPart}`;
+    const occasionPart = input.occasion ? `|${input.occasion}` : '';
+    const canonical = `${input.name}|${input.age}|${input.theme}|${input.sender}${planPart}${occasionPart}`;
     const planSlug = input.plan ? `-${slug(input.plan)}` : '';
-    return `og/v1/${slug(input.name)}-${slug(input.theme)}-${slug(input.age || 'na')}${planSlug}-${fnv1a64(canonical)}.png`;
+    const occasionSlug = input.occasion ? `-${slug(input.occasion)}` : '';
+    return `og/v1/${slug(input.name)}-${slug(input.theme)}-${slug(input.age || 'na')}${planSlug}${occasionSlug}-${fnv1a64(canonical)}.png`;
 }
 
 /**

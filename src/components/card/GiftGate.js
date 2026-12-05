@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BIRTHDAY_OPENED_EVENT } from '@/lib/music';
 import { celebrate, haptic, prefersReducedMotion, themePalette } from '@/lib/motion';
+import { getCardCopy } from '@/lib/occasionCopy';
 import { GateBadge, GateHint, GiftArt, gateLine } from './GiftGateStatic';
 
 export const AUDIO_PRIME_EVENT = 'bgen:audio_prime';
@@ -66,7 +67,22 @@ function preloadConfetti() {
 }
 
 /** A tap on the server-rendered gift before hydration (GiftGateStatic). */
-const EARLY_TAP_WINDOW_MS = 12000;
+export const EARLY_TAP_WINDOW_MS = 12000;
+
+/**
+ * True when the static gift was tapped before hydration (recently enough to
+ * mean it). Clears the marker and the 'pressed' style it left, so it answers
+ * yes once. Shared with the opening gates (components/editions/EditionHost.js).
+ */
+export function consumeEarlyTap() {
+    let tapped = 0;
+    try {
+        tapped = Number(window.__bgcTap) || 0;
+        window.__bgcTap = 0;
+        document.getElementById('bgc-early-tap')?.remove();
+    } catch { }
+    return !!tapped && Date.now() - tapped < EARLY_TAP_WINDOW_MS;
+}
 
 /**
  * GiftGate({ page, isOwner, onOpenStart, onOpened })
@@ -85,6 +101,7 @@ export default function GiftGate({ page, isOwner = false, onOpenStart, onOpened 
     const primedRef = useRef(false);
     const [opening, setOpening] = useState(false);
     const name = page?.recipientName || 'Friend';
+    const copy = getCardCopy(page?.occasion, page?.cardLang);
 
     const prime = () => {
         if (primedRef.current) return;
@@ -143,19 +160,13 @@ export default function GiftGate({ page, isOwner = false, onOpenStart, onOpened 
     });
     useEffect(() => {
         const raf = window.requestAnimationFrame(() => {
-            let tapped = 0;
-            try {
-                tapped = Number(window.__bgcTap) || 0;
-                window.__bgcTap = 0;
-                document.getElementById('bgc-early-tap')?.remove();
-            } catch { }
-            if (tapped && Date.now() - tapped < EARLY_TAP_WINDOW_MS) openRef.current();
+            if (consumeEarlyTap()) openRef.current();
         });
         return () => window.cancelAnimationFrame(raf);
     }, []);
 
     return (
-        <section className={`bgc-gate${isOwner ? ' is-owner' : ''}`} aria-label={`A birthday surprise for ${name}`}>
+        <section className={`bgc-gate${isOwner ? ' is-owner' : ''}`} aria-label={copy.gateSection(name)}>
             <div className="flex flex-col items-center gap-5" style={{ transition: 'opacity 200ms ease', opacity: opening ? 0.9 : 1 }}>
                 <GateBadge page={page} />
                 <h1 className="bgc-gate-name">{name}</h1>
@@ -164,7 +175,7 @@ export default function GiftGate({ page, isOwner = false, onOpenStart, onOpened 
                     ref={btnRef}
                     type="button"
                     className="bgc-gift-btn mt-3"
-                    aria-label={`Open birthday surprise for ${name}`}
+                    aria-label={copy.gateLabel(name)}
                     aria-disabled={opening || undefined}
                     onPointerDown={prime}
                     onClick={open}

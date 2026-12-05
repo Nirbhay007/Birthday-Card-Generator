@@ -1,6 +1,6 @@
-export default function robots() {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+import { SITE_URL } from '@/lib/site';
 
+export default function robots() {
   return {
     rules: [
       {
@@ -50,11 +50,11 @@ export default function robots() {
           // Mistral / Le Chat
           'MistralAI-User',
         ],
-        allow: ['/', '/llms.txt', '/llms-full.txt', '/wishes', '/ages', '/anniversary', '/premium', '/api/og'],
+        allow: ['/', '/llms.txt', '/llms-full.txt', '/wishes', '/ages', '/anniversary', '/occasions', '/tools', '/hi', '/hinglish', '/premium', '/pass', '/teams', '/api/og'],
         disallow: ['/api/'],
       },
     ],
-    sitemap: `${baseUrl}/sitemap.xml`,
-    host: baseUrl,
+    sitemap: `${SITE_URL}/sitemap.xml`,
+    host: SITE_URL,
   };
 }

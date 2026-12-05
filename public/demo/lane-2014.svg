@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" role="img" aria-label="A red kite with a ribbon tail flying over green hills on a sunny day">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7EC8F0"/><stop offset="1" stop-color="#DDF1FB"/></linearGradient>
+  </defs>
+  <rect width="800" height="1000" fill="url(#sky)"/>
+  <circle cx="640" cy="170" r="70" fill="#FFE08A"/><circle cx="640" cy="170" r="104" fill="#FFE08A" fill-opacity=".35"/>
+  <g fill="#fff"><ellipse cx="160" cy="230" rx="96" ry="30"/><ellipse cx="226" cy="214" rx="64" ry="34"/><ellipse cx="560" cy="420" rx="84" ry="26"/><ellipse cx="612" cy="404" rx="52" ry="28"/></g>
+  <path d="M0 760Q200 650 420 730T800 690V1000H0z" fill="#8BC46B"/>
+  <path d="M0 850Q240 760 470 840T800 800V1000H0z" fill="#5FA34A"/>
+  <path d="M0 930Q260 880 520 930T800 905V1000H0z" fill="#3F8238"/>
+  <path d="M170 910Q250 740 330 630T372 520" fill="none" stroke="#1C1917" stroke-opacity=".55" stroke-width="3"/>
+  <g transform="translate(400 330) rotate(18)">
+    <path d="M0-170L110 0 0 190-110 0z" fill="#C5401A"/>
+    <path d="M0-170L110 0H0z" fill="#E17C55"/>
+    <path d="M0 190L-110 0H0z" fill="#A33514"/>
+    <path d="M0-170V190M-110 0H110" stroke="#FFF3C4" stroke-width="5"/>
+  </g>
+  <path d="M372 520Q330 570 372 610T346 700T380 780" fill="none" stroke="#F2C14E" stroke-width="6" stroke-linecap="round"/>
+  <g fill="#F2C14E"><path d="M356 566l24-12-4 28z"/><path d="M362 642l24-10-2 28z" fill="#2B7BB8"/><path d="M360 722l24-12-4 28z"/></g>
+  <g fill="#1C1917" fill-opacity=".7"><path d="M560 300q10-10 20 0 10-10 20 0-10 4-20 14-10-10-20-14z"/><path d="M130 520q8-8 16 0 8-8 16 0-8 3-16 11-8-8-16-11z"/></g>
+</svg>

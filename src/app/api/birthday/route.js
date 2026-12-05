@@ -4,11 +4,17 @@ import prisma from '@/lib/prisma';
 import { sendEmailAlert } from '@/lib/alerts';
 import { getClientIp, ipNetworkWhere, sameIpNetwork } from '@/lib/clientIp';
 import { ipBucket, rateLimit } from '@/lib/rateLimit';
-import { cleanPhotoUrls } from '@/lib/photoUrls';
+import { cleanPhotoEntries, toPhotoRows } from '@/lib/photoMeta';
 import { warmOgImage } from '@/lib/og-warm';
 import { isValidEmail, sanitizeText } from '@/lib/utils';
 import { VALID_THEMES } from '@/lib/entitlements';
 import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
+import { cleanNewEdition } from '@/lib/editions/catalog';
+import { cleanBorn } from '@/lib/birthData';
+import { findPlace, loadPlaces } from '@/lib/places';
+import { CARD_SOURCE_RE } from '@/lib/sources';
+import { CARD_OCCASIONS } from '@/lib/occasions';
+import { OCCASION_CARDS_ENABLED } from '@/lib/features';
 
 // Cap per-network creations per hour (IPv4 address, or IPv6 /64). High enough
 // for shared networks (family wifi, CGNAT mobile carriers) but low enough to
@@ -27,7 +33,8 @@ function cleanTheme(value) {
 
 /**
  * Allowed card.source values:
- *   - wishes/<slug> | ages/<n>   internal landing pages
+ *   - wishes|ages|occasions|tools/<slug>, optionally under hi/ or hinglish/
+ *     (CARD_SOURCE_RE in src/lib/sources.js)   internal landing pages
  *   - utm:<source>               campaign attribution
  *   - ref:<tag-or-hostname>      affiliate tag or external referrer
  * Keep the shape strict: this value is grouped in analytics, so free-form
@@ -37,9 +44,26 @@ function normalizeSource(value) {
     if (typeof value !== 'string') return null;
     const source = value.trim().toLowerCase().slice(0, 60);
     if (!source) return null;
-    if (/^(wishes|ages)\/[a-z0-9-]+$/.test(source)) return source;
+    if (CARD_SOURCE_RE.test(source)) return source;
     if (/^(utm|ref):[a-z0-9][a-z0-9._-]{0,40}$/.test(source)) return source;
     return null;
+}
+
+/**
+ * The city catalogue lookup, loaded only when this request names a city (the
+ * list is a lazy ~47 KB chunk). If it cannot be loaded the cities are simply
+ * dropped: creating a card never fails on an extra.
+ */
+async function placeLookup(body) {
+    const named = (body.edition === 'plane' && (body.fromPlaceId || body.toPlaceId)) || body.born?.placeId;
+    if (!named) return undefined;
+    try {
+        await loadPlaces();
+        return findPlace;
+    } catch (error) {
+        console.error('Places catalogue unavailable:', error?.message || error);
+        return undefined;
+    }
 }
 
 export async function POST(request) {
@@ -53,6 +77,7 @@ export async function POST(request) {
         const {
             recipientName, birthdayDate, message, theme, photos, reminderEmail, remindNextYear,
             age, senderName, relationship, music, source, voiceUrl, revealAt, secretGift,
+            born, occasion, cardLang,
         } = body;
 
         // Rate limiting, two layers. The Workers binding stops bursts across
@@ -123,6 +148,20 @@ export async function POST(request) {
         const validRevealAt = cleanRevealAt(revealAt);
         const validSecretGift = cleanSecretGift(secretGift);
 
+        // How the card opens, and (optional, free like voice notes) the birth
+        // details for the night sky. Both are shown only on plans that include
+        // them (buildClientPage); invalid values are dropped, never fatal.
+        const finder = await placeLookup(body);
+        const opening = cleanNewEdition(body, { findPlace: finder });
+        const bornColumns = born && typeof born === 'object' ? cleanBorn(born, { findPlace: finder }).data : undefined;
+
+        // Occasion cards (behind the flag): a known occasion, and the Hindi
+        // greeting. Both are fixed at creation. Birthday stays null.
+        const validOccasion = OCCASION_CARDS_ENABLED && typeof occasion === 'string' && occasion !== 'birthday' && CARD_OCCASIONS.includes(occasion)
+            ? occasion
+            : null;
+        const validCardLang = OCCASION_CARDS_ENABLED && cardLang === 'hi' ? 'hi' : null;
+
         let validBirthdayDate = null;
         if (birthdayDate) {
             const parsed = new Date(birthdayDate);
@@ -162,8 +201,9 @@ export async function POST(request) {
 
         const cleanMessage = typeof message === 'string' ? sanitizeText(message, 2000) : null;
         // Same rule as PATCH: only photos our upload route stored, never
-        // other hosts, schemes or bare storage keys.
-        const cleanPhotos = cleanPhotoUrls(photos, { max: 24 });
+        // other hosts, schemes or bare storage keys. An entry is a URL or
+        // { url, year?, month?, caption? } (the memory lane's dates).
+        const photoRows = toPhotoRows(cleanPhotoEntries(photos, { max: 24 }));
 
         // Create the page and photos in a transaction
         const page = await prisma.birthdayPage.create({
@@ -183,12 +223,11 @@ export async function POST(request) {
                 voiceUrl: validVoiceUrl,
                 revealAt: validRevealAt,
                 secretGift: validSecretGift,
-                photos: {
-                    create: cleanPhotos.map((url, index) => ({
-                        url,
-                        order: index,
-                    })),
-                },
+                ...opening,
+                ...bornColumns,
+                occasion: validOccasion,
+                cardLang: validCardLang,
+                photos: { create: photoRows },
             },
         });
 

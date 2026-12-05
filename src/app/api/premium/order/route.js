@@ -7,6 +7,7 @@ import { parseBuyerEmail } from '@/lib/email';
 import { PLAN_RANK, PREMIERE_ENABLED, TIERS, isTierId, serverAmount } from '@/lib/pricing';
 import { getPlan } from '@/lib/entitlements';
 import { pollTokenFor } from '@/lib/premiumTokens';
+import { prepareSongOrder } from '@/lib/songs/grant';
 import { TEST_KEYS_ON_PRODUCTION_ERROR, resolveRazorpayKeys, testKeysOnProductionSite } from '@/lib/razorpayKeys';
 import {
     SNAPSHOT_MAX,
@@ -21,8 +22,8 @@ import {
 
 /**
  * POST /api/premium/order
- *   { region: 'IN'|'INTL', tier: 'card_vip'|'card_premiere'|'group_card'|'universe'|'pass',
- *     pageId?, snapshotUrl?, buyerContact?, boundTo? }
+ *   { region: 'IN'|'INTL', tier: 'card_vip'|'card_premiere'|'group_card'|'universe'|'pass'|'song',
+ *     pageId?, snapshotUrl?, buyerContact?, boundTo?, songId? }
  *
  * Creates a Razorpay order server-side. The amount is decided HERE, from
  * src/lib/pricing.js and the card's current plan in the database ("you only
@@ -39,6 +40,14 @@ import {
  * Its key is the product, and the receipt email is how the buyer gets the link
  * on every device, so a valid buyer email is required for it.
  *
+ * "Their song" ('song') is an add-on for one card on any plan, at its full price
+ * (never a difference). The order names a Song (`songId`): the caller must be
+ * the card's owner (header `x-edit-token`), the song must be a draft with
+ * lyrics and the consent recorded, and the card is always the song's own (a
+ * client pageId is ignored). songId travels in the order notes and on the
+ * PremiumOrder row; paying starts the first take. buyerContact is optional
+ * (the receipt and "ready" emails only go out when it holds an email).
+ *
  * 200 { success, orderId, amount, currency, keyId, pollToken, tier, fromPlan }
  *     amount is the charged minor units (the difference for an upgrade)
  * 400 { success:false, code:'already_included', error }   card already has this plan or higher
@@ -54,7 +63,11 @@ import {
  * 403 { success:false, code:'test_keys_on_production', error }
  *     a deployed build serving the live site with rzp_test_ keys (the dev
  *     worker shares the production database): nothing may be sold there
- * 404 { success:false, error:'Card not found' }            unknown pageId
+ * 400 { success:false, code:'unavailable', error }         song while SONGS_LIVE is off
+ * 400 { success:false, code:'song_not_ready'|'already_paid', error }  song without lyrics/consent, or already paid
+ * 403 { success:false, code:'not_owner', error }           song: the edit token is missing or wrong
+ * 404 { success:false, error:'Card not found' }            unknown pageId (song: code 'not_found')
+ * 503 { success:false, code:'fully_booked'|'songs_paused', error }  song limits reached / paused
  * 503 { success:false, testMode:true, error }              keys missing (checked before the body)
  * 503 { success:false, retry:true, error }                 the card lookup failed (database)
  */
@@ -113,8 +126,17 @@ export async function POST(request) {
             );
         }
         const tier = isTierId(rawTier) ? rawTier : 'universe';
+        // A song is sold only when songs are on, and only to the owner of the
+        // card it belongs to (checked before any Razorpay call).
+        let songOrder = null;
+        if (tier === 'song') {
+            const prepared = await prepareSongOrder({ request, body });
+            if (!prepared.ok) return prepared.response;
+            songOrder = prepared;
+        }
         // A pass belongs to the buyer, not to a card: never bind one to a page.
-        const pageId = tier === 'pass' ? null : cleanPageId(body?.pageId);
+        // A song's card is the song's own, whatever the client sent.
+        const pageId = tier === 'pass' ? null : songOrder ? songOrder.pageId : cleanPageId(body?.pageId);
         const rawSnapshot = tier === 'universe' && typeof body?.snapshotUrl === 'string' && body.snapshotUrl.trim()
             ? body.snapshotUrl.trim()
             : null;
@@ -252,6 +274,7 @@ export async function POST(request) {
                     product: TIERS[tier].notesProduct,
                     region,
                     ...(pageId ? { pageId } : {}),
+                    ...(songOrder ? { songId: songOrder.song.id } : {}),
                     ...(fromPlan ? { fromPlan } : {}),
                     // Lets a row rebuilt from Razorpay (webhook, verify) bind
                     // the magic link to the recipient. Max 60 chars.
@@ -281,6 +304,7 @@ export async function POST(request) {
                     snapshotUrl,
                     buyerContact,
                     ...(boundTo ? { boundTo } : {}),
+                    ...(songOrder ? { songId: songOrder.song.id } : {}),
                 },
             });
         } catch (dbError) {

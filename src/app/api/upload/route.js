@@ -3,6 +3,7 @@ import { getClientIp } from '@/lib/clientIp';
 import { ipBucket, rateLimit } from '@/lib/rateLimit';
 import { uploadFileToR2 } from '@/lib/r2';
 import { sendEmailAlert } from '@/lib/alerts';
+import { stripJpegMetadata } from '@/lib/jpegStrip';
 
 /**
  * POST /api/upload — FormData { file, kind? }
@@ -25,6 +26,12 @@ import { sendEmailAlert } from '@/lib/alerts';
  * because the client converts HEIC before uploading. Audio is checked the same
  * way (MP3/ADTS, Ogg, WAV, WebM/EBML, MP4/M4A) so a renamed file of any other
  * type cannot be hosted here.
+ *
+ * Privacy: stored keys are `<folder>/<timestamp>-<random uuid>.<ext>` (the
+ * extension follows the bytes). The uploader's file name is never stored, so
+ * it cannot leak through a public URL, and a JPEG loses its EXIF, XMP, IPTC and
+ * comment segments (GPS, camera, time) before it is stored. The timestamp comes
+ * first because the cleanup cron lists a prefix oldest first.
  *
  * Rate limit: Workers Rate Limiting binding RL_UPLOAD per IP (/64 for IPv6).
  *
@@ -153,6 +160,10 @@ function sniffAudio(buffer) {
 const AUDIO_SNIFFED_TYPE = {
     mp3: 'audio/mpeg', aac: 'audio/aac', ogg: 'audio/ogg', wav: 'audio/wav', webm: 'audio/webm', mp4: 'audio/mp4',
 };
+
+// Stored extension by what the bytes are (never by the client's file name).
+const PHOTO_FILE_EXT = { jpeg: 'jpg', png: 'png', gif: 'gif', webp: 'webp', bmp: 'bmp', avif: 'avif' };
+const AUDIO_FILE_EXT = { mp3: 'mp3', aac: 'aac', ogg: 'ogg', wav: 'wav', webm: 'webm', mp4: 'm4a' };
 
 const HEIC_NOT_CONVERTED = 'This HEIC photo could not be converted on your phone. Save it as JPG (or take a screenshot of it) and add it again.';
 
@@ -299,7 +310,7 @@ export async function POST(request) {
         }
 
         const arrayBuffer = await file.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
+        let buffer = Buffer.from(arrayBuffer);
 
         // Photos are checked by their bytes: a renamed file, markup, or a
         // raw HEIC (most Android and desktop browsers cannot show one; the
@@ -315,6 +326,11 @@ export async function POST(request) {
             }
             if (!sniffed) {
                 return NextResponse.json({ success: false, error: UNSUPPORTED }, { status: 400 });
+            }
+            // Lossless: the pixels stay byte-identical, the metadata goes.
+            if (sniffed === 'jpeg') {
+                const clean = stripJpegMetadata(buffer);
+                buffer = Buffer.from(clean.buffer, clean.byteOffset, clean.byteLength);
             }
         }
 
@@ -336,13 +352,13 @@ export async function POST(request) {
         const contentType = sniffedAudio ? AUDIO_SNIFFED_TYPE[sniffedAudio] : SNIFFED_TYPE[sniffed];
 
         // Organize into subdirectories for clear management & cleanup
-        const safeName = String(file.name || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'upload';
         const folder = category === 'voice'
             ? 'voice'
             : category === 'music'
                 ? 'music'
                 : kind === 'universe' ? 'universe' : 'photos';
-        const pathname = `${folder}/${Date.now()}-${Math.round(Math.random() * 1e9)}-${safeName}`;
+        const ext = sniffedAudio ? AUDIO_FILE_EXT[sniffedAudio] : PHOTO_FILE_EXT[sniffed];
+        const pathname = `${folder}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
 
         let url;
         let storageProvider = 'r2';

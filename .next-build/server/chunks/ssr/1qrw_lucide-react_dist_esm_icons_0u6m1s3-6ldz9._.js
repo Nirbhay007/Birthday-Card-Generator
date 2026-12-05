@@ -1,0 +1,3 @@
+module.exports=[60879,a=>{"use strict";let b=(0,a.i(1303).f)("download",[["path",{d:"M12 15V3",key:"m9g1x1"}],["path",{d:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",key:"ih7n3h"}],["path",{d:"m7 10 5 5 5-5",key:"brsn70"}]]);a.s(["f",0,b],60879)},69270,a=>{"use strict";let b=(0,a.i(1303).f)("share-2",[["circle",{cx:"18",cy:"5",r:"3",key:"gq8acd"}],["circle",{cx:"6",cy:"12",r:"3",key:"w7nqdw"}],["circle",{cx:"18",cy:"19",r:"3",key:"1xt0gg"}],["line",{x1:"8.59",x2:"15.42",y1:"13.51",y2:"17.49",key:"47mynk"}],["line",{x1:"15.41",x2:"8.59",y1:"6.51",y2:"10.49",key:"1n3mei"}]]);a.s(["f",0,b],69270)}];
+
+//# sourceMappingURL=1qrw_lucide-react_dist_esm_icons_0u6m1s3-6ldz9._.js.map

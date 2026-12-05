@@ -84,7 +84,7 @@ function PassNudge() {
  * gold sweep passes, the crown drops on SPRING.celebrate, gold confetti and a
  * success haptic. Reduced motion: everything is instant, confetti becomes a
  * static sparkle badge. Next steps: VIP → `share` first (the card is ready to
- * send), then 'Change look & song'; Premiere and Group → `children`
+ * send), then 'Change look & background song'; Premiere and Group → `children`
  * (PremiereSetup) first, Group also gets the contributor link, then `share`.
  * 'View card' is a quiet text button at the end, so sending stays the lead.
  *
@@ -225,9 +225,9 @@ export default function ActivationCelebration({
                 {plan === 'vip' && share ? <div className="pb-4">{share}</div> : null}
                 {plan === 'vip' ? (
                     <div className="rounded-2xl border border-velvet-line bg-velvet-2 p-4">
-                        <p className="text-[15px] font-semibold text-velvet-ink">Next: pick the look and the song</p>
+                        <p className="text-[15px] font-semibold text-velvet-ink">Next: pick the look and the background song</p>
                         <p className="mt-1 text-sm leading-snug text-velvet-muted text-pretty">
-                            {lookName && pickedVipLook(card.originalTheme) ? `${lookName} is on. ` : ''}Try all {COUNTS.looks} looks and {COUNTS.songs} songs. Change them any time.
+                            {lookName && pickedVipLook(card.originalTheme) ? `${lookName} is on. ` : ''}Try all {COUNTS.looks} looks and {COUNTS.songs} background songs. Change them any time.
                         </p>
                         <Button
                             variant="vip"
@@ -237,7 +237,7 @@ export default function ActivationCelebration({
                             onClick={onCustomize}
                             leading={<Palette size={18} strokeWidth={1.75} aria-hidden="true" />}
                         >
-                            Change look &amp; song
+                            Change look &amp; background song
                         </Button>
                     </div>
                 ) : null}

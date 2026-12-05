@@ -1,12 +1,19 @@
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
+export { PartyRoom } from "./party/PartyRoom.js";
 import openNextWorker from "./.open-next/worker.js";
+import { handlePartyUpgrade, PARTY_WS_PATH_RE } from "./party/upgrade.js";
 
+// A schedule may fire several routes; they run side by side.
 const CRON_ROUTES = {
-    "*/5 * * * *": "/api/cron/delivery",
-    "0 * * * *": "/api/cron/recovery",
-    "0 4 * * *": "/api/cron/cleanup",
-    "0 5 * * *": "/api/cron/reminders",
+    "*/5 * * * *": ["/api/cron/delivery", "/api/cron/songs"],
+    "0 * * * *": ["/api/cron/recovery"],
+    "0 4 * * *": ["/api/cron/cleanup"],
+    "0 5 * * *": ["/api/cron/reminders"],
 };
+
+// Fallback when the NEXT_PUBLIC_SITE_URL var is missing (cron and queue calls
+// into OpenNext need an absolute URL).
+const DEFAULT_SITE_URL = "https://birthday.nirbhay.online";
 
 /**
  * Card pages embed VIP / unlock state, so an edge copy must not outlive the
@@ -27,11 +34,17 @@ const OG_PNG_FALLBACK_TTL_SECONDS = 3600;
 // constant is only the fallback when the binding is missing.
 const FALLBACK_CACHE_VERSION = "bgen_20261201_v3";
 
-// Largest legitimate bodies: an 8 MB music upload (plus multipart framing) and,
-// for JSON, a card create/edit (24 photo URLs and a 2000-char message, about
-// 60 KB at the very worst) or a premium order carrying a <= 32000-char snapshot URL.
+// Largest legitimate bodies: an 8 MB music upload (plus multipart framing), a
+// raw reaction clip (the route itself caps it at 8 MiB) and, for JSON, a card
+// create/edit (24 photo URLs and a 2000-char message, about 60 KB at the very
+// worst) or a premium order carrying a <= 32000-char snapshot URL.
 const UPLOAD_MAX_BODY_BYTES = 10 * 1024 * 1024;
 const API_MAX_BODY_BYTES = 128 * 1024;
+
+// Queue consumer: statuses that will never succeed on a retry, and the retry
+// back-off step (the nth attempt waits n x this many seconds).
+const QUEUE_NO_RETRY_STATUSES = new Set([400, 409, 410, 422]);
+const QUEUE_RETRY_SECONDS = 30;
 
 // Response header an API route sets when it changed what a card page renders
 // (for example the status route's self-healing grant): the worker purges that
@@ -43,10 +56,16 @@ const PURGE_CARD_HEADER = "x-bgen-purge-card";
 const CARD_ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
 const CARD_PATH_RE = /^\/b\/([^/]+)(?:\/add)?\/?$/;
 const CARD_PATCH_PATH_RE = /^\/api\/birthday\/([A-Za-z0-9_-]{6,40})\/?$/;
+const REACTION_UPLOAD_PATH_RE = /^\/api\/birthday\/[A-Za-z0-9_-]{6,40}\/reactions\/?$/;
+// Card-scoped API routes (/api/birthday/<id>/..., /api/party/<id>/...): the id
+// segment, whatever it holds, so a malformed one is answered before Prisma.
+const API_CARD_SUBPATH_RE = /^\/api\/(?:birthday|party)\/([^/]+)\/[^/]/;
 
 // The only inputs /api/og renders from (src/lib/og.js normalizeOgInput).
-const OG_KEY_PARAMS = ["name", "age", "theme", "sender", "plan"];
+const OG_KEY_PARAMS = ["name", "age", "theme", "sender", "plan", "occasion"];
 
+// /pass is not here on purpose: it reads ?key= on the server (a credential) and
+// is force-dynamic, and the marketing cache key drops the whole query.
 const MARKETING_EXACT_PATHS = new Set([
     "/",
     "/wishes",
@@ -56,8 +75,17 @@ const MARKETING_EXACT_PATHS = new Set([
     "/privacy",
     "/refund-policy",
     "/terms",
+    "/songs",
+    "/teams",
+    "/occasions",
+    "/hi",
+    "/hinglish",
 ]);
-const MARKETING_PREFIXES = ["/wishes/", "/ages/"];
+const MARKETING_PREFIXES = ["/wishes/", "/ages/", "/occasions/", "/tools/", "/hi/", "/hinglish/"];
+
+// One page per intent: the old Hindi wishes hub lives at /hi. Mirrored by a
+// redirect in next.config.mjs, which also covers `next dev`.
+const HINDI_HUB_PATH_RE = /^\/wishes\/hindi\/?$/;
 
 const BOT_PROBE_EXACT = new Set(["/meta.json", "/xmlrpc.php", "/wp-login.php"]);
 const BOT_PROBE_PREFIXES = ["/wp-admin", "/wp-content", "/wp-includes", "/.env", "/.git"];
@@ -81,10 +109,23 @@ function isMalformedCardPath(pathname) {
     return !match || !isValidCardId(match[1]);
 }
 
+/** /api/birthday/<id>/... or /api/party/<id>/... with an implausible id. */
+function isMalformedApiCardPath(pathname) {
+    const match = API_CARD_SUBPATH_RE.exec(pathname);
+    return !!match && !isValidCardId(match[1]);
+}
+
 function notFoundResponse(isHead) {
     return new Response(isHead ? null : "Not Found", {
         status: 404,
         headers: { "Cache-Control": "public, max-age=3600" },
+    });
+}
+
+function apiNotFoundResponse() {
+    return new Response(JSON.stringify({ success: false, error: "Not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
 }
 
@@ -336,7 +377,7 @@ async function readBodyUpTo(stream, maxBytes) {
  * or the Request to hand on.
  */
 async function enforceBodyLimit(request, pathname) {
-    const isUpload = pathname === "/api/upload";
+    const isUpload = pathname === "/api/upload" || REACTION_UPLOAD_PATH_RE.test(pathname);
     const maxBytes = isUpload ? UPLOAD_MAX_BODY_BYTES : API_MAX_BODY_BYTES;
 
     const declared = request.headers.get("content-length");
@@ -438,10 +479,32 @@ const worker = {
             return notFoundResponse(isHead);
         }
 
+        // 1a. Live party sockets: route handlers cannot answer a 101, so the
+        // upgrade is authenticated and handed to the room here, ahead of the
+        // body cap and OpenNext.
+        const partyMatch = isGet ? PARTY_WS_PATH_RE.exec(url.pathname) : null;
+        if (partyMatch) {
+            return handlePartyUpgrade(request, env, partyMatch[1]);
+        }
+
         // 1b. Card ids are validated before anything renders: garbage ids
-        // (`/b/%00…`) would otherwise reach Postgres and come back as 5xx.
+        // (`/b/%00…`, `/api/party/%00…/join`) would otherwise reach Postgres
+        // and come back as 5xx.
         if (isMalformedCardPath(url.pathname)) {
             return notFoundResponse(isHead);
+        }
+        if (isMalformedApiCardPath(url.pathname)) {
+            return apiNotFoundResponse();
+        }
+
+        // 1b'. Retired URL, answered without booting Next.js.
+        if (isReadMethod && HINDI_HUB_PATH_RE.test(url.pathname)) {
+            const target = new URL("/hi", url.origin);
+            target.search = url.search;
+            return new Response(null, {
+                status: 308,
+                headers: { Location: target.toString(), "Cache-Control": "public, max-age=3600" },
+            });
         }
 
         // 1c. Cap write bodies before Next.js parses them
@@ -553,35 +616,91 @@ const worker = {
     },
 
     async scheduled(event, env, ctx) {
-        const route = CRON_ROUTES[event.cron];
-        if (!route) {
+        const routes = CRON_ROUTES[event.cron];
+        if (!routes) {
             console.warn(`[Cron] Unrecognized cron schedule: ${event.cron}`);
             return;
         }
 
-        const siteUrl = env.NEXT_PUBLIC_SITE_URL || "https://birthday.nirbhay.online";
+        const siteUrl = env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL;
         const cronSecret = env.CRON_SECRET || "";
-        const url = `${siteUrl}${route}`;
 
-        console.log(`[Cron Trigger] Firing ${event.cron} -> ${route}`);
+        ctx.waitUntil(Promise.all(routes.map(async (route) => {
+            console.log(`[Cron Trigger] Firing ${event.cron} -> ${route}`);
 
-        // Calls OpenNext directly, so cron traffic never passes through the
-        // cache, probe, purge and alert logic in fetch() above.
-        const request = new Request(url, {
-            method: "GET",
-            headers: {
-                "Authorization": `Bearer ${cronSecret}`,
-            },
-        });
+            // Calls OpenNext directly, so cron traffic never passes through the
+            // cache, probe, purge and alert logic in fetch() above.
+            const request = new Request(`${siteUrl}${route}`, {
+                method: "GET",
+                headers: {
+                    "Authorization": `Bearer ${cronSecret}`,
+                },
+            });
 
-        ctx.waitUntil(
-            openNextWorker.fetch(request, env, ctx).then(async (response) => {
+            try {
+                const response = await openNextWorker.fetch(request, env, ctx);
                 const text = await response.text();
                 console.log(`[Cron Complete] ${route} -> Status ${response.status}: ${text.slice(0, 200)}`);
-            }).catch((err) => {
+            } catch (err) {
                 console.error(`[Cron Error] ${route} failed:`, err?.message || err);
-            })
-        );
+            }
+        })));
+    },
+
+    /**
+     * Song renders (queue `bgen-songs`, message `{ takeId }`). Request handlers
+     * and waitUntil are cut off after 30 s, a queue consumer gets minutes, so
+     * the render runs here: each message becomes one internal call to
+     * /api/songs/run, answered `{ status, purgeCardId? }`.
+     */
+    async queue(batch, env, ctx) {
+        const siteUrl = env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL;
+        const cronSecret = env.CRON_SECRET || "";
+
+        for (const message of batch.messages) {
+            const takeId = message.body?.takeId;
+            if (!isValidCardId(takeId)) {
+                console.error("[Queue] Dropping a message without a valid takeId");
+                message.ack();
+                continue;
+            }
+
+            try {
+                const request = new Request(`${siteUrl}/api/songs/run`, {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${cronSecret}`,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({ takeId }),
+                });
+                const response = await openNextWorker.fetch(request, env, ctx);
+
+                if (response.ok) {
+                    const result = await response.json().catch(() => null);
+                    if (typeof result?.purgeCardId === "string") {
+                        await purgeCardCache(
+                            result.purgeCardId,
+                            new URL(siteUrl).origin,
+                            caches.default,
+                            getCacheVersion(env)
+                        );
+                    }
+                    message.ack();
+                } else if (QUEUE_NO_RETRY_STATUSES.has(response.status)) {
+                    console.error(`[Queue] /api/songs/run rejected a take for good (${response.status})`);
+                    message.ack();
+                } else {
+                    // 503 means "try again" by contract; auth or deploy hiccups
+                    // also keep the message until the dead-letter queue.
+                    console.warn(`[Queue] /api/songs/run -> ${response.status}, retrying`);
+                    message.retry({ delaySeconds: QUEUE_RETRY_SECONDS * (message.attempts || 1) });
+                }
+            } catch (err) {
+                console.error("[Queue] /api/songs/run failed:", err?.message || err);
+                message.retry({ delaySeconds: QUEUE_RETRY_SECONDS * (message.attempts || 1) });
+            }
+        }
     },
 };
 

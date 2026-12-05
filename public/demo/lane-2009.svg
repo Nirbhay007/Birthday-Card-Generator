@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" role="img" aria-label="A birthday cake with three candles on a table, with balloons behind it">
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FBE7B0"/><stop offset="1" stop-color="#F7DC9A"/></linearGradient>
+    <radialGradient id="glow" cx="400" cy="470" r="260" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFB23E" stop-opacity=".55"/><stop offset="1" stop-color="#FFB23E" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="800" height="1000" fill="url(#wall)"/>
+  <rect width="800" height="1000" fill="url(#glow)"/>
+  <path d="M0 120 Q200 210 400 120 T800 120" fill="none" stroke="#C5401A" stroke-width="5"/>
+  <g fill="#C5401A"><path d="M60 150l40-8-20 50z"/><path d="M200 177l40-4-20 52z" fill="#F2C14E"/><path d="M340 168l40 6-22 50z"/><path d="M470 150l40 8-14 52z" fill="#F2C14E"/><path d="M610 172l40 2-18 52z"/></g>
+  <g stroke="#1C1917" stroke-opacity=".35" stroke-width="3" fill="none"><path d="M150 560Q170 700 330 790"/><path d="M640 540Q620 700 480 790"/><path d="M400 520Q410 660 400 790"/></g>
+  <ellipse cx="150" cy="490" rx="76" ry="94" fill="#C5401A"/><ellipse cx="640" cy="470" rx="76" ry="94" fill="#2F855A"/><ellipse cx="400" cy="420" rx="70" ry="88" fill="#F2C14E"/>
+  <g fill="#fff" fill-opacity=".35"><ellipse cx="125" cy="455" rx="14" ry="26"/><ellipse cx="615" cy="435" rx="14" ry="26"/><ellipse cx="378" cy="388" rx="13" ry="24"/></g>
+  <rect y="800" width="800" height="200" fill="#852C12"/>
+  <rect y="800" width="800" height="22" fill="#6E2613"/>
+  <ellipse cx="400" cy="800" rx="250" ry="26" fill="#FAF9F7"/>
+  <rect x="230" y="660" width="340" height="130" rx="14" fill="#F9E6DE"/>
+  <path d="M230 690q28 40 56 0t56 0 56 0 56 0 56 0 56 0v-6a14 14 0 0 0-14-14H244a14 14 0 0 0-14 14z" fill="#fff"/>
+  <rect x="290" y="560" width="220" height="100" rx="12" fill="#F4CBBB"/>
+  <path d="M290 588q22 34 44 0t44 0 44 0 44 0 44 0v-16a12 12 0 0 0-12-12H302a12 12 0 0 0-12 12z" fill="#fff"/>
+  <g fill="#C5401A"><circle cx="350" cy="700" r="9"/><circle cx="400" cy="716" r="9"/><circle cx="450" cy="700" r="9"/><circle cx="320" cy="746" r="9"/><circle cx="480" cy="746" r="9"/></g>
+  <g><rect x="352" y="514" width="10" height="46" rx="3" fill="#2B7BB8"/><rect x="395" y="506" width="10" height="54" rx="3" fill="#F2C14E"/><rect x="438" y="514" width="10" height="46" rx="3" fill="#C5401A"/></g>
+  <g fill="#FFB23E"><path d="M357 480c10 14 10 26 0 34-10-8-10-20 0-34z"/><path d="M400 470c11 15 11 29 0 38-11-9-11-23 0-38z"/><path d="M443 480c10 14 10 26 0 34-10-8-10-20 0-34z"/></g>
+  <g fill="#FFF3C4"><path d="M357 496c4 6 4 11 0 14-4-3-4-8 0-14z"/><path d="M400 488c4 6 4 12 0 16-4-4-4-10 0-16z"/><path d="M443 496c4 6 4 11 0 14-4-3-4-8 0-14z"/></g>
+</svg>

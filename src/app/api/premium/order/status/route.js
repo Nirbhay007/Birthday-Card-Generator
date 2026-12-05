@@ -2,9 +2,9 @@ import { NextResponse, after } from 'next/server';
 import prisma from '@/lib/prisma';
 import { expectedPollToken, pollTokensAvailable, safeEqual } from '@/lib/premiumTokens';
 import { sendReceiptForOrder } from '@/lib/email';
-import { grantsFor, isTierId } from '@/lib/pricing';
+import { isTierId } from '@/lib/pricing';
 import { getPlan } from '@/lib/entitlements';
-import { applyOrderGrant, mintUnlockToken } from '@/lib/grants';
+import { applyOrderGrant, hasOrderGrant, mintUnlockToken } from '@/lib/grants';
 
 /**
  * GET /api/premium/order/status?orderId=order_...&token=<pollToken>
@@ -23,6 +23,10 @@ import { applyOrderGrant, mintUnlockToken } from '@/lib/grants';
  * its `pass_…` unlockKey once the order is paid (the receipt email, which
  * carries the pass link, is sent here too if no trigger has claimed it).
  *
+ * A song order ('song') is healed the same way: the poll starts the song's
+ * first take when the grant has not landed (lib/songs/grant.js), and the
+ * response names the `songId`.
+ *
  * The unlockKey is a bearer credential, so the poller requires the per-order
  * `pollToken` issued with the order (HMAC of the order id, same derivation as
  * /api/premium/order). An order id alone is not enough to fetch it.
@@ -33,6 +37,8 @@ import { applyOrderGrant, mintUnlockToken } from '@/lib/grants';
  * `x-bgen-purge-card: <pageId>` and the worker purges that card (and strips
  * the header).
  */
+
+const ORDER_SELECT = { status: true, unlockToken: true, pageId: true, receiptSentAt: true, tier: true, grantedAt: true, songId: true };
 
 async function currentPlan(pageId) {
     if (!pageId) return null;
@@ -61,7 +67,7 @@ export async function GET(request) {
 
         let row = await prisma.premiumOrder.findUnique({
             where: { orderId },
-            select: { status: true, unlockToken: true, pageId: true, receiptSentAt: true, tier: true, grantedAt: true },
+            select: ORDER_SELECT,
         });
         const tier = row ? (isTierId(row.tier) ? row.tier : 'universe') : null;
 
@@ -76,7 +82,7 @@ export async function GET(request) {
             });
             row = await prisma.premiumOrder.findUnique({
                 where: { orderId },
-                select: { status: true, unlockToken: true, pageId: true, receiptSentAt: true, tier: true, grantedAt: true },
+                select: ORDER_SELECT,
             });
         }
 
@@ -96,8 +102,8 @@ export async function GET(request) {
 
             let plan = null;
             let healedCardId = null;
-            if (row.pageId && !row.grantedAt && grantsFor(tier)) {
-                const grant = await applyOrderGrant({ orderId, tier, pageId: row.pageId });
+            if (row.pageId && !row.grantedAt && hasOrderGrant(tier)) {
+                const grant = await applyOrderGrant({ orderId, tier, pageId: row.pageId, songId: row.songId });
                 plan = grant.plan ?? null;
                 if (grant.changed) healedCardId = row.pageId;
             }
@@ -109,6 +115,7 @@ export async function GET(request) {
                 pageId: row.pageId || null,
                 tier,
                 plan,
+                ...(tier === 'song' && row.songId ? { songId: row.songId } : {}),
             });
             if (healedCardId) res.headers.set('x-bgen-purge-card', healedCardId);
             return res;

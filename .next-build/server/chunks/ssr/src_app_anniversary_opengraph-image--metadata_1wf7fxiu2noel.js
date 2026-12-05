@@ -1,0 +1,3 @@
+module.exports=[72519,a=>{"use strict";a.i(5314);var b=a.i(86517);let c={contentType:"image/png",size:{width:1200,height:630}};async function d(a){let{__metadata_id__:d,...e}=await a.params,f=(0,b.fillMetadataSegment)("/anniversary",e,"opengraph-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:f+"?7d80c9943ce5bbf9"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(c)]}a.s(["default",0,d],72519)},95380,function(a){a.n(a.i(72519))}];
+
+//# sourceMappingURL=src_app_anniversary_opengraph-image--metadata_1wf7fxiu2noel.js.map

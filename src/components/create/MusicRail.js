@@ -1,9 +1,12 @@
 'use client';
 
-import { memo, useEffect, useRef, useState } from 'react';
-import { Crown, Music2, Square, VolumeX } from 'lucide-react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Crown, MicVocal, Music2, Square, VolumeX } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { haptic } from '@/lib/motion';
+import { SONGS_LIVE } from '@/lib/features';
+import { track } from '@/lib/track';
+import { Price } from '@/components/ui/Price';
 import { FREE_TRACKS as FREE_TRACK_IDS } from '@/lib/entitlements';
 import { COUNTS } from '@/lib/pricing';
 import { ALL_TRACKS, getTrackName, playAudioPreview, stopAllAudioPreviews } from '@/lib/music';
@@ -15,6 +18,93 @@ const ROWS = [ALL_TRACKS.slice(0, 7), ALL_TRACKS.slice(7)];
 
 export function isVipTrack(id) {
     return !!id && !FREE_TRACK_IDS.includes(id);
+}
+
+/**
+ * The "Their own song" choice, kept for this tab only (sessionStorage). The
+ * create form reads it once the card exists and sends the owner to the song
+ * studio (/songs/studio/<id>?from=create), then clears it:
+ *   readSongIntent()   → boolean
+ *   clearSongIntent()
+ * Every change also dispatches window event SONG_INTENT_EVENT ('bgen:song_intent'),
+ * so a caption that depends on the choice can follow it without re-reading on render.
+ * Switching it on costs nothing and promises nothing: the studio asks for the
+ * brief and writes free lyrics, and only the Record button is paid.
+ */
+export const SONG_INTENT_KEY = 'bgen_song_intent';
+export const SONG_INTENT_EVENT = 'bgen:song_intent';
+
+export function readSongIntent() {
+    try {
+        return window.sessionStorage.getItem(SONG_INTENT_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+function writeSongIntent(on) {
+    try {
+        if (on) window.sessionStorage.setItem(SONG_INTENT_KEY, '1');
+        else window.sessionStorage.removeItem(SONG_INTENT_KEY);
+    } catch { }
+    window.dispatchEvent(new Event(SONG_INTENT_EVENT));
+}
+
+export function clearSongIntent() {
+    writeSongIntent(false);
+}
+
+function subscribeSongIntent(onChange) {
+    window.addEventListener(SONG_INTENT_EVENT, onChange);
+    window.addEventListener('storage', onChange);
+    return () => {
+        window.removeEventListener(SONG_INTENT_EVENT, onChange);
+        window.removeEventListener('storage', onChange);
+    };
+}
+
+/** The switch tile under the music rail: after the card is made, go on to write their song. */
+function SongTile() {
+    const on = useSyncExternalStore(subscribeSongIntent, readSongIntent, () => false);
+    const flip = () => {
+        haptic('select');
+        if (!on) track('cta_click', { label: 'create_song_tile' });
+        writeSongIntent(!on);
+    };
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            onClick={flip}
+            data-song-intent={on ? 'on' : 'off'}
+            className={cn(
+                'press mt-5 flex min-h-[64px] w-full items-center gap-3 rounded-2xl border p-3 pr-4 text-left',
+                'transition-colors duration-160 ease-std',
+                on ? 'border-ink bg-paper-2' : 'border-line-strong bg-surface fine:hover:border-ink/30',
+            )}
+        >
+            <span aria-hidden="true" className={cn('inline-flex h-11 w-11 flex-none items-center justify-center rounded-full', on ? 'bg-ink text-white' : 'bg-brand-50 text-brand-700')}>
+                <MicVocal size={20} strokeWidth={1.75} />
+            </span>
+            <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-[15px] font-semibold text-ink">Their own song</span>
+                    <span className="rounded-full bg-gold-soft px-2 py-0.5 text-xs font-semibold leading-4 text-gold-800">
+                        <Price tier="song" /> when you record
+                    </span>
+                </span>
+                <span className="mt-0.5 block text-sm leading-snug text-muted">
+                    {on
+                        ? 'After you make the card, you write the lyrics for free. It plays instead of the music above once you record it.'
+                        : 'An AI writes and sings a song with their name. You read the words first, free.'}
+                </span>
+            </span>
+            <span aria-hidden="true" className={cn('relative h-6 w-10 flex-none rounded-full transition-colors duration-160', on ? 'bg-ink' : 'bg-subtle')}>
+                <span className={cn('absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-160', on ? 'translate-x-[18px]' : 'translate-x-0.5')} />
+            </span>
+        </button>
+    );
 }
 
 /**
@@ -182,6 +272,8 @@ function MusicRail({ value, onChange }) {
                     'Included free.'
                 )}
             </p>
+
+            {SONGS_LIVE ? <SongTile /> : null}
         </div>
     );
 }

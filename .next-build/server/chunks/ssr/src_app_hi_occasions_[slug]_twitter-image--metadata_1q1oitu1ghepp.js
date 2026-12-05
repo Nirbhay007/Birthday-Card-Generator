@@ -1,0 +1,3 @@
+module.exports=[58291,a=>{"use strict";var b=a.i(92462);a.i(5314);var c=a.i(86517);let d={contentType:"image/png",dynamicParams:!1,generateStaticParams:()=>(0,b.d)("hi").map(a=>({slug:a.slug})),size:{width:1200,height:630}};async function e(a){let{__metadata_id__:b,...e}=await a.params,f=(0,c.fillMetadataSegment)("/hi/occasions/[slug]",e,"twitter-image",!1);return[function(a){let b={alt:a.alt,type:a.contentType||"image/png",url:f+"?bfdd1a9d5e7323cf"},{size:c}=a;return c&&(b.width=c.width,b.height=c.height),b}(d)]}a.s(["default",0,e],58291)},40039,function(a){a.n(a.i(58291))}];
+
+//# sourceMappingURL=src_app_hi_occasions_%5Bslug%5D_twitter-image--metadata_1q1oitu1ghepp.js.map

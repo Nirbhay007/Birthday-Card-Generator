@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
-import { Check, ChevronDown, LifeBuoy, Pause, Play, Receipt, RotateCcw } from 'lucide-react';
+import { Check, ChevronDown, LifeBuoy, Pause, Play, PlayCircle, Receipt, RotateCcw } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import FlameSpinner from '@/components/ui/FlameSpinner';
 import { PriceToggle } from '@/components/ui/Price';
@@ -13,6 +13,7 @@ import InAppHint from '@/components/pricing/InAppHint';
 import PassOffer from '@/components/pass/PassOffer';
 import { usePrice } from '@/hooks/usePrice';
 import { useInView } from '@/hooks/useInView';
+import { EDITIONS } from '@/lib/editions/catalog';
 import * as payments from '@/lib/payments';
 import { PLANS, PLAN_RANK, PLAN_TO_TIER, PREMIERE_ENABLED, TIER_TO_PLAN, formatMoney, planCopy } from '@/lib/pricing';
 import { DUR, EASE, SPRING } from '@/lib/motion';
@@ -211,6 +212,37 @@ export function CheckoutStatus({ checkout, tier, onRetry }) {
     return <p role="status" className="mt-3 text-center text-sm leading-snug text-velvet-muted">{line}</p>;
 }
 
+/**
+ * 'See it open:' under a plan's outcomes: one chip per opening that plan adds
+ * (VIP: Pop-up card, Holo foil; Premiere: Paper plane, Stardust). A chip hands
+ * the plan and the opening to the card page, which closes this sheet and plays
+ * the opening on the owner's own card (only they see it).
+ */
+function OpeningChips({ plan, name, onPreview }) {
+    const openings = EDITIONS.filter((e) => e.plan === plan);
+    if (!openings.length) return null;
+    return (
+        <div role="group" aria-label={`See the ${PLANS[plan].name} openings`} className="mb-4">
+            <p className="m-0 text-sm font-semibold text-velvet-ink">See it open:</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+                {openings.map((opening) => (
+                    <button
+                        key={opening.id}
+                        type="button"
+                        onClick={() => onPreview(plan, opening.id)}
+                        aria-label={`Watch ${opening.name} open on ${name}'s card`}
+                        className="press inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-gold-400/50 bg-gold-400/10 px-4 text-sm font-semibold text-velvet-ink hover:bg-gold-400/20"
+                    >
+                        <PlayCircle size={16} strokeWidth={1.75} aria-hidden="true" className="text-gold-300" />
+                        {opening.name}
+                    </button>
+                ))}
+            </div>
+            <p className="m-0 mt-1.5 text-sm leading-snug text-velvet-muted">On your own card. Only you see it.</p>
+        </div>
+    );
+}
+
 function ReceiptEmail({ contact, onContactChange, error, onClearError }) {
     const hintId = useId();
     const inputId = useId();
@@ -252,7 +284,7 @@ function ReceiptEmail({ contact, onContactChange, error, onClearError }) {
 
 /**
  * PlanPicker({ card, currentPlan, recommended, badge, selected, onSelect, checkout,
- *              contact, onContactChange, ownerVoiceUrl, midnight = true })
+ *              contact, onContactChange, ownerVoiceUrl, midnight = true, onPreviewOpening })
  *
  * Recommended plan first and expanded; the others compact. EVERY plan keeps
  * its own button (so /Upgrade to VIP/ is always present on a free card); a
@@ -269,6 +301,10 @@ function ReceiptEmail({ contact, onContactChange, error, onClearError }) {
  * still leaves an address to recover it). `midnight` is false when the card's
  * birthday is today or past: Premiere then sells voice, film and secret gift
  * with no 12:00 AM promise.
+ *
+ * `onPreviewOpening(plan, edition)` (optional) adds 'See it open:' chips to the
+ * open VIP and Premiere cards, one per opening the plan adds; each calls it,
+ * and the card page plays that opening on the owner's card. Without it, no chips.
  */
 export default function PlanPicker({
     card,
@@ -282,6 +318,7 @@ export default function PlanPicker({
     onContactChange,
     ownerVoiceUrl = null,
     midnight = true,
+    onPreviewOpening,
 }) {
     const reduce = useReducedMotion();
     const { upgrade, region } = usePrice();
@@ -422,7 +459,12 @@ export default function PlanPicker({
                                             </span>
                                         </span>
                                     )}
-                                    cta={ctaFor(plan, { full: true })}
+                                    cta={onPreviewOpening ? (
+                                        <>
+                                            <OpeningChips plan={plan} name={card?.recipientName || 'them'} onPreview={onPreviewOpening} />
+                                            {ctaFor(plan, { full: true })}
+                                        </>
+                                    ) : ctaFor(plan, { full: true })}
                                 />
                             </motion.div>
                         );

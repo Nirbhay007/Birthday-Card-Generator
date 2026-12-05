@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { getClientIp } from '@/lib/clientIp';
 import { ipBucket, rateLimit } from '@/lib/rateLimit';
 import { queueAlert } from '@/lib/alerts';
+import { SITE_URL } from '@/lib/site';
 
 /**
  * POST /api/alerts/client-error — a crash report from the error boundaries
@@ -90,7 +91,7 @@ function clip(value, max) {
 function pathPattern(url) {
     let pathname = '';
     try {
-        pathname = url ? new URL(String(url), 'https://birthday.nirbhay.online').pathname : '';
+        pathname = url ? new URL(String(url), SITE_URL).pathname : '';
     } catch { }
     const segments = pathname
         .split('/')

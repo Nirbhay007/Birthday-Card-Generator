@@ -2,13 +2,13 @@ import { Inter, Playfair_Display, Lato, Fredoka, Quicksand, Press_Start_2P, VT32
 import Script from "next/script";
 import "./globals.css";
 import "./themes.css";
-import { getWebSiteSchema, getOrganizationSchema, getWebApplicationSchema, serializeJsonLd } from "@/lib/seo";
+import { SITE_URL } from "@/lib/site";
 
 import HydrationMarker from "@/components/HydrationMarker";
 import AttributionCapture from "@/components/AttributionCapture";
 import ToasterLazy from "@/components/ui/ToasterLazy";
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
+const baseUrl = SITE_URL;
 
 // Marketing type stack (see DESIGN.md): Bricolage Grotesque for display,
 // Geist for body/UI — the only two fonts preloaded. The rest are card-theme
@@ -148,10 +148,6 @@ export const viewport = {
 };
 
 export default function RootLayout({ children }) {
-  const websiteSchema = getWebSiteSchema(baseUrl);
-  const organizationSchema = getOrganizationSchema(baseUrl);
-  const webAppSchema = getWebApplicationSchema(baseUrl);
-
   return (
     <html
       lang="en"
@@ -168,19 +164,9 @@ export default function RootLayout({ children }) {
         {/* Application identity */}
         <meta name="application-name" content="BirthdayGen" />
         <meta name="generator" content="BirthdayGen" />
-        {/* Structured data */}
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteSchema) }}
-        />
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationSchema) }}
-        />
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: serializeJsonLd(webAppSchema) }}
-        />
+        {/* No site-wide JSON-LD here: WebSite, Organization and WebApplication
+            are rendered once, by the homepage (getSiteSchemas in lib/seo.js),
+            so card pages and hubs do not carry them. */}
       </head>
       <body>
         <HydrationMarker />

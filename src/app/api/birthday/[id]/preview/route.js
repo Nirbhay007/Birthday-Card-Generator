@@ -16,7 +16,9 @@ import { photoTakedownAt } from '@/lib/cardDates';
  * which cards exist beyond the plain 404). Read-only: it counts nothing and
  * writes nothing.
  *
- * → { success, page, photos: [{ id, url }], status }
+ * → { success, page, photos: [{ id, url, year?, month?, caption? }], status }
+ *   photos carry their memory-lane dates and captions (the owner sees them
+ *   unsealed, whatever the plan being rehearsed).
  *   status: { openedAt, candleBlownAt, viewCount, photoExpiresAt }, what the
  *   owner dock needs for its nudges. photoExpiresAt is null unless the
  *   cleanup cron will really take this card's photos down (a free card with
@@ -65,13 +67,13 @@ export async function GET(request, { params }) {
             return NextResponse.json({ success: false, error: 'Only the card owner can preview it.' }, { status: 403, headers: HEADERS });
         }
 
-        const { clientPage, visiblePhotos } = buildPreviewPage(page, plan);
+        const { clientPage, clientPhotos } = buildPreviewPage(page, plan);
         const takedown = page.photos.length > 0 ? photoTakedownAt(page) : null;
 
         return NextResponse.json({
             success: true,
             page: clientPage,
-            photos: visiblePhotos.map((p) => ({ id: p.id, url: p.url })),
+            photos: clientPhotos,
             status: {
                 openedAt: page.firstViewedAt ? page.firstViewedAt.toISOString() : null,
                 candleBlownAt: page.candleBlownAt ? page.candleBlownAt.toISOString() : null,

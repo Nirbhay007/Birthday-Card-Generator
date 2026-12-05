@@ -34,6 +34,8 @@ function canSetVolume(a) {
  * Tells the rest of the page whether the card has a music player and whether
  * it is playing (the film's mute button mirrors it). The latest state is also
  * kept on window.__bgenAudio, so a surface that opens later can read it.
+ * `media` is the playing <audio> element (null for the synth), so "Their song"'s
+ * lyrics follow it instead of starting a second copy.
  */
 function publishAudioState(state) {
     try {
@@ -54,9 +56,10 @@ function publishAudioState(state) {
  * - 'bgen:audio_duck' {on} fades to 15% over 300ms (ref-counted: voice note,
  *   film and mic can overlap), then restores. Where volume is read-only
  *   (iOS) it pauses and resumes instead.
- * - 'bgen:audio_state' {present, playing} is broadcast on every change (and
+ * - 'bgen:audio_state' {present, playing, media} is broadcast on every change (and
  *   kept on window.__bgenAudio); the film's mute button follows it and drives
- *   the player with 'bgen:audio_toggle'.
+ *   the player with 'bgen:audio_toggle'. `media` is the <audio> element (null
+ *   for the synth); the song's lyric view reads it to follow the playing track.
  * - The song pauses when the page goes to the background (the recipient
  *   switches to WhatsApp) and resumes when it comes back, only if it was
  *   playing; if the browser refuses play() without a gesture, the next tap
@@ -353,10 +356,10 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
     // Tell the film (and anything else) whether there is music and whether it plays.
     useEffect(() => {
         const present = activeTrack !== 'off';
-        publishAudioState({ present, playing: present && playing });
-    }, [activeTrack, playing]);
+        publishAudioState({ present, playing: present && playing, media: present && !isSynth ? audioRef.current : null });
+    }, [activeTrack, playing, isSynth]);
 
-    useEffect(() => () => publishAudioState({ present: false, playing: false }), []);
+    useEffect(() => () => publishAudioState({ present: false, playing: false, media: null }), []);
 
     useEffect(() => {
         const onPreviewStarted = () => {
@@ -382,6 +385,8 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
         const onVipActivated = (e) => {
             const newTrack = e?.detail?.track;
             if (!newTrack || newTrack === 'off') return;
+            // "Their song" is not a plan's track: paying never swaps it out.
+            if (trackRef.current === 'custom') return;
             const target = resolveTrackId(newTrack);
             trackRef.current = target;
             const newSrc = getTrackSrc(target);

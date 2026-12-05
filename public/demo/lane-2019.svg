@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" role="img" aria-label="A small sailboat on a calm sea at sunset, with the first stars appearing">
+  <defs>
+    <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2D2A5C"/><stop offset=".45" stop-color="#8B3E6B"/><stop offset=".72" stop-color="#E5693C"/><stop offset="1" stop-color="#FFB23E"/></linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E5693C"/><stop offset=".25" stop-color="#7A2F55"/><stop offset="1" stop-color="#23204A"/></linearGradient>
+  </defs>
+  <rect width="800" height="1000" fill="url(#dusk)"/>
+  <g fill="#FFF3C4"><circle cx="120" cy="120" r="4"/><circle cx="260" cy="70" r="3"/><circle cx="420" cy="140" r="4"/><circle cx="560" cy="90" r="3"/><circle cx="690" cy="170" r="4"/><circle cx="330" cy="230" r="3"/><circle cx="90" cy="290" r="3"/><circle cx="610" cy="300" r="3"/></g>
+  <circle cx="400" cy="640" r="150" fill="#FFE08A"/>
+  <rect y="640" width="800" height="360" fill="url(#sea)"/>
+  <g stroke="#FFE08A" stroke-linecap="round" stroke-opacity=".6"><path d="M320 672h160" stroke-width="8"/><path d="M290 706h220" stroke-width="7"/><path d="M340 742h120" stroke-width="6"/><path d="M270 786h260" stroke-width="5"/><path d="M360 832h80" stroke-width="4"/></g>
+  <g transform="translate(0 20)">
+    <path d="M300 690h200l-34 54H336z" fill="#1C1917"/>
+    <path d="M400 690V500" stroke="#1C1917" stroke-width="7"/>
+    <path d="M410 510q70 70 70 168H410z" fill="#FAF9F7"/>
+    <path d="M392 540q-56 60-70 138h70z" fill="#F2C14E"/>
+    <path d="M400 500l30 12-30 10z" fill="#C5401A"/>
+  </g>
+  <path d="M0 960q100-20 200 0t200 0 200 0 200 0V1000H0z" fill="#17153A"/>
+</svg>
