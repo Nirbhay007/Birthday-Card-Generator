@@ -158,6 +158,11 @@ test.describe('pricing ladder', () => {
     for (const path of LEGAL_PAGES) {
       const res = await request.get(path);
       expect(res.status(), `${path} status`).toBe(200);
+      if (path === '/contact') {
+        const contactHtml = await res.text();
+        expect(contactHtml).toContain('nirbhaysinghbe1@gmail.com');
+        expect(contactHtml).toContain('wa.me/917004191931');
+      }
     }
 
     const sitemap = await request.get('/sitemap.xml');

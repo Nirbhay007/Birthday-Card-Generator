@@ -63,7 +63,11 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "5c4fe83f9825416185f0955b6f4cfe50"
+      "id": "5c4fe83f9825416185f0955b6f4cfe50",
+      // Placeholder for Wrangler's local proxy during `opennextjs-cloudflare deploy`
+      // (which invokes getPlatformProxy with envFiles: [] before loading `.env`).
+      // Overridden by CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE when set.
+      "localConnectionString": "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
     }
   ],
   // R2 buckets — card media assets and OpenNext Incremental Cache
@@ -90,6 +94,7 @@
   "vars": {
     "NEXT_PUBLIC_SITE_URL": "https://birthday.nirbhay.online",
     "NEXT_PUBLIC_SUPPORT_WHATSAPP": "7004191931",
+    "NEXT_PUBLIC_SUPPORT_EMAIL": "nirbhaysinghbe1@gmail.com",
     "NEXT_PUBLIC_RAZORPAY_KEY_ID": "rzp_live_TZEDJBWypci6ht",
     "RAZORPAY_KEY_ID": "rzp_live_TZEDJBWypci6ht",
     "NEXT_PUBLIC_DEMO_VIDEO_URL": "https://www.youtube.com/watch?v=NFSeOKFHcJ4",
@@ -98,7 +103,8 @@
     "R2_PUBLIC_DOMAIN": "https://pub-eeb46e39205c429a834ca24da0e5e4e7.r2.dev",
     "ALERT_FROM_EMAIL": "alerts@nirbhay.online",
     "ALERT_TO_EMAIL": "nirbhaysinghbe1@gmail.com",
-    "EMAIL_FROM": "celebrate@nirbhay.online"
+    "EMAIL_FROM": "celebrate@nirbhay.online",
+    "EMAIL_REPLY_TO": "nirbhaysinghbe1@gmail.com"
   },
   // Dev / Staging Cloudflare Worker environment
   "env": {
@@ -145,7 +151,8 @@
       "hyperdrive": [
         {
           "binding": "HYPERDRIVE",
-          "id": "5c4fe83f9825416185f0955b6f4cfe50"
+          "id": "5c4fe83f9825416185f0955b6f4cfe50",
+          "localConnectionString": "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
         }
       ],
       "r2_buckets": [
@@ -161,6 +168,7 @@
       "vars": {
         "NEXT_PUBLIC_SITE_URL": "https://birthday.nirbhay.online",
         "NEXT_PUBLIC_SUPPORT_WHATSAPP": "7004191931",
+        "NEXT_PUBLIC_SUPPORT_EMAIL": "nirbhaysinghbe1@gmail.com",
         "NEXT_PUBLIC_RAZORPAY_KEY_ID": "rzp_test_TZESihLNLuI8VW",
         "RAZORPAY_KEY_ID": "rzp_test_TZESihLNLuI8VW",
         "NEXT_PUBLIC_DEMO_VIDEO_URL": "https://www.youtube.com/watch?v=NFSeOKFHcJ4",
@@ -169,7 +177,8 @@
         "R2_PUBLIC_DOMAIN": "https://pub-eeb46e39205c429a834ca24da0e5e4e7.r2.dev",
         "ALERT_FROM_EMAIL": "alerts@nirbhay.online",
         "ALERT_TO_EMAIL": "nirbhaysinghbe1@gmail.com",
-        "EMAIL_FROM": "celebrate@nirbhay.online"
+        "EMAIL_FROM": "celebrate@nirbhay.online",
+        "EMAIL_REPLY_TO": "nirbhaysinghbe1@gmail.com"
       }
     }
   }

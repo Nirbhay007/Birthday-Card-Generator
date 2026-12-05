@@ -15,6 +15,11 @@ export default defineCloudflareConfig({
 	buildCommand: "npm run build",
 	incrementalCache: r2IncrementalCache,
 	queue: doQueue,
-	tagCache: doShardedTagCache({ baseShardSize: 12 }),
+	tagCache: doShardedTagCache({
+		baseShardSize: 12,
+		regionalCache: true,
+		regionalCacheTtlSec: 30,
+		regionalCacheDangerouslyPersistMissingTags: true,
+	}),
 	enableCacheInterception: true,
 });

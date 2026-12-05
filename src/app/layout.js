@@ -84,6 +84,7 @@ export const metadata = {
     shortcut: "/icon.svg",
     apple: "/icon.svg",
   },
+  manifest: "/manifest.webmanifest",
   // No `alternates` here: the root layout's metadata is inherited by every
   // route, so a page without its own canonical (404s, /unsubscribe) would
   // canonicalize to the homepage. The homepage sets its canonical and

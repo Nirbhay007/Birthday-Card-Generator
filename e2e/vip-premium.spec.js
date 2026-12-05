@@ -50,6 +50,7 @@ test.describe('VIP and premium payments', () => {
     await page.goto(`/b/${card.id}?created=1`, { waitUntil: 'domcontentloaded' });
     const dialog = page.getByRole('dialog', { name: /Surprise is Ready/i });
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel(/Email for your payment receipt/i)).toBeVisible();
 
     // Unconfigured checkout returns testMode, and the client activates VIP via
     // the provider:'test' branch.
@@ -108,6 +109,7 @@ test.describe('VIP and premium payments', () => {
 
     const unlockCta = page.getByRole('button', { name: /Unlock everything for/ }).first();
     await expect(unlockCta).toBeVisible();
+    await expect(page.locator('#prm-buyer-email')).toBeVisible();
     await unlockCta.click();
 
     const simulate = page.getByRole('button', {

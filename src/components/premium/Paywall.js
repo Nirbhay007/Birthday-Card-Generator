@@ -125,7 +125,7 @@ export default function Paywall({
     const [keyboardOpen, setKeyboardOpen] = useState(false);
     const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
     const [contact, setContact] = useState({ name: '', email: '', phone: '' });
-    const [contactOpen, setContactOpen] = useState(false);
+    const [contactOpen, setContactOpen] = useState(true);
     const [contactError, setContactError] = useState('');
     const [resume, setResume] = useState(null);
     const [resumeLoading, setResumeLoading] = useState(false);

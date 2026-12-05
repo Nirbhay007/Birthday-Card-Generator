@@ -10,24 +10,72 @@ const CRON_ROUTES = {
 
 /**
  * Card pages embed VIP / unlock state, so an edge copy must not outlive the
- * moment a card is upgraded. Other routes keep whatever Next.js decided.
- * Purging only reaches the current colo, so this TTL is the cross-colo
- * safety net.
+ * moment a card is upgraded. Purging only reaches the current colo, so this
+ * TTL is the cross-colo safety net.
  */
 const CARD_EDGE_TTL_SECONDS = 60;
-const CACHE_VERSION = "bgen_20261103_v2";
+const MARKETING_EDGE_TTL_SECONDS = 300;
+const PUBLIC_STATS_TTL_SECONDS = 300;
+const OG_DEFAULT_TTL_SECONDS = 30;
+const OG_STORED_TTL_SECONDS = 86400;
+const OG_PNG_FALLBACK_TTL_SECONDS = 3600;
+const CACHE_VERSION = "bgen_20261201_v3";
+
+const MARKETING_EXACT_PATHS = new Set([
+    "/",
+    "/wishes",
+    "/ages",
+    "/anniversary",
+    "/contact",
+    "/privacy",
+    "/refund-policy",
+    "/terms",
+]);
+const MARKETING_PREFIXES = ["/wishes/", "/ages/"];
+
+const BOT_PROBE_EXACT = new Set(["/meta.json", "/xmlrpc.php", "/wp-login.php"]);
+const BOT_PROBE_PREFIXES = ["/wp-admin", "/wp-content", "/wp-includes", "/.env", "/.git"];
+const BOT_PROBE_EXT_RE = /\.(?:php|asp|aspx|jsp|cgi)$/i;
+
+function isBotProbe(pathname) {
+    const p = pathname.toLowerCase();
+    return BOT_PROBE_EXACT.has(p) ||
+        BOT_PROBE_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`)) ||
+        BOT_PROBE_EXT_RE.test(p);
+}
+
+function getCacheScope(url, isBypass) {
+    if (isBypass) return null;
+    const { pathname } = url;
+    if (pathname.startsWith("/b/")) return "card";
+    if (MARKETING_EXACT_PATHS.has(pathname) || MARKETING_PREFIXES.some((p) => pathname.startsWith(p))) {
+        return "marketing";
+    }
+    if (pathname === "/api/public-stats") return "public-stats";
+    if (pathname === "/api/og" && url.searchParams.get("warm") !== "1") return "og";
+    return null;
+}
 
 /**
  * Builds a unique cache key Request URL distinguishing standard HTML document requests
- * from Next.js RSC (React Server Component) payloads.
+ * from Next.js RSC (React Server Component) payloads, while sharing cache across
+ * marketing query params (utm_*, fbclid, remix, etc.).
  */
-function getCacheKey(request) {
+function getCacheKey(request, scope) {
     const url = new URL(request.url);
     const isRsc = request.headers.get("rsc") === "1" ||
         request.headers.get("next-router-prefetch") === "1" ||
         url.searchParams.has("_rsc");
 
-    if (isRsc && !url.searchParams.has("__cf_rsc")) {
+    if (scope === "marketing" || scope === "public-stats") {
+        const rscParam = scope === "marketing" ? url.searchParams.get("_rsc") : null;
+        url.search = "";
+        if (rscParam !== null) {
+            url.searchParams.set("_rsc", rscParam);
+        }
+    }
+
+    if ((scope === "card" || scope === "marketing") && isRsc && !url.searchParams.has("__cf_rsc")) {
         url.searchParams.set("__cf_rsc", "1");
     }
     // Namespace edge cache by deployment version so HTML chunk hashes never mismatch after deploy
@@ -57,6 +105,10 @@ function purgeCardCache(id, origin, cache) {
         `${origin}/b/${id}?vip=1&__cf_v=${CACHE_VERSION}`,
         `${origin}/b/${id}?vip=1&__cf_rsc=1`,
         `${origin}/b/${id}?vip=1&__cf_rsc=1&__cf_v=${CACHE_VERSION}`,
+        `${origin}/b/${id}/add`,
+        `${origin}/b/${id}/add?__cf_v=${CACHE_VERSION}`,
+        `${origin}/b/${id}/add?__cf_rsc=1`,
+        `${origin}/b/${id}/add?__cf_rsc=1&__cf_v=${CACHE_VERSION}`,
     ];
     return Promise.all(targets.map((target) => cache.delete(target).catch(() => { })));
 }
@@ -94,13 +146,49 @@ async function purgeFromWebhookBody(body, origin, cache) {
     }
 }
 
+function edgeCachePolicy(response, scope) {
+    if (response.headers.has("Set-Cookie")) return null;
+
+    if (scope === "og") {
+        if (response.status === 302) {
+            const location = response.headers.get("Location") || "";
+            if (!location) return null;
+            const ttl = location.endsWith("/og/v1/default.png")
+                ? OG_DEFAULT_TTL_SECONDS
+                : OG_STORED_TTL_SECONDS;
+            return { ttl, swr: 60, stripVary: true };
+        }
+        if (response.status === 200) {
+            return { ttl: OG_PNG_FALLBACK_TTL_SECONDS, swr: 300, stripVary: true };
+        }
+        return null;
+    }
+
+    if (response.status !== 200) return null;
+
+    const cacheControl = response.headers.get("Cache-Control") || "";
+    const isCacheable = (cacheControl.includes("s-maxage") || cacheControl.includes("max-age")) &&
+        !cacheControl.includes("no-store") &&
+        !cacheControl.includes("private");
+    if (!isCacheable) return null;
+
+    if (scope === "card") return { ttl: CARD_EDGE_TTL_SECONDS, swr: 300, stripVary: false };
+    if (scope === "marketing") return { ttl: MARKETING_EDGE_TTL_SECONDS, swr: 60, stripVary: false };
+    if (scope === "public-stats") return { ttl: PUBLIC_STATS_TTL_SECONDS, swr: 300, stripVary: true };
+    return null;
+}
+
 /**
- * Stores a copy with a shorter TTL than the response the client receives.
+ * Builds the edge-cacheable Response copy with an explicit edge TTL and
+ * stripped cookies (and stripped Next.js Vary headers on API payloads).
  */
-function withEdgeTtl(response, seconds) {
+function buildEdgeResponse(response, policy) {
     const headers = new Headers(response.headers);
-    headers.set("Cache-Control", `public, s-maxage=${seconds}, stale-while-revalidate=300`);
+    headers.set("Cache-Control", `public, s-maxage=${policy.ttl}, stale-while-revalidate=${policy.swr}`);
     headers.delete("Set-Cookie");
+    if (policy.stripVary) {
+        headers.delete("Vary");
+    }
     return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,
@@ -166,6 +254,17 @@ const worker = {
         }
 
         const isGet = request.method === "GET";
+        const isHead = request.method === "HEAD";
+        const isReadMethod = isGet || isHead;
+
+        // 1b. Fast-reject common scanner / CMS probe paths before booting Next.js
+        if (isReadMethod && isBotProbe(url.pathname)) {
+            return new Response(isHead ? null : "Not Found", {
+                status: 404,
+                headers: { "Cache-Control": "public, max-age=3600" },
+            });
+        }
+
         const isApi = url.pathname.startsWith("/api/");
         const isBypass = request.headers.has("Authorization") ||
             request.headers.has("x-prerender-revalidate") ||
@@ -174,29 +273,46 @@ const worker = {
             url.searchParams.has("vip") ||
             url.searchParams.has("fresh");
 
+        const cacheScope = isReadMethod ? getCacheScope(url, isBypass) : null;
+        const cacheKey = cacheScope ? getCacheKey(request, cacheScope) : null;
+
         // Razorpay webhooks can mark a card VIP without the client ever calling
         // /api/premium/verify. Clone before Next.js consumes the body.
-        const webhookBody = !isGet && url.pathname === "/api/premium/webhook"
+        const webhookBody = !isReadMethod && url.pathname === "/api/premium/webhook"
             ? request.clone()
             : null;
 
-        // 2. Check Cloudflare Edge Cache for GET requests (excluding API mutations and auth)
-        if (isGet && !isBypass && !isApi) {
+        // 2. Check Cloudflare Edge Cache for cacheable GET and HEAD requests
+        if (cacheKey) {
             try {
-                const cacheKey = getCacheKey(request);
                 const cached = await cache.match(cacheKey);
                 if (cached) {
-                    const response = new Response(cached.body, cached);
-                    response.headers.set("cf-worker-cache", "HIT");
-                    return response;
+                    const headers = new Headers(cached.headers);
+                    headers.set("cf-worker-cache", "HIT");
+                    if (isHead) {
+                        cached.body?.cancel?.().catch(() => { });
+                        return new Response(null, {
+                            status: cached.status,
+                            statusText: cached.statusText,
+                            headers,
+                        });
+                    }
+                    return new Response(cached.body, {
+                        status: cached.status,
+                        statusText: cached.statusText,
+                        headers,
+                    });
                 }
-            } catch (e) {
+            } catch {
                 // Ignore cache match error and proceed to worker
             }
         }
 
-        // 3. Delegate to OpenNext Next.js handler
-        const response = await openNextWorker.fetch(request, env, ctx);
+        // 3. Delegate to OpenNext Next.js handler (convert cacheable HEAD misses to GET so we warm edge cache once)
+        const upstreamRequest = isHead && cacheKey
+            ? new Request(request.url, { method: "GET", headers: request.headers })
+            : request;
+        const response = await openNextWorker.fetch(upstreamRequest, env, ctx);
 
         // 3b. Monitor user-facing card and home routes for 5xx errors and send instant alerts
         if (response.status >= 500 && (url.pathname.startsWith("/b/") || url.pathname === "/")) {
@@ -206,7 +322,7 @@ const worker = {
         }
 
         // 4. Invalidate edge cache on card updates / verification
-        if (!isGet && isApi && response.status >= 200 && response.status < 300) {
+        if (!isReadMethod && isApi && response.status >= 200 && response.status < 300) {
             const bMatch = url.pathname.match(/^\/api\/birthday\/([a-zA-Z0-9_-]+)/);
             if (bMatch) {
                 ctx.waitUntil(purgeCardCache(bMatch[1], url.origin, cache));
@@ -217,23 +333,22 @@ const worker = {
             }
         }
 
-        // 5. Cache eligible card responses in Cloudflare Edge Cache
-        if (isGet && !isBypass && !isApi && response.status === 200 && url.pathname.startsWith("/b/")) {
-            if (url.searchParams.has("vip") || url.searchParams.has("fresh")) {
-                return response;
-            }
-            const cacheControl = response.headers.get("Cache-Control") || "";
-            const isCacheable = (cacheControl.includes("s-maxage") || cacheControl.includes("max-age")) &&
-                !cacheControl.includes("no-store") &&
-                !cacheControl.includes("private") &&
-                !response.headers.has("Set-Cookie");
-
-            if (isCacheable) {
-                const cacheKey = getCacheKey(request);
-                const cached = response.clone();
-                const edgeResponse = withEdgeTtl(cached, CARD_EDGE_TTL_SECONDS);
+        // 5. Cache eligible responses in Cloudflare Edge Cache
+        if (cacheKey) {
+            const policy = edgeCachePolicy(response, cacheScope);
+            if (policy) {
+                const edgeResponse = buildEdgeResponse(response.clone(), policy);
                 ctx.waitUntil(cache.put(cacheKey, edgeResponse).catch(() => { }));
             }
+        }
+
+        if (isHead && cacheKey) {
+            response.body?.cancel?.().catch(() => { });
+            return new Response(null, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers,
+            });
         }
 
         return response;

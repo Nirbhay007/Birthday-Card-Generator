@@ -203,57 +203,40 @@ export function CheckoutStatus({ checkout, tier, onRetry }) {
 }
 
 function ReceiptEmail({ contact, onContactChange, error, onClearError }) {
-    const [open, setOpen] = useState(false);
-    const panelId = useId();
+    const hintId = useId();
     const inputId = useId();
     const email = String(contact?.email || '');
-    const expanded = open || !!error;
 
     return (
-        <div>
-            <button
-                type="button"
-                aria-expanded={expanded}
-                aria-controls={panelId}
-                onClick={() => setOpen((v) => !v)}
-                className="press inline-flex min-h-[44px] items-center gap-2 rounded-full text-sm font-semibold text-velvet-ink"
-            >
+        <div className="mt-2 flex flex-col gap-1.5 border-t border-velvet-line pt-3">
+            <label htmlFor={inputId} className="flex items-center gap-2 text-sm font-medium text-velvet-ink">
                 <Receipt size={16} strokeWidth={1.75} aria-hidden="true" className="text-velvet-muted" />
-                {email && !expanded ? `Receipt goes to ${email}` : 'Add receipt email (optional)'}
-                <ChevronDown
-                    size={16}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                    className={cn('text-velvet-muted transition-transform duration-240 ease-expo motion-reduce:transition-none', expanded && 'rotate-180')}
-                />
-            </button>
-            {expanded ? (
-                <div id={panelId} className="mt-2 flex flex-col gap-1.5">
-                    <label htmlFor={inputId} className="text-sm font-medium text-velvet-muted">Email for your payment receipt</label>
-                    <input
-                        id={inputId}
-                        type="email"
-                        inputMode="email"
-                        autoComplete="email"
-                        placeholder="you@example.com"
-                        value={email}
-                        aria-invalid={error ? true : undefined}
-                        aria-describedby={`${panelId}-hint`}
-                        onChange={(e) => {
-                            onContactChange({ ...contact, email: e.target.value });
-                            if (error) onClearError?.();
-                        }}
-                        className={cn(
-                            'h-[52px] w-full rounded-xl border bg-velvet-3 px-4 text-base text-velvet-ink placeholder:text-velvet-muted/70',
-                            'focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-300',
-                            error ? 'border-danger' : 'border-velvet-line',
-                        )}
-                    />
-                    <p id={`${panelId}-hint`} className={cn('text-sm leading-snug', error ? 'text-[#F4A29A]' : 'text-velvet-muted')} role={error ? 'alert' : undefined}>
-                        {error || 'We email the payment confirmation here. No newsletters.'}
-                    </p>
-                </div>
-            ) : null}
+                <span>
+                    Email for your payment receipt <span className="font-normal text-velvet-muted">(optional)</span>
+                </span>
+            </label>
+            <input
+                id={inputId}
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={hintId}
+                onChange={(e) => {
+                    onContactChange({ ...contact, email: e.target.value });
+                    if (error) onClearError?.();
+                }}
+                className={cn(
+                    'h-[52px] w-full rounded-xl border bg-velvet-3 px-4 text-base text-velvet-ink placeholder:text-velvet-muted/70',
+                    'focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-300',
+                    error ? 'border-danger' : 'border-velvet-line',
+                )}
+            />
+            <p id={hintId} className={cn('text-sm leading-snug', error ? 'text-[#F4A29A]' : 'text-velvet-muted')} role={error ? 'alert' : undefined}>
+                {error || 'We email your card link and payment confirmation here. No newsletters.'}
+            </p>
         </div>
     );
 }
