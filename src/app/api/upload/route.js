@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/clientIp';
+import { ipBucket, rateLimit } from '@/lib/rateLimit';
 import { uploadFileToR2 } from '@/lib/r2';
 import { sendEmailAlert } from '@/lib/alerts';
 
@@ -13,13 +14,19 @@ import { sendEmailAlert } from '@/lib/alerts';
  *                 cover and album). These live only in /premium links and
  *                 PremiumOrder.snapshotUrl, never in the Photo table, so they
  *                 get a prefix the cleanup cron's photos/ sweep never lists.
- *   no kind       legacy callers: an image goes to photos/, audio to music/
+ *   no kind       legacy callers: an image goes to photos/. Audio needs a
+ *                 kind ('voice' or 'music'): an untyped audio upload used to
+ *                 land in music/ as free file hosting.
  *
  * → { success, url, name, size, kind, provider } or { success:false, error }.
  * SVG is never accepted (it can carry script), whatever the extension says.
  * Photos must really be JPEG, PNG, GIF, WebP, BMP or AVIF by their bytes
  * (the stored type follows the bytes); a raw HEIC is refused with advice,
- * because the client converts HEIC before uploading.
+ * because the client converts HEIC before uploading. Audio is checked the same
+ * way (MP3/ADTS, Ogg, WAV, WebM/EBML, MP4/M4A) so a renamed file of any other
+ * type cannot be hosted here.
+ *
+ * Rate limit: Workers Rate Limiting binding RL_UPLOAD per IP (/64 for IPv6).
  *
  * A cut-off multipart body (the phone dropped the connection or the user left
  * mid-upload) answers 400 without an alert: it is the client's network, not
@@ -29,37 +36,6 @@ import { sendEmailAlert } from '@/lib/alerts';
  * serves them back through GET /api/upload?key=… so the create flow and
  * voice notes can be exercised end to end. Production never uses that path.
  */
-
-// In-memory sliding-window rate limiting (40 uploads per hour per IP)
-const uploadRateLimit = new Map();
-
-function isRateLimited(ip) {
-    const now = Date.now();
-    const windowMs = 60 * 60 * 1000; // 1 hour
-    const limit = 40; // 40 uploads per hour
-
-    const timestamps = uploadRateLimit.get(ip) || [];
-    const validTimestamps = timestamps.filter((t) => now - t < windowMs);
-
-    if (validTimestamps.length >= limit) {
-        uploadRateLimit.set(ip, validTimestamps);
-        return true;
-    }
-
-    validTimestamps.push(now);
-    uploadRateLimit.set(ip, validTimestamps);
-
-    // Periodically clean up stale IPs from map
-    if (uploadRateLimit.size > 500) {
-        for (const [key, times] of uploadRateLimit.entries()) {
-            if (times.every((t) => now - t >= windowMs)) {
-                uploadRateLimit.delete(key);
-            }
-        }
-    }
-
-    return false;
-}
 
 const ALLOWED_IMAGE_TYPES = [
     'image/jpeg',
@@ -89,13 +65,6 @@ const ALLOWED_AUDIO_TYPES = [
 const IMAGE_EXT = /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp|tiff?|ico)$/i;
 const AUDIO_EXT = /\.(mp3|m4a|wav|aac|ogg|webm)$/i;
 const SVG_EXT = /\.svgz?$/i;
-
-const CONTENT_TYPE_BY_EXT = {
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
-    heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', bmp: 'image/bmp', tif: 'image/tiff',
-    tiff: 'image/tiff', ico: 'image/x-icon',
-    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', webm: 'audio/webm',
-};
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB max for photos
 const MAX_VOICE_SIZE = 5 * 1024 * 1024; // 5MB max for a 60s voice note
@@ -151,6 +120,38 @@ function sniffImage(buffer) {
 
 const SNIFFED_TYPE = {
     jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif',
+};
+
+/**
+ * What the bytes say the audio is: 'mp3' | 'aac' | 'ogg' | 'wav' | 'webm' | 'mp4' | null.
+ * mp4 covers m4a and Safari's MediaRecorder output; HEIF/AVIF still images
+ * share the ftyp box, so their brands are excluded.
+ */
+function sniffAudio(buffer) {
+    if (!buffer || buffer.length < 4) return null;
+    const b = buffer;
+    const head = b.subarray(0, 4).toString('latin1');
+    if (b.subarray(0, 3).toString('latin1') === 'ID3') return 'mp3';
+    if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) {
+        // Layer bits 00 mean ADTS (raw AAC); anything else is an MPEG audio frame.
+        if (((b[1] >> 1) & 0x03) === 0) return 'aac';
+        return ((b[1] >> 3) & 0x03) === 0x01 ? null : 'mp3'; // version bits 01 are reserved
+    }
+    if (head === 'OggS') return 'ogg';
+    if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'webm';
+    if (b.length >= 12 && head === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE') return 'wav';
+    if (b.length >= 12 && b.subarray(4, 8).toString('latin1') === 'ftyp') {
+        const boxSize = Math.min(b.readUInt32BE(0) || 0, b.length, 64);
+        const brands = [b.subarray(8, 12).toString('latin1')];
+        for (let i = 16; i + 4 <= boxSize; i += 4) brands.push(b.subarray(i, i + 4).toString('latin1'));
+        if (brands.some((x) => AVIF_BRANDS.includes(x) || HEIF_BRANDS.includes(x))) return null;
+        return 'mp4';
+    }
+    return null;
+}
+
+const AUDIO_SNIFFED_TYPE = {
+    mp3: 'audio/mpeg', aac: 'audio/aac', ogg: 'audio/ogg', wav: 'audio/wav', webm: 'audio/webm', mp4: 'audio/mp4',
 };
 
 const HEIC_NOT_CONVERTED = 'This HEIC photo could not be converted on your phone. Save it as JPG (or take a screenshot of it) and add it again.';
@@ -232,10 +233,10 @@ export async function POST(request) {
     try {
         const ip = getClientIp(request);
 
-        // 1. IP Rate Limiting
-        if (ip && isRateLimited(ip)) {
+        // 1. IP rate limiting (Workers binding, shared by every isolate)
+        if (ip && !(await rateLimit('RL_UPLOAD', `upload:${ipBucket(ip)}`))) {
             return NextResponse.json(
-                { success: false, error: 'Upload limit reached (max 40 uploads per hour). Please try again in a little while.' },
+                { success: false, error: 'Upload limit reached. Please wait a minute and try again.' },
                 { status: 429 }
             );
         }
@@ -273,7 +274,7 @@ export async function POST(request) {
             if (kind === 'voice') category = audioLike ? 'voice' : null;
             else if (kind === 'music') category = audioLike ? 'music' : null;
             else if (kind === 'photo' || kind === 'universe') category = imageLike ? 'photo' : null;
-            else category = imageLike ? 'photo' : audioLike ? 'music' : null;
+            else category = imageLike ? 'photo' : null; // untyped audio is not accepted
         }
 
         if (!category) {
@@ -317,16 +318,22 @@ export async function POST(request) {
             }
         }
 
-        // Stored content type: the declared type only when it is on the
-        // allow-list, otherwise derived from the extension. Never echo an
-        // arbitrary client MIME (e.g. text/html) onto a public object.
-        const ext = (fileName.match(/\.([a-z0-9]+)$/) || [])[1] || '';
-        const allowList = category === 'photo' ? ALLOWED_IMAGE_TYPES : ALLOWED_AUDIO_TYPES;
-        const contentType = sniffed
-            ? SNIFFED_TYPE[sniffed]
-            : allowList.includes(fileType)
-                ? fileType
-                : CONTENT_TYPE_BY_EXT[ext] || (category === 'photo' ? 'image/jpeg' : category === 'voice' ? 'audio/webm' : 'audio/mpeg');
+        // Audio too: the bytes must be a real audio container, and the stored
+        // type follows the bytes, never the client's claim.
+        let sniffedAudio = null;
+        if (category !== 'photo') {
+            sniffedAudio = sniffAudio(buffer);
+            if (!sniffedAudio) {
+                return NextResponse.json(
+                    { success: false, error: kind === 'voice' ? UNSUPPORTED_VOICE : UNSUPPORTED },
+                    { status: 400 }
+                );
+            }
+        }
+
+        // Stored content type follows the bytes (photo or audio sniff above),
+        // never the client's MIME: nothing like text/html reaches a public object.
+        const contentType = sniffedAudio ? AUDIO_SNIFFED_TYPE[sniffedAudio] : SNIFFED_TYPE[sniffed];
 
         // Organize into subdirectories for clear management & cleanup
         const safeName = String(file.name || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'upload';

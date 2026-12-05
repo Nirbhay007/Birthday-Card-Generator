@@ -8,7 +8,7 @@ import ClientOnly from '@/components/ClientOnly';
 import { PTHEME_IDS } from '@/components/premium/looks';
 import { REL_IDS } from '@/components/premium/relationships';
 import { TRACKS, PREMIUM_TRACKS } from '@/lib/music';
-import { priceOf } from '@/lib/pricing';
+import { universePriceLine } from '@/lib/pricing';
 import { getBreadcrumbSchema, getProductSchema, serializeJsonLd } from '@/lib/seo';
 
 // The universe is driven by live searchParams and magic-link keys. Render
@@ -19,11 +19,8 @@ const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.on
 const KEY_RE = /^unlock_[0-9a-f]{48}$/;
 const OCCASIONS = ['birthday', 'anniversary', 'valentine', 'friendship'];
 
-function priceLine() {
-    const inr = priceOf('universe', 'IN')?.label;
-    const usd = priceOf('universe', 'INTL')?.label;
-    return `Preview free. Unlock for ${inr} (${usd} outside India), one-time.`;
-}
+// One price line from pricing.js, shared with the buyer gate (SealGateStatic).
+const priceLine = universePriceLine;
 
 const OCC_META = {
     birthday: {

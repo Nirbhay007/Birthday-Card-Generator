@@ -5,7 +5,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { Check, Copy, Crown, Link2, Palette, Sparkles } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import CardPreview from '@/components/card-preview/CardPreview';
-import { COUNTS, PLANS } from '@/lib/pricing';
+import { COUNTS, PLANS, midnightAvailable } from '@/lib/pricing';
 import { EASE, SPRING, celebrate, haptic } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { LOOK_NAMES, PlanOverlay, pickedVipLook } from './BeforeAfterCard';
@@ -72,6 +72,8 @@ export default function ActivationCelebration({
     const stageRef = useRef(null);
     const paidTheme = theme || card.originalTheme || 'royal';
     const premiere = plan === 'premiere' || plan === 'group';
+    // Today's or a past birthday has no midnight left: never call it a midnight surprise.
+    const midnight = midnightAvailable(card.birthdayDate);
 
     useEffect(() => {
         haptic('success');
@@ -154,7 +156,7 @@ export default function ActivationCelebration({
                     animate={{ opacity: 1, y: 0 }}
                     transition={reduce ? { duration: 0 } : { duration: 0.32, ease: EASE.out, delay: 1.2 }}
                 >
-                    <PlanOverlay plan={plan} tone="velvet" />
+                    <PlanOverlay plan={plan} tone="velvet" midnight={midnight} />
                 </motion.div>
             ) : null}
 
@@ -166,7 +168,9 @@ export default function ActivationCelebration({
                     {plan === 'group'
                         ? `${card.recipientName}'s card is ready for the whole gang to sign, with every Premiere touch. Same link, already live.`
                         : premiere
-                        ? `${card.recipientName}'s card is now a midnight surprise. Same link, already live.`
+                        ? (midnight
+                            ? `${card.recipientName}'s card is now a midnight surprise. Same link, already live.`
+                            : `${card.recipientName}'s card now has your voice, a film and a secret gift. Same link, already live.`)
                         : `${card.recipientName}'s card now has the crown, every photo and all ${COUNTS.looks} looks. Same link, already live.`}
                 </p>
                 {testMode ? (

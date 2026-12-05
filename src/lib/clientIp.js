@@ -1,3 +1,5 @@
+import { ipBucket } from '@/lib/rateLimit';
+
 /**
  * Resolve the client IP used for per-visitor rate limiting.
  *
@@ -29,6 +31,38 @@ export function getClientIp(request) {
     }
 
     return null;
+}
+
+/**
+ * Prisma `where` fragment for "rows from the same network as `ip`". IPv4 is an
+ * exact (indexable) match. IPv6 is matched by its /64, the unit one subscriber
+ * can rotate addresses inside: stored values are RFC 5952 text, so the /64's
+ * possible spellings (zero runs compress differently) become a few prefixes.
+ * Prefixes can over-match, so callers must confirm with sameIpNetwork().
+ */
+export function ipNetworkWhere(ip) {
+    const bucket = ipBucket(ip);
+    if (!bucket.endsWith('::/64')) return { ipAddress: ip };
+    const g = bucket.slice(0, -5).split(':'); // 4 groups, leading zeros stripped
+    if (g.length !== 4) return { ipAddress: ip };
+
+    const prefixes = new Set([`${g.join(':')}:`]);
+    for (let s = 0; s < 4; s++) {
+        if (g[s] !== '0') continue;
+        const head = g.slice(0, s).join(':');
+        // `::` swallowing group s through 3 (and possibly more groups after).
+        if (g.slice(s).every((x) => x === '0')) prefixes.add(`${head}::`);
+        // `::` ending inside the /64 (e.g. 2001:db8::5:1:2:3 → g2 = 0, g3 = 5).
+        for (let e = s + 1; e <= 2; e++) {
+            if (g.slice(s, e + 1).every((x) => x === '0')) prefixes.add(`${head}::${g.slice(e + 1).join(':')}:`);
+        }
+    }
+    return { OR: [...prefixes].map((p) => ({ ipAddress: { startsWith: p } })) };
+}
+
+/** True when two client IPs share a rate-limit bucket (same IPv4, or same IPv6 /64). */
+export function sameIpNetwork(a, b) {
+    return typeof a === 'string' && typeof b === 'string' && ipBucket(a) === ipBucket(b);
 }
 
 function normalizeIp(value) {

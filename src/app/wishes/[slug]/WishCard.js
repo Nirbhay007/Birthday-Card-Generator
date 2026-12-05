@@ -102,17 +102,18 @@ export function CopyTextButton({ text, action, label = 'Copy', ariaLabel, classN
 }
 
 /**
- * PrefillLink({ href, prefill, trackEvent, trackPath, className, children, ...rest })
+ * PrefillLink({ href, prefill, trackEvent, trackPath, trackLabel, className, children, ...rest })
  * A next/link that hands context to the generator before navigating:
  * writePrefill(prefill) (no PII: relationship / plan / source only) and an
- * optional analytics event. Server components pass plain data, never handlers.
+ * optional analytics event (`trackLabel` names the CTA for 'cta_click').
+ * Server components pass plain data, never handlers.
  */
-export function PrefillLink({ href, prefill, trackEvent, trackPath, className, children, ...rest }) {
+export function PrefillLink({ href, prefill, trackEvent, trackPath, trackLabel, className, children, ...rest }) {
     const onClick = () => {
         try {
             if (prefill && typeof prefill === 'object') writePrefill(prefill);
         } catch { }
-        if (trackEvent) track(trackEvent, { path: trackPath || currentPath() });
+        if (trackEvent) track(trackEvent, { path: trackPath || currentPath(), ...(trackLabel ? { label: trackLabel } : {}) });
     };
     return (
         <Link href={href} onClick={onClick} className={className} {...rest}>

@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useDragControls, useIsPresent, useReducedMotio
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { EASE, SPRING } from '@/lib/motion';
+import { useBackToClose } from '@/hooks/useBackToClose';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useScrollLock } from '@/hooks/useScrollLock';
 
@@ -37,7 +38,7 @@ const DESKTOP_WIDTH = {
 /**
  * Sheet({ open, onClose, labelledBy, ariaLabel, describedBy, size = 'md'|'sm'|'lg'|'full',
  *         tone = 'paper'|'velvet', dismissible = true, initialFocusRef, closeLabel = 'Close',
- *         hideClose = false, footer, className, children })
+ *         hideClose = false, backToClose = false, footer, className, children })
  *
  * Below 768px: a bottom sheet (max 92dvh, drag handle, drag down to dismiss).
  * From 768px: a centred dialog. Portalled to <body> at z-index 70 and mounted
@@ -46,6 +47,9 @@ const DESKTOP_WIDTH = {
  * `closeLabel` (unless hideClose). `dismissible={false}` disables the overlay
  * click, Escape and drag (the X still calls onClose; hide it with hideClose).
  * Reduced motion: opacity only over 120ms, no drag.
+ * `backToClose` (true, or a string naming the history entry) makes the phone's
+ * back gesture close the sheet instead of leaving the page (useBackToClose).
+ * Opt-in, and ignored while `dismissible` is false.
  */
 export default function Sheet(props) {
     const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
@@ -67,6 +71,7 @@ function SheetLayer({
     initialFocusRef,
     closeLabel = 'Close',
     hideClose = false,
+    backToClose = false,
     footer,
     className,
     children,
@@ -87,6 +92,11 @@ function SheetLayer({
 
     useScrollLock(isPresent);
     useFocusTrap(panelRef, isPresent, { initialFocusRef: initialFocusRef || panelRef, returnFocus: true });
+    useBackToClose(
+        isPresent && !!backToClose && dismissible,
+        () => latest.current.onClose?.(),
+        typeof backToClose === 'string' ? backToClose : 'sheet',
+    );
 
     useEffect(() => {
         if (!isPresent) return undefined;

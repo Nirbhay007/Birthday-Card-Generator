@@ -6,7 +6,7 @@ import { usePrice } from '@/hooks/usePrice';
 /**
  * Price({ tier, upgradeFrom, className })
  *
- * <span class="tabular-nums" data-price-tier={tier}>. Server HTML and the first
+ * <span class="whitespace-nowrap tabular-nums" data-price-tier={tier}>. Server HTML and the first
  * client render show the INR label; after mount it switches to the buyer's
  * region (timezone or the PriceToggle override). With `upgradeFrom` (a plan
  * id) it shows only the difference ("₹50"), or "Included" when the card
@@ -22,7 +22,7 @@ export function Price({ tier, upgradeFrom, className }) {
         label = price(tier)?.label || '';
     }
     return (
-        <span className={cn('tabular-nums', className)} data-price-tier={tier}>
+        <span className={cn('whitespace-nowrap tabular-nums', className)} data-price-tier={tier}>
             {label}
         </span>
     );

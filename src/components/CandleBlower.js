@@ -5,6 +5,12 @@ import { Mic, Wind, RotateCcw, Sparkles } from 'lucide-react';
 import { celebrate, haptic, prefersReducedMotion } from '@/lib/motion';
 
 const AUDIO_DUCK_EVENT = 'bgen:audio_duck';
+// The mic never stays open for good: after this long without a blow it stops
+// (and the song comes back up) and the tap button is offered instead.
+const LISTEN_MS = 20000;
+// Browsers' voice processing treats a blow as wind noise and removes it; the
+// meter needs the raw signal.
+const MIC_CONSTRAINTS = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 
 /**
  * Ages 1–9 get that many candles; 10 and over get number candles (styled
@@ -74,7 +80,9 @@ function Cake({ spec, out, cakeRef }) {
  *
  * Mic (blow detection) or tap. On blow: flames scale to 0 (220ms), smoke rises
  * 72px over 1.2s, haptic('candles'), celebrate('candles') from the cake.
- * The music ducks while the mic listens. `sticky` pins the controls to the
+ * The music ducks while the mic listens, and the mic always lets go: after
+ * ~20s without a blow, when the page goes to the background, on Stop, on
+ * unmount. Then 'Tap to blow them out instead' is the way on. `sticky` pins the controls to the
  * bottom of the screen (phones) once the candles are above the pinned panel,
  * so they never hide the flames on the way down and the flames going out
  * stay on screen. Focus follows the controls as they swap (mic → listening
@@ -83,7 +91,8 @@ function Cake({ spec, out, cakeRef }) {
  */
 export default function CandleBlower({ onBlow, age, recipientName, sticky = false }) {
     const [listening, setListening] = useState(false);
-    const [permissionDenied, setPermissionDenied] = useState(false);
+    // Why the mic is not listening, when it was asked to: 'blocked' | 'timeout'.
+    const [micNote, setMicNote] = useState(null);
     const [candlesBlown, setCandlesBlown] = useState(false);
     const [pinned, setPinned] = useState(false);
     const [announce, setAnnounce] = useState('');
@@ -96,6 +105,11 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
     const blownRef = useRef(false);
     const duckedRef = useRef(false);
     const startingRef = useRef(false);
+    // Bumped by every stop: a start still waiting on the permission prompt
+    // (or on the AudioContext) sees it changed and lets go of what it got.
+    const startGenRef = useRef(0);
+    const listenTimerRef = useRef(0);
+    const stopListeningRef = useRef(null);
     const mountedRef = useRef(true);
     const outTimerRef = useRef(0);
     const cakeRef = useRef(null);
@@ -104,9 +118,10 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
     const volumeBarRef = useRef(null);
     const wishRef = useRef(null);
     const stopRef = useRef(null);
-    // Where focus goes after the next swap ('wish' | 'stop'), when the
+    // Where focus goes after the next swap ('wish' | 'stop' | 'mic'), when the
     // focused control is the one being replaced.
     const focusNextRef = useRef(null);
+    const micRef = useRef(null);
 
     const focusInControls = () => {
         try {
@@ -126,8 +141,11 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
         duck(on);
     };
 
-    const stopListening = () => {
+    /** Let go of the mic, the audio graph and the timers (no UI state). */
+    const releaseMic = () => {
+        window.clearTimeout(listenTimerRef.current);
         if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
         try { microphoneRef.current?.disconnect(); } catch { }
         try { audioContextRef.current?.close(); } catch { }
         try { streamRef.current?.getTracks()?.forEach((t) => t.stop()); } catch { }
@@ -135,6 +153,11 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
         audioContextRef.current = null;
         analyserRef.current = null;
         streamRef.current = null;
+    };
+
+    const stopListening = () => {
+        startGenRef.current += 1;
+        releaseMic();
         setListening(false);
         setDuck(false);
     };
@@ -213,42 +236,74 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
     const startListening = async () => {
         if (startingRef.current || blownRef.current) return;
         startingRef.current = true;
+        const gen = ++startGenRef.current;
+        const aborted = () => gen !== startGenRef.current || blownRef.current || !mountedRef.current;
+        setMicNote(null);
         // Duck the music first so the speaker does not "blow" the candles,
         // and bring the flames into view while they blow.
         setDuck(true);
         revealFlames(prefersReducedMotion());
+        let stream = null;
         try {
-            const stream = await navigator?.mediaDevices?.getUserMedia({ audio: true, video: false });
+            stream = await navigator?.mediaDevices?.getUserMedia({ audio: MIC_CONSTRAINTS, video: false });
             if (!stream) throw new Error('No microphone');
-            // The tap fallback (or leaving the page) won while the permission
-            // prompt was up: release the mic instead of listening forever.
-            if (blownRef.current || !mountedRef.current) {
+            // The tap fallback, Stop, the page hiding or leaving won while the
+            // permission prompt was up: release the mic instead of listening.
+            if (aborted()) {
                 try { stream.getTracks().forEach((t) => t.stop()); } catch { }
                 startingRef.current = false;
-                setDuck(false);
+                if (gen === startGenRef.current) setDuck(false);
                 return;
             }
             streamRef.current = stream;
-            audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
-            analyserRef.current = audioContextRef.current.createAnalyser();
-            microphoneRef.current = audioContextRef.current.createMediaStreamSource(stream);
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            audioContextRef.current = ctx;
+            // Created after the permission prompt, so it can start suspended
+            // (iOS): without a running context the meter reads silence.
+            await ctx.resume();
+            if (aborted()) {
+                releaseMic();
+                startingRef.current = false;
+                if (gen === startGenRef.current) setDuck(false);
+                return;
+            }
+            analyserRef.current = ctx.createAnalyser();
+            microphoneRef.current = ctx.createMediaStreamSource(stream);
             microphoneRef.current.connect(analyserRef.current);
             analyserRef.current.fftSize = 128;
             if (focusInControls()) focusNextRef.current = 'stop';
             setListening(true);
-            setPermissionDenied(false);
+            listenTimerRef.current = window.setTimeout(() => {
+                if (!mountedRef.current || blownRef.current) return;
+                if (focusInControls()) focusNextRef.current = 'mic';
+                stopListening();
+                setMicNote('timeout');
+                setAnnounce('Could not hear a blow. Tap to blow the candles out instead.');
+            }, LISTEN_MS);
             detectBlow();
         } catch {
-            if (mountedRef.current && !blownRef.current) setPermissionDenied(true);
-            setDuck(false);
+            // Whatever was opened is closed again, whatever failed.
+            if (stream) { try { stream.getTracks().forEach((t) => t.stop()); } catch { } }
+            if (gen === startGenRef.current) {
+                releaseMic();
+                if (mountedRef.current && !blownRef.current) setMicNote('blocked');
+                setDuck(false);
+            }
         }
         startingRef.current = false;
+    };
+
+    // 'Stop listening': the focused button is replaced by the mic button.
+    const handleStop = () => {
+        if (focusInControls()) focusNextRef.current = 'mic';
+        stopListening();
     };
 
     const handleReplay = () => {
         blownRef.current = false;
         setCandlesBlown(false);
         setAnnounce('');
+        setMicNote(null);
         if (volumeBarRef.current) volumeBarRef.current.style.transform = 'scaleX(0)';
     };
 
@@ -256,7 +311,11 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
     useEffect(() => {
         const next = focusNextRef.current;
         if (!next) return;
-        const el = next === 'wish' ? (candlesBlown ? wishRef.current : null) : (listening ? stopRef.current : null);
+        const el = next === 'wish'
+            ? (candlesBlown ? wishRef.current : null)
+            : next === 'mic'
+                ? (!listening && !candlesBlown ? micRef.current : null)
+                : (listening ? stopRef.current : null);
         if (!el) return;
         focusNextRef.current = null;
         try { el.focus({ preventScroll: true }); } catch { }
@@ -309,6 +368,25 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
             window.removeEventListener('resize', observe);
         };
     }, [sticky]);
+
+    useEffect(() => {
+        stopListeningRef.current = stopListening;
+    });
+
+    // The page going to the background (WhatsApp, a call, a locked screen)
+    // ends the listening: the mic indicator stays on and the song stays ducked
+    // otherwise.
+    useEffect(() => {
+        const onHide = () => {
+            if (document.visibilityState === 'hidden' || document.hidden) stopListeningRef.current?.();
+        };
+        document.addEventListener('visibilitychange', onHide);
+        window.addEventListener('pagehide', onHide);
+        return () => {
+            document.removeEventListener('visibilitychange', onHide);
+            window.removeEventListener('pagehide', onHide);
+        };
+    }, []);
 
     useEffect(() => {
         mountedRef.current = true;
@@ -366,12 +444,13 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
                                     >
                                         <div ref={volumeBarRef} className="bgc-meter h-full w-full rounded-full" style={{ background: 'var(--accent-color)' }} />
                                     </div>
-                                    <button ref={stopRef} type="button" onClick={stopListening} className="bgc-focus bgc-muted min-h-[44px] rounded-lg px-3 text-sm underline underline-offset-4">
+                                    <button ref={stopRef} type="button" onClick={handleStop} className="bgc-focus bgc-muted min-h-[44px] rounded-lg px-3 text-sm underline underline-offset-4">
                                         Stop listening
                                     </button>
                                 </div>
                             ) : (
                                 <button
+                                    ref={micRef}
                                     type="button"
                                     onClick={startListening}
                                     className="bgc-btn bgc-btn-accent h-14 w-full max-w-[300px] px-6 text-base"
@@ -381,9 +460,14 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
                                     <span>Blow out the candles</span>
                                 </button>
                             )}
-                            {permissionDenied ? (
+                            {micNote === 'blocked' ? (
                                 <p className="bgc-muted m-0 text-sm" role="status">
                                     Mic blocked. Tap below instead. Your audio never leaves your phone.
+                                </p>
+                            ) : null}
+                            {micNote === 'timeout' ? (
+                                <p className="bgc-muted m-0 text-sm">
+                                    Couldn&apos;t hear a blow. Tap to blow them out instead, or try the mic again.
                                 </p>
                             ) : null}
                             <button

@@ -364,6 +364,11 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
     const prevStepRef = useRef(null);
     // The voice note's uploaded URL, kept across Try again so it is sent once.
     const voiceUploadRef = useRef({ blob: null, url: null });
+    // Which marketing surface handed this card to the generator (hero, tryon,
+    // pricing, showcase, remix, hub, sticky). Analytics label only: the card's
+    // own `source` column accepts just wishes/ages/utm/ref values, so this
+    // never goes into the create request.
+    const entryRef = useRef('');
     // Latest committed values for async paths (prefill events, Generate
     // waiting on a voice note or photos, popstate).
     const latestRef = useRef({ formData, step });
@@ -544,6 +549,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
     // prefill starts a new card).
     const applyPrefill = useCallback((p, extra = {}) => {
         if (!p || typeof p !== 'object') return false;
+        if (typeof p.source === 'string' && p.source) entryRef.current = p.source;
         const prev = latestRef.current.formData;
         const incoming = typeof p.recipientName === 'string' ? p.recipientName.trim().slice(0, 80) : '';
         const current = (prev.recipientName || '').trim();
@@ -612,6 +618,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         if (fromParam && SOURCE_RE.test(fromParam)) patch.source = fromParam;
 
         if (sp.get('remix')) {
+            entryRef.current = 'remix';
             const rel = sp.get('relationship');
             const theme = sp.get('theme');
             if (rel && RELATIONSHIPS.includes(rel)) patch.relationship = rel;
@@ -1021,7 +1028,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                     // This browser is the only place it is kept.
                     if (data.editToken) window.localStorage.setItem(`bgen_edit_token_${data.id}`, data.editToken);
                 } catch { }
-                track('card_created');
+                track('card_created', { cardId: data.id, label: entryRef.current || fd.source || undefined });
                 haptic('success');
                 setWrap((w) => ({ ...w, phase: 'lights' }));
                 const warning = failedCount > 0 ? `&uploadWarning=${failedCount}` : '';
@@ -1502,7 +1509,14 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                             </div>
                             {step === 3 ? (
                                 <p className="text-center text-xs leading-4 text-muted lg:mt-2 lg:text-sm" aria-live="polite">
-                                    {photoJob ? 'Getting your photos ready. Generate unlocks in a moment.' : 'Free · no signup · upgrade any time'}
+                                    {photoJob
+                                        ? 'Getting your photos ready. Generate unlocks in a moment.'
+                                        : (
+                                            <>
+                                                Free · no signup · VIP <Price tier="card_vip" />
+                                                {PREMIERE_ENABLED ? <> or Premiere <Price tier="card_premiere" /></> : null} if you upgrade
+                                            </>
+                                        )}
                                 </p>
                             ) : null}
                         </div>

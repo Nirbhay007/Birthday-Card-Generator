@@ -63,11 +63,12 @@ test.describe('VIP and premium payments', () => {
     expect(afterUpgrade.isVip).toBe(true);
     expect(afterUpgrade.isVipPro).toBe(true);
 
-    // Closing the modal navigates to the freshly unlocked card.
+    // Closing the modal hard-navigates to /b/{id}?vip=1 (a fresh server
+    // render); the card strips that one-shot param on mount, so assert the
+    // unlocked state rather than racing the transient URL.
     await dialog.getByRole('button', { name: 'Close' }).click();
-    await page.waitForURL(new RegExp(`/b/${card.id}\\?vip=1`), { timeout: 30_000 });
-
-    await expect(page.getByText('VIP Birthday Surprise').first()).toBeVisible();
+    await expect(page.getByText('VIP Birthday Surprise').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(new RegExp(`/b/${card.id}$`));
 
     // VIP raises the free 3-photo cap: all 4 memories are now visible.
     await page
@@ -208,7 +209,7 @@ test.describe('VIP and premium payments', () => {
     const paidOrder = await cards.createPaidPremiumOrder();
     const validKey = await request.post('/api/premium/verify', {
       headers,
-      data: { provider: 'key', key: paidOrder.token },
+      data: { provider: 'key', key: paidOrder.token, to: 'QA Magic' },
     });
     expect(validKey.status()).toBe(200);
     expect((await validKey.json()).success).toBe(true);

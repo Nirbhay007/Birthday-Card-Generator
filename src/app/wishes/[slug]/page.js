@@ -168,6 +168,8 @@ export default async function CategoryWishesPage({ params }) {
                                 <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
                                     <PrefillLink
                                         href="/#create"
+                                        trackEvent="cta_click"
+                                        trackLabel="wish_create"
                                         prefill={{ source: 'hub', ...(relationship ? { relationship } : {}) }}
                                         className="press inline-flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-brand-600 px-7 text-base font-semibold text-white hover:bg-brand-700 fine:hover:shadow-glow-flame"
                                     >

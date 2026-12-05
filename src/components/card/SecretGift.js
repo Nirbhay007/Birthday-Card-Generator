@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Gift } from 'lucide-react';
 import { celebrate, haptic, prefersReducedMotion } from '@/lib/motion';
 import { track } from '@/lib/track';
@@ -11,10 +11,26 @@ const BRUSH = 34;
 /**
  * Paint the gold foil. Adapted from the retired Birthday Quest scratch card,
  * now DPR-aware, pointer-event based and themed.
+ *
+ * Sizing the canvas clears it, so a repaint (the card really changed size:
+ * rotation, a font swap) first keeps the scratched-away areas as a mask and
+ * lays the new foil through it: progress survives. `willReadFrequently`: the
+ * scratch percentage is read back every ~140ms.
  */
-function paintFoil(canvas) {
-    const ctx = canvas.getContext('2d');
+function paintFoil(canvas, keepScratches = false) {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
+    let mask = null;
+    if (keepScratches && canvas.width > 1 && canvas.height > 1) {
+        try {
+            mask = document.createElement('canvas');
+            mask.width = canvas.width;
+            mask.height = canvas.height;
+            mask.getContext('2d').drawImage(canvas, 0, 0);
+        } catch {
+            mask = null;
+        }
+    }
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.round(rect.width * dpr));
@@ -50,6 +66,14 @@ function paintFoil(canvas) {
     ctx.font = '500 13px system-ui, -apple-system, sans-serif';
     ctx.fillStyle = 'rgba(28, 25, 23, 0.6)';
     ctx.fillText('with your finger', w / 2, h / 2 + 12);
+
+    if (mask) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.drawImage(mask, 0, 0, mask.width, mask.height, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+    }
     return { ctx, w, h };
 }
 
@@ -81,7 +105,9 @@ export default function SecretGift({ text, sender, quiet = false }) {
         if (!quietRef.current) track('secret_gift_reveal', { path: '/b/[id]#premiere' });
     };
 
-    useEffect(() => {
+    // A layout effect: the foil is on the canvas before the first paint, so the
+    // secret under it never shows for a frame.
+    useLayoutEffect(() => {
         if (reduced || revealed) return undefined;
         const canvas = canvasRef.current;
         if (!canvas) return undefined;
@@ -154,27 +180,36 @@ export default function SecretGift({ text, sender, quiet = false }) {
             last = null;
             measure();
         };
+        // Repaint only when the card itself changed size. A phone's address
+        // bar collapsing fires window 'resize' but leaves the card as it is,
+        // and repainting then would wipe what has been scratched.
         let resizeTimer = 0;
         const onResize = () => {
             window.clearTimeout(resizeTimer);
             resizeTimer = window.setTimeout(() => {
-                if (!revealedRef.current) foil = paintFoil(canvas) || foil;
-            }, 200);
+                if (revealedRef.current) return;
+                const r = canvas.getBoundingClientRect();
+                if (Math.abs(r.width - foil.w) < 1 && Math.abs(r.height - foil.h) < 1) return;
+                foil = paintFoil(canvas, true) || foil;
+            }, 150);
         };
+        const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onResize);
+        if (ro) ro.observe(canvas);
+        else window.addEventListener('resize', onResize);
 
         canvas.addEventListener('pointerdown', down);
         canvas.addEventListener('pointermove', move);
         canvas.addEventListener('pointerup', up);
         canvas.addEventListener('pointercancel', up);
         canvas.addEventListener('lostpointercapture', up);
-        window.addEventListener('resize', onResize);
         return () => {
             canvas.removeEventListener('pointerdown', down);
             canvas.removeEventListener('pointermove', move);
             canvas.removeEventListener('pointerup', up);
             canvas.removeEventListener('pointercancel', up);
             canvas.removeEventListener('lostpointercapture', up);
-            window.removeEventListener('resize', onResize);
+            if (ro) ro.disconnect();
+            else window.removeEventListener('resize', onResize);
             window.clearTimeout(resizeTimer);
         };
     }, [reduced, revealed]);

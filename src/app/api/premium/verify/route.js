@@ -1,10 +1,10 @@
 import { NextResponse, after } from 'next/server';
 import crypto from 'crypto';
 import prisma from '@/lib/prisma';
-import { sendReceiptForOrder } from '@/lib/email';
-import { sendEmailAlert } from '@/lib/alerts';
+import { parseBuyerEmail, sendReceiptForOrder } from '@/lib/email';
+import { afterResponse, queueAlert } from '@/lib/alerts';
 import { CARD_TIER_IDS, grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
-import { applyOrderGrant, applyTestGrant } from '@/lib/grants';
+import { applyOrderGrant, applyTestGrant, checkDuplicateUniversePayment, recordPaidEvent } from '@/lib/grants';
 import { safeEqual } from '@/lib/premiumTokens';
 import {
     TEST_KEYS_ON_PRODUCTION_ERROR,
@@ -13,8 +13,22 @@ import {
     testKeysOnProductionSite,
     testPaymentsAllowed,
 } from '@/lib/razorpayKeys';
-import { cleanPageId, fetchRazorpayOrder, fitSnapshotUrl, normalizeBoundTo } from '@/lib/razorpayOrders';
+import {
+    boundToFromSnapshot,
+    cleanBuyerContact,
+    cleanPageId,
+    cleanUniverseSnapshot,
+    fetchRazorpayOrder,
+    fitSnapshotUrl,
+    normalizeBoundTo,
+    snapshotHosts,
+} from '@/lib/razorpayOrders';
 import { warmOgImageForPage } from '@/lib/og-warm';
+
+/** The worker purges this card's edge copy when a response carries the header. */
+function purgeHeader(grant) {
+    return grant?.changed && grant.pageId ? { 'x-bgen-purge-card': grant.pageId } : undefined;
+}
 
 /** A plan change reframes the card's link preview: re-render it after the response. */
 function warmAfterGrant(request, grant) {
@@ -31,15 +45,22 @@ function warmAfterGrant(request, grant) {
  *   1. HMAC-verifies the signature (402 on mismatch, 503 without a secret).
  *   2. Reads OUR order row: its tier and pageId win. A different client
  *      pageId is ignored (one payment can never upgrade a second card). If
- *      the row is missing, tier/pageId/amount are recovered from Razorpay;
- *      the client's tier is never trusted and amount 0 is never written.
+ *      the row is missing, tier/pageId/boundTo/amount are recovered from
+ *      Razorpay; the client's tier is never trusted and amount 0 is never
+ *      written. A payment whose notes name a product that is not ours is not
+ *      ours to record: 400.
  *   3. Marks the row paid (idempotent) and mints the magic-link unlockKey.
  *   4. applyOrderGrant(): plan only goes up, once per order (grantedAt).
- *   5. premium_paid is recorded once, on the transition to paid.
+ *   5. premium_paid is recorded once, on the transition to paid (minor
+ *      units + currency + tier + card).
+ *   The body may carry buyerContact: with a valid signature it replaces the
+ *   order's receipt address (a reopened order keeps the address typed when
+ *   it was created) until the receipt has been claimed.
  *   → { success, testMode:false, isVip, plan, tier, pageId,
  *       unlockKey | receiptKept:false, grantFailed? }
  *   pageId stays in the response: worker.js purges the card's edge cache
- *   from it. grantFailed:true means paid but not switched on yet; the UI
+ *   from it, and a grant that changed the card also sets x-bgen-purge-card.
+ *   grantFailed:true means paid but not switched on yet; the UI
  *   keeps polling /api/premium/order/status, which retries the grant.
  *
  *   403 test_keys_on_production: a deployed build serving the live site with
@@ -47,7 +68,9 @@ function warmAfterGrant(request, grant) {
  *   409 refunded: a refunded order is never marked paid again by a replay.
  *
  * provider 'key' { key: 'unlock_…', to? } — validates a magic link. A link
- *   bought for one recipient (boundTo) does not unlock another `to`. A
+ *   bought for one recipient (boundTo) does not unlock another `to`. Orders
+ *   made from 2026-12-01 IST on must be bound; an unbound one never opens
+ *   (run scripts/backfill-boundto.js). Only older rows are accepted unbound. A
  *   database failure answers 503 { success:false, retry:true } (the client
  *   keeps the key and says "try again"), never "this link is not valid".
  *
@@ -69,9 +92,13 @@ function mintUnlockToken() {
     return `unlock_${crypto.randomBytes(24).toString('hex')}`;
 }
 
-/** The payment already happened: never refuse, keep whole parameters only. */
-function cleanSnapshot(value) {
-    return fitSnapshotUrl(value);
+/**
+ * The payment already happened: never refuse, keep whole parameters only, and
+ * only a /premium link on this site (anything else is dropped, not rejected).
+ */
+function cleanSnapshot(value, request) {
+    const fitted = fitSnapshotUrl(value);
+    return fitted ? cleanUniverseSnapshot(fitted, { allowedHosts: snapshotHosts(request) }) : null;
 }
 
 /**
@@ -114,6 +141,13 @@ const ORDER_SELECT = {
  */
 async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pageId, snapshotUrl }) {
     const now = new Date();
+    // The recipient the key is bound to: Razorpay's notes (recovered rows),
+    // else the `to` of the snapshot. An existing row that never got one (made
+    // before boundTo was required) is bound now, once.
+    const boundTo = tier === 'universe' || !tier
+        ? recovered?.boundTo || boundToFromSnapshot(existing?.snapshotUrl) || boundToFromSnapshot(snapshotUrl) || null
+        : null;
+    const bindBoundTo = existing && !existing.boundTo && boundTo ? boundTo : null;
     // A page is bound at most once: only while the row has none (conditional
     // write below), so two racing replays with different client pageIds can
     // never both bind, and a later one can never overwrite the first.
@@ -134,6 +168,7 @@ async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pa
                     unlockToken: mintUnlockToken(),
                     pageId: pageId || null,
                     tier: tier || 'universe',
+                    ...(boundTo ? { boundTo } : {}),
                     ...snap,
                 },
             });
@@ -161,6 +196,9 @@ async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pa
 
     if (bindPageId) {
         await prisma.premiumOrder.updateMany({ where: { orderId, pageId: null }, data: { pageId: bindPageId } });
+    }
+    if (bindBoundTo) {
+        await prisma.premiumOrder.updateMany({ where: { orderId, boundTo: null }, data: { boundTo: bindBoundTo } });
     }
 
     if (!transitioned) {
@@ -204,7 +242,6 @@ async function verifyRazorpay(body, request) {
     if (!safeEqual(expected, String(signature))) return bad('Verification failed.', 402);
 
     const clientPageId = cleanPageId(body?.pageId);
-    const snapshotUrl = cleanSnapshot(body?.snapshotUrl);
 
     // 1. Our record of the order.
     let existing = null;
@@ -224,9 +261,18 @@ async function verifyRazorpay(body, request) {
         const rz = await fetchRazorpayOrder(oid, { keyId, secret });
         const minor = rz ? (rz.amount_paid > 0 ? rz.amount_paid : rz.amount) : 0;
         if (rz && minor > 0 && rz.currency) {
+            const noteTier = tierFromNotesProduct(rz.notes?.product);
+            if (!noteTier) {
+                // A payment on our Razorpay account for something that is not a
+                // BirthdayGen product (another app, a manual link): never mint a
+                // key or a receipt for it.
+                console.warn(`Verify: order ${oid.slice(0, 40)} is not a BirthdayGen product (notes.product=${String(rz.notes?.product || '').slice(0, 60)}); ignoring.`);
+                return bad('This payment is not for a BirthdayGen purchase.', 400);
+            }
             recovered = {
-                tier: tierFromNotesProduct(rz.notes?.product),
+                tier: noteTier,
                 pageId: cleanPageId(rz.notes?.pageId),
+                boundTo: noteTier === 'universe' ? normalizeBoundTo(rz.notes?.boundTo) : null,
                 amount: minor,
                 currency: rz.currency,
             };
@@ -243,7 +289,9 @@ async function verifyRazorpay(body, request) {
 
     const tier = existing
         ? (isTierId(existing.tier) ? existing.tier : 'universe')
-        : recovered ? (recovered.tier || 'universe') : null;
+        : recovered ? recovered.tier : null;
+    // Only the universe keeps a snapshot (it becomes the paid magic link).
+    const snapshotUrl = tier === 'universe' ? cleanSnapshot(body?.snapshotUrl, request) : null;
 
     // 3. Which card. The row (or Razorpay notes) is authoritative; a client
     //    pageId is used only when neither has one and nothing was granted yet.
@@ -266,11 +314,12 @@ async function verifyRazorpay(body, request) {
     if (!existing && !recovered) {
         reconcileFailed = true;
         console.error(`Verify: paid order ${oid.slice(0, 40)} has no local row and Razorpay could not be reached; waiting for the webhook.`);
-        sendEmailAlert({
+        queueAlert({
             title: 'Paid order could not be reconciled',
             message: `Order ${oid.slice(0, 40)} (payment ${pid.slice(0, 40)}) passed signature verification but has no PremiumOrder row, and the Razorpay order lookup failed. The webhook should reconcile it; if not, check the Razorpay dashboard.`,
             level: 'critical',
-        }).catch(() => { });
+            key: `unreconciled:${oid}`,
+        });
     } else {
         try {
             const marked = await markOrderPaid({
@@ -310,16 +359,23 @@ async function verifyRazorpay(body, request) {
 
     // 6. Revenue event, once per order (isolated — never breaks verify).
     if (transitioned) {
+        await recordPaidEvent({ orderId: oid, tier, amount, currency, pageId: effectivePageId });
+        if (tier === 'universe') afterResponse(() => checkDuplicateUniversePayment(oid));
+    }
+
+    // 7. The address typed on THIS checkout (a reopened order keeps the one it
+    //    was created with). Only a verified payer gets here, and only until the
+    //    receipt has been claimed, so it goes to the address the buyer saw.
+    const typedContact = cleanBuyerContact(body?.buyerContact);
+    if (typedContact && parseBuyerEmail(typedContact) && (existing || recovered)) {
         try {
-            const rupees = currency === 'INR' && amount ? Math.round(amount / 100) : null;
-            await prisma.supportEvent.create({
-                data: {
-                    event: 'premium_paid',
-                    amount: rupees,
-                    path: effectivePageId ? `/b/${effectivePageId}` : `/premium (order ${oid.slice(0, 24)})`,
-                },
+            await prisma.premiumOrder.updateMany({
+                where: { orderId: oid, receiptSentAt: null },
+                data: { buyerContact: typedContact },
             });
-        } catch { }
+        } catch (dbError) {
+            console.error('PremiumOrder contact update failed (verify):', dbError?.message || dbError);
+        }
     }
 
     // Payment receipt, sent after the response so checkout never waits
@@ -343,7 +399,7 @@ async function verifyRazorpay(body, request) {
         // unlock; the client must say so honestly (see receiptKept).
         ...(unlockKey ? { unlockKey } : { receiptKept: false }),
         ...(grantFailed ? { grantFailed: true } : {}),
-    });
+    }, { headers: purgeHeader(grant) });
 }
 
 // Card orders made before the revamp could open /premium with their key
@@ -351,10 +407,14 @@ async function verifyRazorpay(body, request) {
 // working; card keys minted from the revamp on unlock only their own card.
 const CARD_KEY_UNIVERSE_CUTOFF = new Date('2026-12-01T00:00:00+05:30'); // midnight IST
 
+function createdBeforeCutoff(row) {
+    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+    return created < CARD_KEY_UNIVERSE_CUTOFF;
+}
+
 function cardKeyBlockedFromUniverse(row) {
     if (!row?.tier || !CARD_TIER_IDS.includes(row.tier)) return false;
-    const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
-    return !(created < CARD_KEY_UNIVERSE_CUTOFF);
+    return !createdBeforeCutoff(row);
 }
 
 async function verifyKey(body) {
@@ -378,12 +438,26 @@ async function verifyKey(body) {
         }
         if (row && row.status === 'paid') {
             // A link bought for one recipient does not unlock a universe made
-            // for someone else. Legacy rows (boundTo null) are never rejected.
-            // A check without a name never passes a bound key (it cannot be
-            // matched to anyone).
+            // for someone else. A check without a name never passes a bound
+            // key (it cannot be matched to anyone).
             const to = typeof body?.to === 'string' ? body.to.trim() : '';
-            if (row.boundTo && normalizeBoundTo(to) !== row.boundTo) {
-                return NextResponse.json({ success: false, error: 'This link was made for someone else.' }, { status: 200 });
+            if (row.boundTo) {
+                if (normalizeBoundTo(to) !== row.boundTo) {
+                    return NextResponse.json({ success: false, error: 'This link was made for someone else.' }, { status: 200 });
+                }
+            } else if (!createdBeforeCutoff(row)) {
+                // Only rows from before the cutoff are accepted unbound (the
+                // old key opened any universe). A newer unbound row was rebuilt
+                // before binding existed: without a recipient it would unlock
+                // EVERY universe, so it does not open until it is repaired.
+                queueAlert({
+                    title: 'A paid link has no recipient binding',
+                    message: `Order ${String(row.orderId).slice(0, 40)} (tier ${row.tier || 'universe'}) is paid but has no boundTo, so its magic link was refused. Run scripts/backfill-boundto.js, or set boundTo by hand, then ask the buyer to retry.`,
+                    level: 'warning',
+                    key: `unbound-key:${row.orderId}`,
+                    throttleMs: 6 * 60 * 60 * 1000,
+                });
+                return NextResponse.json({ success: false, error: 'This link needs a quick fix from us. WhatsApp us your payment ID and we will sort it out.' }, { status: 200 });
             }
             // Safety net: if the webhook/verify trigger never ran, a
             // later magic-link open still sends the receipt. The

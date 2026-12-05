@@ -44,7 +44,7 @@ export default function SiteFooter({ afterVelvet = false } = {}) {
                         <p className="mt-3 max-w-xs text-[15px] leading-relaxed text-velvet-muted text-pretty">
                             The free birthday website they open like a gift: their name, your words, photos, music and real candles. Made in India, shared on WhatsApp.
                         </p>
-                        <div className="mt-4 text-sm text-velvet-muted">
+                        <div className="mt-4 text-sm text-velvet-muted empty:hidden">
                             <SupportButton variant="link" />
                         </div>
                     </div>

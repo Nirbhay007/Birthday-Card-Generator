@@ -50,6 +50,11 @@ function parseDay(birthdayDate) {
     return m ? { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]) } : null;
 }
 
+/** A Date as the `YYYY-MM-DDTHH:mm` value a datetime-local input takes (local time). */
+function toLocalInput(date) {
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /** Midnight on their birthday (the Premiere promise), else tomorrow 9:00 AM. */
 function defaultLocalDateTime(birthdayDate) {
     const now = new Date();
@@ -63,7 +68,7 @@ function defaultLocalDateTime(birthdayDate) {
         target = new Date(now.getTime() + 24 * 60 * 60 * 1000);
         target.setHours(9, 0, 0, 0);
     }
-    return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+    return toLocalInput(target);
 }
 
 function formatSchedule(value) {
@@ -95,6 +100,29 @@ function midnightAhead(birthdayDate) {
     const day = parseDay(birthdayDate);
     if (!day) return false;
     return new Date(day.y, day.mo - 1, day.d, 0, 0, 0, 0).getTime() > Date.now() + 5 * 60 * 1000;
+}
+
+/** A card made before edit links existed: nobody can prove they own it, so the server refuses to schedule. */
+function LegacyLocked() {
+    return (
+        <section className="mb-14 px-4" aria-label="Scheduled delivery">
+            <div className="mx-auto flex max-w-xl items-start gap-3 rounded-2xl p-4 shadow-soft" style={SURFACE}>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[rgba(127,127,127,0.35)]" style={{ ...ACCENT, borderColor: HAIRLINE }}>
+                    <Lock size={18} strokeWidth={1.75} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold leading-snug">Scheduling is not available on this card</span>
+                    <span className="mt-0.5 block text-sm leading-snug" style={SUB}>
+                        This card was made before editing links existed, so we cannot tell it is yours.{' '}
+                        <a href="/contact" className="inline-flex min-h-[44px] items-center font-semibold underline underline-offset-4" style={ACCENT}>
+                            Contact support
+                        </a>{' '}
+                        and we will help.
+                    </span>
+                </span>
+            </div>
+        </section>
+    );
 }
 
 function LockedTeaser({ pageId, birthdayDate }) {
@@ -153,10 +181,13 @@ export default function DeliveryScheduler({
 }) {
     const allowed = entitled ?? isVip ?? false;
     const [needsPremiere, setNeedsPremiere] = useState(false);
+    const [legacyLocked, setLegacyLocked] = useState(false);
     const markNeedsPremiere = useCallback(() => setNeedsPremiere(true), []);
+    const markLegacyLocked = useCallback(() => setLegacyLocked(true), []);
 
     if (!pageId) return null;
     if (!allowed || needsPremiere) return <LockedTeaser pageId={pageId} birthdayDate={birthdayDate} />;
+    if (legacyLocked) return <LegacyLocked />;
     return (
         <Scheduler
             pageId={pageId}
@@ -164,11 +195,12 @@ export default function DeliveryScheduler({
             defaultCreatorEmail={defaultCreatorEmail}
             autoOpen={autoOpen}
             onNeedsPremiere={markNeedsPremiere}
+            onLegacyLocked={markLegacyLocked}
         />
     );
 }
 
-function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeedsPremiere }) {
+function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeedsPremiere, onLegacyLocked }) {
     const [open, setOpen] = useState(!!autoOpen);
     const [loading, setLoading] = useState(false);
     const [delivery, setDelivery] = useState(null);
@@ -180,6 +212,9 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
     });
     const [status, setStatus] = useState({ phase: 'idle', message: '' });
     const rootRef = useRef(null);
+    // Set once the owner touches a field, so a slow schedule load never
+    // overwrites what they are typing.
+    const edited = useRef(false);
     const panelId = useId();
     const whenId = useId();
     const toId = useId();
@@ -203,7 +238,7 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
         const token = readToken(pageId);
         if (!token) return undefined;
         let alive = true;
-        fetch(`/api/delivery?pageId=${encodeURIComponent(pageId)}&token=${encodeURIComponent(token)}`)
+        fetch(`/api/delivery?pageId=${encodeURIComponent(pageId)}`, { headers: { 'x-edit-token': token } })
             .then(async (r) => {
                 const data = await r.json().catch(() => ({}));
                 if (!alive) return;
@@ -211,15 +246,25 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
                     onNeedsPremiere?.();
                     return;
                 }
+                if (r.status === 403 && data?.code === 'legacy_card_locked') {
+                    onLegacyLocked?.();
+                    return;
+                }
                 if (data?.success && data.delivery && data.delivery.status !== 'cancelled') {
                     setDelivery(data.delivery);
+                    if (edited.current) return;
                     setRecipientEmail(data.delivery.recipientEmail || '');
                     setCreatorEmail(data.delivery.creatorEmail || '');
+                    // Editing keeps the time they chose. A time already past (a
+                    // delivery that went out) can't be re-saved, so that one
+                    // falls back to the default.
+                    const when = new Date(data.delivery.scheduledAt);
+                    if (!Number.isNaN(when.getTime()) && when.getTime() > Date.now()) setScheduledAt(toLocalInput(when));
                 }
             })
             .catch(() => { });
         return () => { alive = false; };
-    }, [pageId, onNeedsPremiere]);
+    }, [pageId, onNeedsPremiere, onLegacyLocked]);
 
     const save = async () => {
         const token = readToken(pageId);
@@ -251,10 +296,9 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
         try {
             const res = await fetch('/api/delivery', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'x-edit-token': token },
                 body: JSON.stringify({
                     pageId,
-                    editToken: token,
                     scheduledAt: new Date(scheduledAt).toISOString(),
                     timezone,
                     recipientEmail: to || null,
@@ -264,6 +308,10 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
             const data = await res.json().catch(() => ({}));
             if (res.status === 402 && data?.code === 'needs_premiere') {
                 onNeedsPremiere?.();
+                return;
+            }
+            if (res.status === 403 && data?.code === 'legacy_card_locked') {
+                onLegacyLocked?.();
                 return;
             }
             if (!res.ok || !data.success) throw new Error(data.error || 'Could not save the schedule.');
@@ -287,10 +335,15 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
         if (!token) return;
         setLoading(true);
         try {
-            const res = await fetch(`/api/delivery?pageId=${encodeURIComponent(pageId)}&token=${encodeURIComponent(token)}`, {
+            const res = await fetch(`/api/delivery?pageId=${encodeURIComponent(pageId)}`, {
                 method: 'DELETE',
+                headers: { 'x-edit-token': token },
             });
             const data = await res.json().catch(() => ({}));
+            if (res.status === 403 && data?.code === 'legacy_card_locked') {
+                onLegacyLocked?.();
+                return;
+            }
             if (!res.ok || !data.success) throw new Error(data.error || 'Could not cancel the schedule.');
             setDelivery(null);
             setStatus({ phase: 'saved', message: 'Scheduled delivery cancelled.' });
@@ -353,7 +406,7 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
                                 id={whenId}
                                 type="datetime-local"
                                 value={scheduledAt}
-                                onChange={(e) => setScheduledAt(e.target.value)}
+                                onChange={(e) => { edited.current = true; setScheduledAt(e.target.value); }}
                                 className={fieldClass}
                                 style={FIELD}
                             />
@@ -373,7 +426,7 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
                                 autoComplete="off"
                                 placeholder="their@email.com"
                                 value={recipientEmail}
-                                onChange={(e) => setRecipientEmail(e.target.value)}
+                                onChange={(e) => { edited.current = true; setRecipientEmail(e.target.value); }}
                                 className={fieldClass}
                                 style={FIELD}
                             />
@@ -390,7 +443,7 @@ function Scheduler({ pageId, birthdayDate, defaultCreatorEmail, autoOpen, onNeed
                                 autoComplete="email"
                                 placeholder="you@email.com"
                                 value={creatorEmail}
-                                onChange={(e) => setCreatorEmail(e.target.value)}
+                                onChange={(e) => { edited.current = true; setCreatorEmail(e.target.value); }}
                                 className={fieldClass}
                                 style={FIELD}
                             />

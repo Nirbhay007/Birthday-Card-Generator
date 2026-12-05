@@ -106,12 +106,34 @@ function loadRazorpay() {
             const s = document.createElement('script');
             s.src = 'https://checkout.razorpay.com/v1/checkout.js';
             s.async = true;
-            s.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error('Razorpay failed to load.')));
-            s.onerror = () => reject(new Error('Could not reach Razorpay. Check your connection.'));
+            // A failed load must not stick: forget it (and the dead tag) so the
+            // next tap, or the next preload, tries again instead of replaying
+            // the same rejection until the page is reloaded.
+            const fail = (message) => {
+                razorpayLoading = null;
+                s.remove();
+                reject(new Error(message));
+            };
+            s.onload = () => (window.Razorpay ? resolve(window.Razorpay) : fail('Razorpay failed to load.'));
+            s.onerror = () => fail('Could not reach Razorpay. Check your connection.');
             document.body.appendChild(s);
         });
     }
     return razorpayLoading;
+}
+
+/**
+ * Warm Razorpay Checkout before it is needed: call when a plan becomes
+ * visible, or on the first pointerdown of a pay button (the tap then opens
+ * the modal without a script download in front of it). Idempotent, never
+ * throws, and a failure is silent here: the real tap tries again and shows
+ * the error.
+ */
+export function preloadRazorpay() {
+    if (typeof window === 'undefined') return;
+    try {
+        loadRazorpay().catch(() => { });
+    } catch { }
 }
 
 /**
@@ -153,7 +175,14 @@ export async function createPremiumOrder(region, { tier = 'universe', pageId = n
         err.code = 'ALREADY_INCLUDED';
         throw err;
     }
-    if (!d.success || !d.orderId) throw new Error(d.error || 'Could not start checkout.');
+    if (!d.success || !d.orderId) {
+        const err = new Error(d.error || 'Could not start checkout.');
+        // The server's reason (name_required, too_many_orders, …) for callers
+        // that report it.
+        if (d.code) err.serverCode = d.code;
+        err.status = r.status;
+        throw err;
+    }
     return d;
 }
 
@@ -213,9 +242,10 @@ function checkoutFrameMounted() {
  * Opens Razorpay Checkout for an order from createPremiumOrder().
  * The modal's name/description come from TIERS[tier].razorpay. `tier` defaults
  * to the order's own tier, then 'universe'. Recipient names are never sent to
- * Razorpay: only the buyer's own contact prefill.
+ * Razorpay: only the buyer's own contact prefill. `onOpen` runs once the modal
+ * is actually opened (the checkout_open analytics event).
  */
-export async function openRazorpayCheckout({ order, keyId, tier, buyerName = '', buyerEmail = '', buyerPhone = '', region = 'IN' }) {
+export async function openRazorpayCheckout({ order, keyId, tier, buyerName = '', buyerEmail = '', buyerPhone = '', region = 'IN', onOpen }) {
     const tierId = isTierId(tier) ? tier : isTierId(order?.tier) ? order.tier : 'universe';
     const brand = TIERS[tierId].razorpay;
     const Razorpay = await loadRazorpay();
@@ -263,7 +293,9 @@ export async function openRazorpayCheckout({ order, keyId, tier, buyerName = '',
                 ...(buyerEmail ? { email: buyerEmail } : {}),
                 ...(buyerPhone ? { contact: buyerPhone } : {}),
             },
-            theme: { color: '#7c3aed', backdrop_color: 'rgba(7,4,18,0.8)' },
+            // gold-400 (tailwind.config.js, DESIGN.md: gold marks paid meaning)
+            // over the velvet room.
+            theme: { color: '#F2C14E', backdrop_color: 'rgba(18,14,12,0.8)' },
             retry: { enabled: true, max_count: 1 },
             timeout: 600,
             // UPI first at home (verifiable via Razorpay, unlike raw intents),
@@ -319,6 +351,7 @@ export async function openRazorpayCheckout({ order, keyId, tier, buyerName = '',
         });
 
         rzp.open();
+        try { onOpen?.(); } catch { }
     });
 }
 

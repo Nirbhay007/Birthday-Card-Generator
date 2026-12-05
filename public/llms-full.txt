@@ -50,7 +50,7 @@ All payments are one-time. There is no subscription. Every card is created free 
 - No BirthdayGen promos on their card
 
 ### Premiere (₹99 / $3.99) includes everything in VIP, plus
-- Opens at exactly 12:00 AM on their birthday; until then the link shows a live countdown
+- Opens at exactly 12:00 AM on their birthday, in the time zone of the phone that set it up; until then the link shows a live countdown
 - Your voice note (up to 60 seconds) plays when they open it
 - A birthday film made from your photos and words
 - A secret gift they scratch to reveal after the candles (up to 140 characters, e.g. "Dinner's on me Saturday")
@@ -168,7 +168,7 @@ BirthdayGen uses the browser's Web Audio API (`AudioContext` and `AnalyserNode`)
 Yes. Creating, personalizing, previewing and sharing a birthday page is free, with no subscription. Optional one-time upgrades: VIP ₹49 ($1.99), Premiere ₹99 ($3.99) and Group card ₹149 ($4.99).
 
 ### What is the difference between VIP and Premiere?
-VIP makes the card gorgeous: all 10 looks, 12 songs, all 12 photos kept forever and a keepsake image. Premiere adds the midnight surprise: it opens at exactly 12:00 AM with a countdown, plays your voice note and a birthday film, and ends with a secret gift they scratch to reveal.
+VIP makes the card gorgeous: all 10 looks, 12 songs, all 12 photos kept forever and a keepsake image. Premiere adds the midnight surprise: it opens at exactly 12:00 AM (your time zone) with a countdown, plays your voice note and a birthday film, and ends with a secret gift they scratch to reveal.
 
 ### What is a Group card?
 A card the whole group signs. You share one contributor link, everyone adds a wish, and the wishes appear on a wall inside the card. It includes everything in Premiere and costs ₹149 ($4.99), about ₹25 each for 6 friends.

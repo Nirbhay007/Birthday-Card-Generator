@@ -24,7 +24,10 @@ import { applyOrderGrant } from '@/lib/grants';
  * /api/premium/order). An order id alone is not enough to fetch it.
  *
  * Self-healing: a paid card order whose grant has not landed yet
- * (grantedAt null) is granted here, idempotently.
+ * (grantedAt null) is granted here, idempotently. That grant happens on a GET,
+ * which worker.js never purges the card cache for, so the response carries
+ * `x-bgen-purge-card: <pageId>` and the worker purges that card (and strips
+ * the header).
  */
 
 async function currentPlan(pageId) {
@@ -73,19 +76,23 @@ export async function GET(request) {
             }
 
             let plan = null;
+            let healedCardId = null;
             if (row.pageId && !row.grantedAt && grantsFor(tier)) {
                 const grant = await applyOrderGrant({ orderId, tier, pageId: row.pageId });
                 plan = grant.plan ?? null;
+                if (grant.changed) healedCardId = row.pageId;
             }
             if (!plan) plan = await currentPlan(row.pageId);
 
-            return NextResponse.json({
+            const res = NextResponse.json({
                 paid: true,
                 unlockKey: row.unlockToken,
                 pageId: row.pageId || null,
                 tier,
                 plan,
             });
+            if (healedCardId) res.headers.set('x-bgen-purge-card', healedCardId);
+            return res;
         }
 
         return NextResponse.json({

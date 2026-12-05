@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getClientIp } from '@/lib/clientIp';
+import { ipBucket, rateLimit } from '@/lib/rateLimit';
 import prisma from '@/lib/prisma';
 
 /**
@@ -10,8 +11,8 @@ import prisma from '@/lib/prisma';
  *    deduped per (page, channel, session) for 6 hours. Double-clicks and
  *    repeated clicks on the same channel never inflate the count, while
  *    sharing to a different channel still counts.
- * 3. Per-IP rate limit (best-effort in-memory; mirrors the create route's
- *    budget approach for direct API spam).
+ * 3. Per-network rate limit (Workers Rate Limiting binding RL_PUBLIC, shared
+ *    by every isolate) for direct API spam.
  * 4. Fail-open: counter failures never break the celebration page.
  *
  * Open receipt (Premiere, owner-only via GET /api/birthday/[id]):
@@ -21,19 +22,7 @@ import prisma from '@/lib/prisma';
  *     cookie bgen-c-<id> → { success, duplicate }.
  */
 
-const WINDOW_MS = 60_000;
-const MAX_PER_WINDOW = 30;
 const SHARE_DEDUPE_MS = 6 * 60 * 60 * 1000; // must match lib/shareTracking.js
-const hits = new Map();
-
-function throttled(ip) {
-    const now = Date.now();
-    const arr = (hits.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-    arr.push(now);
-    hits.set(ip, arr);
-    if (hits.size > 5000) hits.delete(hits.keys().next().value);
-    return arr.length > MAX_PER_WINDOW;
-}
 
 const COUNTS = { viewCount: true, loves: true, shares: true };
 
@@ -122,7 +111,7 @@ export async function POST(request, { params }) {
         }
 
         const ip = getClientIp(request);
-        if (ip && throttled(ip)) {
+        if (ip && !(await rateLimit('RL_PUBLIC', `react:${ipBucket(ip)}`))) {
             return NextResponse.json({ success: false, error: 'Slow down' }, { status: 429 });
         }
 

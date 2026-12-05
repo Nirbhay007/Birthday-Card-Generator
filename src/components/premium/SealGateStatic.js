@@ -8,10 +8,17 @@
  * PremiumExperience renders this same component with an interactive seal,
  * so the swap is pixel-identical and only one h1 ever exists.
  *
+ * An unnamed studio visit (no recipient, no sender: a buyer arriving from
+ * search or a link, not someone opening a gift) is a SALES gate: its h1 names
+ * the product, and three outcomes plus the price line sit under the seal, in
+ * the server HTML and in the client gate alike (same props, same output).
+ * Named or gift views keep the recipient copy untouched.
+ *
  * Also exports the shared velvet primitives: WaxSeal, Monogram, initialsOf.
  */
 
-import { ArrowRight, X } from 'lucide-react';
+import { ArrowRight, Check, X } from 'lucide-react';
+import { PLANS, universePriceLine } from '@/lib/pricing';
 
 /** 'Priya Sharma' → 'PS', 'aisha' → 'A', '' → '♥'. */
 export function initialsOf(name, max = 2) {
@@ -133,6 +140,7 @@ export function GateNote({ label = 'Free preview', action = 'Add their name', on
 export default function SealGateStatic({ to = '', from = '', studio = false, seal = null, backdrop = null, hint = null, note = null, sectionRef }) {
     const name = String(to || '').trim();
     const sender = String(from || '').trim();
+    const buyer = !!studio && !name && !sender;
     return (
         <>
             {studio && !seal ? <div className="prm-bar sticky top-0 z-40" aria-hidden="true" /> : null}
@@ -142,12 +150,16 @@ export default function SealGateStatic({ to = '', from = '', studio = false, sea
                 </div>
                 <div className="relative z-10 mx-auto w-full max-w-xl">
                     {studio ? note || <GateNote label="Free preview" action={name ? 'Edit' : 'Add their name'} /> : null}
-                    <p className="prm-eyebrow mb-6 justify-center">A letter, sealed for you</p>
+                    <p className="prm-eyebrow mb-6 justify-center">{buyer ? PLANS.universe.name : 'A letter, sealed for you'}</p>
                     <h1 id="prm-gate-title" className="prm-serif prm-gate-title text-[color:var(--prm-ink)]">
-                        {name ? `${name}, this was made just for you.` : 'This was made just for you.'}
+                        {buyer
+                            ? 'Love Letter Universe: a surprise they will replay'
+                            : name ? `${name}, this was made just for you.` : 'This was made just for you.'}
                     </h1>
                     <p className="prm-lead mx-auto mt-5 max-w-md">
-                        {sender ? `${sender} wrote you something. ` : ''}Find a quiet minute, then break the seal.
+                        {buyer
+                            ? 'Write it free, watch the whole thing play, and unlock it only when it feels right.'
+                            : `${sender ? `${sender} wrote you something. ` : ''}Find a quiet minute, then break the seal.`}
                     </p>
                     <div className="mt-10 flex flex-col items-center sm:mt-12">
                         {seal || (
@@ -159,6 +171,19 @@ export default function SealGateStatic({ to = '', from = '', studio = false, sea
                             <p className="mt-6 text-sm font-medium text-[color:var(--prm-muted)]">Tap the seal to open</p>
                         )}
                     </div>
+                    {buyer ? (
+                        <div className="mt-8 flex flex-col items-center">
+                            <ul className="flex max-w-sm flex-col gap-2 text-left text-[15px] leading-snug text-[color:var(--prm-muted)]">
+                                {PLANS.universe.outcomes.slice(0, 3).map((line) => (
+                                    <li key={line} className="flex items-start gap-2.5">
+                                        <Check size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0 text-[color:var(--prm-gold-soft)]" />
+                                        <span className="text-pretty">{line}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                            <p className="mt-5 text-sm font-medium text-[color:var(--prm-ink)]">{universePriceLine()}</p>
+                        </div>
+                    ) : null}
                 </div>
             </section>
         </>

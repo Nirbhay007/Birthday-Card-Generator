@@ -13,13 +13,14 @@
  *   Love Letter Universe ₹99/$3.99 (its own /premium product)
  */
 
+import { PLAN_IDS, PLAN_RANK } from './planRank';
+
 // Flip to false to hide Premiere everywhere (QA guardrail: voice/midnight/film
 // must work on iOS Safari and Android Chrome before Premiere is sold).
 export const PREMIERE_ENABLED = true;
 
 export const REGIONS = ['IN', 'INTL'];
-export const PLAN_IDS = ['free', 'vip', 'premiere', 'group'];
-export const PLAN_RANK = { free: 0, vip: 1, premiere: 2, group: 3 };
+export { PLAN_IDS, PLAN_RANK };
 
 export const TIERS = {
     card_vip: {
@@ -56,6 +57,31 @@ export const TIER_TO_PLAN = { card_vip: 'vip', card_premiere: 'premiere', group_
 const hasOwn = (obj, key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key);
 const normRegion = (region) => (region === 'INTL' ? 'INTL' : 'IN');
 const normPlan = (plan) => (hasOwn(PLAN_RANK, plan) ? plan : 'free');
+
+/** 'YYYY-MM-DD' (or an ISO string) → local-midnight Date, or null. */
+export function parseBirthdayDate(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** The birthday's 12:00 AM is still ahead of `now` (false for today and the past). */
+export function isFutureBirthday(value, now = new Date()) {
+    const d = parseBirthdayDate(value);
+    return !!d && d.getTime() > now.getTime();
+}
+
+/**
+ * May a midnight opening be promised for this card? Yes when the date is not
+ * known yet (Premiere setup asks for it) or the birthday midnight is still
+ * ahead. No for a birthday that is today or already past: that midnight is
+ * gone, so every surface swaps its 12:00 AM promise for non-midnight copy.
+ */
+export function midnightAvailable(birthdayDate, now = new Date()) {
+    if (!parseBirthdayDate(birthdayDate)) return true;
+    return isFutureBirthday(birthdayDate, now);
+}
 
 /** True for 'card_vip' | 'card_premiere' | 'group_card' | 'universe'. */
 export function isTierId(id) {
@@ -173,6 +199,18 @@ export function groupSplit(friends = 6, region = 'IN') {
     return { friends: n, eachMinor, each, label: `≈ ${each} each for ${n} friends` };
 }
 
+// Premiere's midnight promise. The opening time is the creator's local
+// midnight, so the copy says "your time" (never implies the recipient's zone).
+export const PREMIERE_MIDNIGHT_LINE = 'Opens at exactly 12:00 AM, your time, on their birthday';
+const PREMIERE_OTHER_LINES = [
+    'Your voice plays when they open it',
+    'A birthday film from your photos and words',
+    'A secret gift they scratch to reveal',
+    'See when they open it and blow the candles',
+];
+// What "Everything in …" refers to: Group sits on Premiere unless it is off.
+const GROUP_BASE = PREMIERE_ENABLED ? 'Premiere' : 'VIP';
+
 /**
  * Plan copy used everywhere (PlanCard, sheets, hubs, emails).
  * { id, name, tagline, flames, includesPrevious, outcomes: [5], ctaLabel, icon }
@@ -219,13 +257,7 @@ export const PLANS = {
         flames: 5,
         includesPrevious: 'VIP',
         icon: 'flame',
-        outcomes: [
-            'Opens at exactly 12:00 AM on their birthday',
-            'Your voice plays when they open it',
-            'A birthday film from your photos and words',
-            'A secret gift they scratch to reveal',
-            'See when they open it and blow the candles',
-        ],
+        outcomes: [PREMIERE_MIDNIGHT_LINE, ...PREMIERE_OTHER_LINES],
         ctaLabel: 'Upgrade to Premiere',
     },
     group: {
@@ -233,12 +265,12 @@ export const PLANS = {
         name: 'Group card',
         tagline: 'Everyone signs one card',
         flames: 0,
-        includesPrevious: 'Premiere',
+        includesPrevious: GROUP_BASE,
         icon: 'users',
         outcomes: [
             'One link the whole gang can sign',
             'Their wishes on a wall inside the card',
-            'Everything in Premiere',
+            `Everything in ${GROUP_BASE}`,
             'Hide any wish with one tap',
             groupSplit(6, 'IN').label,
         ],
@@ -261,6 +293,42 @@ export const PLANS = {
         ctaLabel: 'Write a love letter',
     },
 };
+
+// One-line "what you get" for compact rows and the post-create teaser.
+const PLAN_HIGHLIGHTS = {
+    vip: `All ${COUNTS.looks} looks, ${COUNTS.songs} songs and every photo, kept forever.`,
+    premiere: 'Opens at 12:00 AM, plays your voice, and comes with a birthday film.',
+    // Not a repeat of the tagline ('Everyone signs one card').
+    group: `A contributor link and a wishes wall, plus everything in ${GROUP_BASE}.`,
+};
+const PLAN_TEASERS = {
+    vip: `All ${COUNTS.looks} looks and every photo`,
+    premiere: 'Opens at 12:00 AM with your voice and a film',
+    group: 'One link the whole gang signs',
+};
+const PREMIERE_NO_MIDNIGHT = {
+    tagline: 'Your voice, a film and a secret gift',
+    outcomes: PREMIERE_OTHER_LINES,
+    highlight: 'Plays your voice when they open it, with a birthday film and a secret gift.',
+    teaser: 'Your voice, a film and a secret gift',
+};
+
+/**
+ * Plan copy for ONE card. `midnight` (from midnightAvailable(card.birthdayDate))
+ * is false when the birthday is today or past: Premiere then drops its
+ * 12:00 AM promise everywhere and sells only what is still true.
+ * → { tagline, outcomes, highlight, teaser }
+ */
+export function planCopy(plan, { midnight = true } = {}) {
+    const p = PLANS[plan] || PLANS.free;
+    if (plan === 'premiere' && !midnight) return { ...PREMIERE_NO_MIDNIGHT };
+    return {
+        tagline: p.tagline,
+        outcomes: p.outcomes,
+        highlight: PLAN_HIGHLIGHTS[plan] || '',
+        teaser: PLAN_TEASERS[plan] || '',
+    };
+}
 
 /**
  * Feature matrix rows (pricing.md §3). Cell values: true (included),
@@ -311,6 +379,13 @@ export const TRUST = {
     sameLink: 'Upgrades apply to this same link, even after you send it.',
 };
 
+/** "Preview free. Unlock for ₹99 ($3.99 outside India), one-time." (server HTML is INR-first). */
+export function universePriceLine() {
+    const inr = priceOf('universe', 'IN').label;
+    const usd = priceOf('universe', 'INTL').label;
+    return `Preview free. Unlock for ${inr} (${usd} outside India), one-time.`;
+}
+
 export const PREMIERE_RELATIONSHIPS = ['Mom', 'Dad', 'Partner', 'Husband', 'Wife', 'Boyfriend', 'Girlfriend', 'Best Friend', 'Grandma', 'Grandpa'];
 export const GROUP_RELATIONSHIPS = ['Colleague', 'Boss', 'Teacher'];
 
@@ -333,16 +408,24 @@ function nextPlanAbove(plan) {
 
 /**
  * recommendPlan() plus why it was picked, for the badge copy.
+ * `birthdayDate` ('YYYY-MM-DD'): when that midnight is today or past, Premiere
+ * is no longer recommended on relationship or reveal alone (VIP is).
  * → { plan: 'vip'|'premiere'|'group'|null,
  *     reason: 'top'|'intent'|'saved'|'relationship'|'locked'|'default',
- *     badge: 'Recommended for Mom' | 'Recommended' | null }
+ *     badge: 'Recommended for Mom' | 'Recommended' | null,
+ *     midnight: boolean }  // may a 12:00 AM opening be promised for this card?
  */
 export function explainRecommendation({
     relationship, intent, saved, lockedPhotosCount, pickedVipTheme, pickedVipTrack, currentPlan = 'free',
+    birthdayDate = null, now = new Date(),
 } = {}) {
     const current = normPlan(currentPlan);
+    // A birthday that is today or past has no midnight left to open at: the
+    // relationship and reveal signals then stop pointing at Premiere (its
+    // voice, film and gift still can, when the creator asked for them).
+    const midnight = midnightAvailable(birthdayDate, now);
     // 1. Group is the top of the ladder: nothing left to recommend.
-    if (current === 'group') return { plan: null, reason: 'top', badge: null };
+    if (current === 'group') return { plan: null, reason: 'top', badge: null, midnight };
 
     let plan;
     let reason;
@@ -350,14 +433,14 @@ export function explainRecommendation({
     if (hasOwn(PLAN_TO_TIER, intent) && PLAN_RANK[intent] > PLAN_RANK[current]) {
         // 2. A plan intent from this session (bgen-intent-plan) above the current plan.
         plan = intent; reason = 'intent';
-    } else if (s.voice || s.reveal || s.secretGift) {
+    } else if (s.voice || s.secretGift || (s.reveal && midnight)) {
         // 3. Premiere inputs already saved on the card.
         plan = 'premiere'; reason = 'saved';
     } else if (inList(GROUP_RELATIONSHIPS, relationship)) {
         // 4. Colleague / Boss / Teacher.
         plan = 'group'; reason = 'relationship';
-    } else if (inList(PREMIERE_RELATIONSHIPS, relationship)) {
-        // 5. Close family, partners and best friends.
+    } else if (midnight && inList(PREMIERE_RELATIONSHIPS, relationship)) {
+        // 5. Close family, partners and best friends (their midnight is ahead).
         plan = 'premiere'; reason = 'relationship';
     } else if ((Number(lockedPhotosCount) || 0) > 0 || pickedVipTheme || pickedVipTrack) {
         // 6. Locked photos or a VIP look/track picked.
@@ -370,11 +453,11 @@ export function explainRecommendation({
     if (plan === 'premiere' && !PREMIERE_ENABLED) plan = 'vip';
     // Never recommend a plan at or below the current one: bump to the next.
     if (PLAN_RANK[plan] <= PLAN_RANK[current]) plan = nextPlanAbove(current);
-    if (!plan) return { plan: null, reason: 'top', badge: null };
+    if (!plan) return { plan: null, reason: 'top', badge: null, midnight };
 
     const rel = typeof relationship === 'string' ? relationship.trim() : '';
     const badge = reason === 'relationship' && rel ? `Recommended for ${rel}` : 'Recommended';
-    return { plan, reason, badge };
+    return { plan, reason, badge, midnight };
 }
 
 /** → 'vip' | 'premiere' | 'group' | null. Rules: pricing.md §4. */

@@ -96,6 +96,9 @@ async function seedPaidPremiumOrder(db, overrides = {}) {
       paidAt: new Date(),
       unlockToken: token,
       tier: 'universe',
+      // Revamp-era universe keys are bound to their recipient (verifyKey
+      // refuses an unbound key minted after the cutoff). Matches `to=QA Magic`.
+      boundTo: (overrides.tier || 'universe') === 'universe' ? 'qa magic' : null,
       ...overrides,
     },
   });

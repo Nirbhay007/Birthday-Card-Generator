@@ -178,6 +178,10 @@ function serverEnv() {
     DATABASE_URL_POOLED: DB_URL,
     PRISMA_FALLBACK_URL: DB_URL,
     DB_PROVIDER: '',
+    // Wrangler's dev platform proxy (getCloudflareContext under `next dev`)
+    // exposes HYPERDRIVE from wrangler.jsonc's localConnectionString, and
+    // src/lib/prisma.js prefers it. Point it at the QA database too.
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: DB_URL,
     NEXT_PUBLIC_SITE_URL: BASE_URL,
     STATS_TOKEN,
     NEXT_DIST_DIR: '.next-qa',

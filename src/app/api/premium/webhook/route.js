@@ -2,12 +2,12 @@ import { NextResponse, after } from 'next/server';
 import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import { mergeBuyerContacts, sendReceiptForOrder } from '@/lib/email';
-import { sendEmailAlert } from '@/lib/alerts';
+import { afterResponse, queueAlert } from '@/lib/alerts';
 import { grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
-import { applyOrderGrant } from '@/lib/grants';
+import { applyOrderGrant, checkDuplicateUniversePayment, recordPaidEvent } from '@/lib/grants';
 import { safeEqual } from '@/lib/premiumTokens';
-import { resolveWebhookSecret } from '@/lib/razorpayKeys';
-import { cleanPageId } from '@/lib/razorpayOrders';
+import { resolveWebhookSecret, testKeysOnProductionSite } from '@/lib/razorpayKeys';
+import { boundToFromSnapshot, cleanPageId, inferFromPlan, normalizeBoundTo } from '@/lib/razorpayOrders';
 
 /**
  * POST /api/premium/webhook — Razorpay event webhook (reconciliation).
@@ -32,13 +32,24 @@ import { cleanPageId } from '@/lib/razorpayOrders';
  * payment.amount when the row has to be created), then applyOrderGrant() on
  * the row's pageId (or notes.pageId). Grants only ever raise a card's plan
  * and happen once per order. premium_paid is written once, on the
- * transition to paid (shared rule with /verify).
+ * transition to paid (shared rule with /verify). A row rebuilt from the
+ * payment's notes is bound to notes.boundTo (universe). A payment whose notes
+ * name a product that is not ours, with no local row, is acknowledged and
+ * ignored (it is not ours to unlock). A SECOND captured payment on an order
+ * that is already paid (a different payment id) changes nothing and alerts.
  *
- * refund.processed: a FULL refund marks the order 'refunded'. The magic link
- * then stops opening (verify only accepts 'paid' rows) and replays can never
- * mark it paid again. Card plans are not lowered automatically (legacy flags
- * make that ambiguous): the owner gets an alert naming the card. A partial
- * refund only alerts.
+ * refund.processed: a FULL refund of THE payment that paid the order marks it
+ * 'refunded'. The magic link then stops opening (verify only accepts 'paid'
+ * rows) and replays can never mark it paid again. A refund of any other
+ * payment on the order (a duplicate payment) revokes nothing and alerts.
+ * Card plans are not lowered automatically (legacy flags make that
+ * ambiguous): the owner gets an alert naming the card. A partial refund only
+ * alerts.
+ *
+ * Test keys on the production site: acknowledged, nothing is recorded (the
+ * dev worker shares the live database; /order and /verify refuse there too).
+ *
+ * When a capture changes a card, the response carries `x-bgen-purge-card`.
  */
 
 /** Flatten to one printable line (control characters removed). */
@@ -55,46 +66,70 @@ function mintUnlockToken() {
     return `unlock_${crypto.randomBytes(24).toString('hex')}`;
 }
 
-async function recordPaidEvent({ orderId, amount, currency, pageId }) {
-    try {
-        const rupees = currency === 'INR' && amount ? Math.round(amount / 100) : null;
-        await prisma.supportEvent.create({
-            data: {
-                event: 'premium_paid',
-                amount: rupees,
-                path: pageId ? `/b/${pageId}` : `/premium (order ${String(orderId).slice(0, 24)})`,
-            },
-        });
-    } catch { }
-}
-
 async function onCaptured(payment) {
     const orderId = typeof payment.order_id === 'string' ? payment.order_id : '';
     const paymentId = typeof payment.id === 'string' ? payment.id : '';
-    if (!orderId || !paymentId) return;
+    if (!orderId || !paymentId) return {};
 
     // A lookup failure must surface (→ 500 → Razorpay retries). Treating it as
     // "no row" would try to create one, hit P2002 on the existing row and
     // leave the order unpaid.
     const existing = await prisma.premiumOrder.findUnique({
         where: { orderId },
-        select: { unlockToken: true, status: true, pageId: true, tier: true, buyerContact: true, amount: true, currency: true },
+        select: {
+            unlockToken: true,
+            status: true,
+            pageId: true,
+            tier: true,
+            buyerContact: true,
+            amount: true,
+            currency: true,
+            paymentId: true,
+            boundTo: true,
+            snapshotUrl: true,
+        },
     });
     // A refunded order is final (a late or retried capture event must not
     // re-open it).
-    if (existing?.status === 'refunded') return;
+    if (existing?.status === 'refunded') return {};
+
+    // Razorpay notes carry the tier/page/recipient chosen at checkout. They are
+    // the only recovery path when the local order row was never written.
+    const noteTier = tierFromNotesProduct(payment?.notes?.product);
+    if (!existing && !noteTier) {
+        // Not one of our products (another app on the same Razorpay account, a
+        // manual payment link): never mint a key or a receipt for it.
+        console.warn(`Webhook: payment ${paymentId.slice(0, 40)} on order ${orderId.slice(0, 40)} is not a BirthdayGen product (notes.product=${String(payment?.notes?.product || '').slice(0, 60)}); ignoring.`);
+        return {};
+    }
+
+    // A second payment on an order that is already paid is a double charge:
+    // it unlocks nothing new, so the owner is told to refund it.
+    if (existing?.status === 'paid' && existing.paymentId && existing.paymentId !== paymentId) {
+        queueAlert({
+            title: 'Second payment captured on a paid order',
+            message: `Order ${orderId.slice(0, 40)} (${existing.tier || 'universe'}) was already paid by ${String(existing.paymentId).slice(0, 40)}, and payment ${paymentId.slice(0, 40)} (${Number(payment.amount) || 0} ${String(payment.currency || '').toUpperCase()}) was captured on it too. Nothing new was switched on: refund payment ${paymentId.slice(0, 40)}.`,
+            level: 'critical',
+            key: `second-capture:${paymentId}`,
+            throttleMs: 6 * 60 * 60 * 1000,
+        });
+        return {};
+    }
 
     // Razorpay often reports only a phone (or void@razorpay.com).
     // Keep the buyer-supplied email from checkout when we have one.
     const razorpayContact = [payment.contact, payment.email].filter((v) => v && v !== 'void@razorpay.com').join(' / ') || null;
     const buyerContact = mergeBuyerContacts(existing?.buyerContact, razorpayContact);
 
-    // Razorpay notes carry the tier/page chosen at checkout. They are the
-    // only recovery path when the local order row was never written.
     const notePageId = cleanPageId(payment?.notes?.pageId);
-    const noteTier = tierFromNotesProduct(payment?.notes?.product);
     const effectiveTier = isTierId(existing?.tier) ? existing.tier : noteTier || 'universe';
     const targetPageId = cleanPageId(existing?.pageId) || notePageId || null;
+    // The recipient a universe key is bound to: what the row already has, else
+    // the order notes, else the `to` of the snapshot the order was made for.
+    const boundTo = effectiveTier === 'universe'
+        ? normalizeBoundTo(payment?.notes?.boundTo) || boundToFromSnapshot(existing?.snapshotUrl) || null
+        : null;
+    const bindBoundTo = existing && !existing.boundTo && boundTo ? boundTo : null;
     const paymentAmount = Number.isFinite(Number(payment.amount)) ? Math.round(Number(payment.amount)) : 0;
     const paymentCurrency = typeof payment.currency === 'string' && payment.currency ? payment.currency.toUpperCase() : 'INR';
 
@@ -112,6 +147,7 @@ async function onCaptured(payment) {
                     unlockToken: existing.unlockToken || mintUnlockToken(),
                     ...(buyerContact ? { buyerContact } : {}),
                     ...(targetPageId && !existing.pageId ? { pageId: targetPageId } : {}),
+                    ...(bindBoundTo ? { boundTo: bindBoundTo } : {}),
                 },
             });
             transitioned = res.count === 1;
@@ -125,6 +161,9 @@ async function onCaptured(payment) {
             };
             if (Object.keys(extra).length) {
                 await prisma.premiumOrder.updateMany({ where: { orderId }, data: extra });
+            }
+            if (bindBoundTo) {
+                await prisma.premiumOrder.updateMany({ where: { orderId, boundTo: null }, data: { boundTo: bindBoundTo } });
             }
             await prisma.premiumOrder.updateMany({
                 where: { orderId, status: 'paid', unlockToken: null },
@@ -145,6 +184,7 @@ async function onCaptured(payment) {
                     paidAt: now,
                     unlockToken: mintUnlockToken(),
                     tier: effectiveTier,
+                    ...(boundTo ? { boundTo } : {}),
                     ...(targetPageId ? { pageId: targetPageId } : {}),
                     ...(buyerContact ? { buyerContact } : {}),
                 },
@@ -159,10 +199,12 @@ async function onCaptured(payment) {
     if (transitioned) {
         await recordPaidEvent({
             orderId,
+            tier: effectiveTier,
             amount: existing ? existing.amount : paymentAmount,
             currency: existing ? existing.currency : paymentCurrency,
             pageId: targetPageId,
         });
+        if (effectiveTier === 'universe') afterResponse(() => checkDuplicateUniversePayment(orderId));
     }
 
     // Receipt after the HTTP response; idempotent with /verify.
@@ -185,7 +227,9 @@ async function onCaptured(payment) {
             err.alerted = true;
             throw err;
         }
+        if (grant?.changed) return { purgePageId: targetPageId };
     }
+    return {};
 }
 
 async function onFailed(payment) {
@@ -233,7 +277,7 @@ async function onRefunded(payload) {
 
     const row = await prisma.premiumOrder.findFirst({
         where: orderIdFromPayment ? { orderId: orderIdFromPayment } : { paymentId },
-        select: { orderId: true, status: true, amount: true, tier: true, pageId: true },
+        select: { orderId: true, status: true, amount: true, currency: true, tier: true, pageId: true, paymentId: true },
     });
     if (!row) return;
 
@@ -242,6 +286,23 @@ async function onRefunded(payload) {
         ? Number(payment.amount_refunded)
         : Number(refund.amount) || 0;
     const full = payment.refund_status === 'full' || (paidMinor > 0 && refundedMinor >= paidMinor);
+    const tier = isTierId(row.tier) ? row.tier : 'universe';
+    const orderRef = String(row.orderId).slice(0, 40);
+    const alertKey = `refund:${row.orderId}:${String(refund.id || paymentId).slice(0, 60)}`;
+
+    // An order can carry more than one captured payment (a double payment).
+    // Refunding the duplicate must not take away what the real payment bought:
+    // only a refund of THE payment that paid the order revokes it.
+    if (!row.paymentId || !paymentId || row.paymentId !== paymentId) {
+        queueAlert({
+            title: 'Refund on a payment that is not the order\'s paid one',
+            message: `A ${full ? 'full' : 'partial'} refund (${refundedMinor} of ${paidMinor} minor units) was processed for payment ${paymentId ? paymentId.slice(0, 40) : '(unknown)'} on order ${orderRef} (${tier}), but that order was paid by ${row.paymentId ? String(row.paymentId).slice(0, 40) : '(no payment id on record)'}. Nothing was revoked: the order stays ${row.status}. If this refund undid the real purchase, set the order to refunded by hand.`,
+            level: 'warning',
+            key: alertKey,
+            throttleMs: 6 * 60 * 60 * 1000,
+        });
+        return;
+    }
 
     if (full && row.status === 'paid') {
         await prisma.premiumOrder.updateMany({
@@ -250,15 +311,21 @@ async function onRefunded(payload) {
         });
     }
 
-    const tier = isTierId(row.tier) ? row.tier : 'universe';
-    const what = tier === 'universe'
-        ? 'The Love Letter magic link no longer opens.'
-        : `Card ${row.pageId || '(none)'} keeps its ${tier} plan: lower it by hand if it should go back to free.`;
-    await sendEmailAlert({
+    let what;
+    if (tier === 'universe') {
+        what = 'The Love Letter magic link no longer opens.';
+    } else {
+        // Name the plan it was an upgrade FROM: a VIP→Premiere refund goes back
+        // to VIP, not to free.
+        const fromPlan = inferFromPlan(tier, row.amount, row.currency);
+        what = `Card ${row.pageId || '(none)'} keeps its ${tier} plan: lower it by hand to ${fromPlan || 'free'} if it should go back.`;
+    }
+    queueAlert({
         title: full ? 'Order refunded' : 'Order partly refunded',
-        message: `Order ${String(row.orderId).slice(0, 40)} (${tier}) was ${full ? 'fully' : 'partly'} refunded (${refundedMinor} of ${paidMinor} minor units). ${full ? what : 'Nothing was revoked.'}`,
+        message: `Order ${orderRef} (${tier}) was ${full ? 'fully' : 'partly'} refunded (${refundedMinor} of ${paidMinor} minor units). ${full ? what : 'Nothing was revoked.'}`,
         level: 'warning',
-    }).catch(() => { });
+        key: alertKey,
+    });
 }
 
 export async function POST(request) {
@@ -280,10 +347,18 @@ export async function POST(request) {
         return NextResponse.json({ ok: false }, { status: 400 });
     }
 
+    // A build serving the live site with rzp_test_ keys shares the live
+    // database: it must never record a payment (acknowledged so Razorpay does
+    // not retry; /order and /verify refuse there as well).
+    if (testKeysOnProductionSite()) {
+        return NextResponse.json({ ok: true, mode: 'test_keys_on_production' });
+    }
+
     const event = payload?.event;
     const payment = payload?.payload?.payment?.entity || {};
+    let purgePageId = null;
     try {
-        if (event === 'payment.captured') await onCaptured(payment);
+        if (event === 'payment.captured') purgePageId = (await onCaptured(payment)).purgePageId || null;
         if (event === 'payment.failed') await onFailed(payment);
         if (event === 'refund.processed') await onRefunded(payload);
     } catch (dbError) {
@@ -292,13 +367,14 @@ export async function POST(request) {
         // someone paid and got nothing, so the owner hears about it now.
         console.error(`Premium webhook ${event} failed:`, dbError?.message || dbError);
         if (event === 'payment.captured' && !dbError?.alerted) {
-            await sendEmailAlert({
+            queueAlert({
                 title: 'Webhook could not record a captured payment',
                 message: `Order ${String(payment?.order_id || 'unknown').slice(0, 40)} (payment ${String(payment?.id || '').slice(0, 40)}): ${String(dbError?.message || dbError).slice(0, 300)}. Razorpay will retry; if it keeps failing, check the card and the order in the dashboard.`,
                 level: 'critical',
-            }).catch(() => { });
+                key: `webhook-failed:${payment?.id || payment?.order_id || 'unknown'}`,
+            });
         }
         return NextResponse.json({ ok: false }, { status: 500 });
     }
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true }, purgePageId ? { headers: { 'x-bgen-purge-card': purgePageId } } : undefined);
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { runReminders } from '@/lib/reminders';
+import { cronAuthResponse } from '@/lib/secretCompare';
 
 /**
  * GET /api/cron/reminders — daily annual-birthday reminder sweep.
@@ -14,19 +15,8 @@ import { runReminders } from '@/lib/reminders';
 // Cloudflare Workers cron triggers are not subject to the 30s subrequest limit.
 
 export async function GET(request) {
-    const secret = (process.env.CRON_SECRET || '').trim();
-    const authHeader = request.headers.get('authorization') || '';
-
-    if (!secret && process.env.NODE_ENV === 'production') {
-        console.error('[Reminders] CRON_SECRET is not set; refusing to run in production.');
-        return NextResponse.json(
-            { success: false, error: 'CRON_SECRET is not configured.' },
-            { status: 503 }
-        );
-    }
-    if (secret && authHeader !== `Bearer ${secret}`) {
-        return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-    }
+    const denied = cronAuthResponse(request, 'Reminders');
+    if (denied) return denied;
 
     const { searchParams } = new URL(request.url);
     const dryRunParam = searchParams.get('dryRun');

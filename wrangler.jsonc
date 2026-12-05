@@ -81,6 +81,19 @@
       "bucket_name": "birthday-generator-cache"
     }
   ],
+  // Workers Rate Limiting (src/lib/rateLimit.js). Counters are per binding,
+  // per key and per Cloudflare location. Bindings are not inherited by
+  // env.dev, which declares its own namespaces below.
+  "ratelimits": [
+    { "name": "RL_CREATE", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RL_WRITE", "namespace_id": "2002", "simple": { "limit": 30, "period": 60 } },
+    { "name": "RL_UPLOAD", "namespace_id": "2003", "simple": { "limit": 30, "period": 60 } },
+    { "name": "RL_ORDER", "namespace_id": "2004", "simple": { "limit": 12, "period": 60 } },
+    { "name": "RL_PUBLIC", "namespace_id": "2005", "simple": { "limit": 120, "period": 60 } }
+  ],
+  // The deployed version's id namespaces worker.js's edge cache keys, so
+  // cached HTML never outlives the build whose JS chunks it points at.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // Cron triggers replace Vercel Cron (vercel.json)
   "triggers": {
     "crons": [
@@ -165,6 +178,14 @@
           "bucket_name": "birthday-generator-cache"
         }
       ],
+      "ratelimits": [
+        { "name": "RL_CREATE", "namespace_id": "3001", "simple": { "limit": 10, "period": 60 } },
+        { "name": "RL_WRITE", "namespace_id": "3002", "simple": { "limit": 30, "period": 60 } },
+        { "name": "RL_UPLOAD", "namespace_id": "3003", "simple": { "limit": 30, "period": 60 } },
+        { "name": "RL_ORDER", "namespace_id": "3004", "simple": { "limit": 12, "period": 60 } },
+        { "name": "RL_PUBLIC", "namespace_id": "3005", "simple": { "limit": 120, "period": 60 } }
+      ],
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "NEXT_PUBLIC_SITE_URL": "https://birthday.nirbhay.online",
         "NEXT_PUBLIC_SUPPORT_WHATSAPP": "7004191931",

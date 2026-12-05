@@ -22,6 +22,18 @@ function wranglerVars() {
 }
 
 const deployVars = wranglerVars();
+
+// Same value the Worker serves uploads from (R2_PUBLIC_DOMAIN in wrangler.jsonc).
+const DEFAULT_R2_PUBLIC_HOSTNAME = 'pub-eeb46e39205c429a834ca24da0e5e4e7.r2.dev';
+function hostnameOf(value) {
+    try {
+        return new URL(String(value)).hostname;
+    } catch {
+        return '';
+    }
+}
+const r2PublicHostname = hostnameOf(deployVars.R2_PUBLIC_DOMAIN) || DEFAULT_R2_PUBLIC_HOSTNAME;
+
 const supportEnv = {};
 for (const key of SUPPORT_KEYS) {
     const value = String(process.env[key] || deployVars[key] || '').trim();
@@ -41,15 +53,13 @@ const nextConfig = {
     devIndicators: process.env.NEXT_DIST_DIR === '.next-qa' ? false : undefined,
     // Don't advertise the framework version to the world.
     poweredByHeader: false,
+    // /_next/image fetches and re-serves any host listed here, so only our own
+    // R2 public bucket may be (KeepsakeCard reads card photos through it).
     images: {
         remotePatterns: [
             {
                 protocol: 'https',
-                hostname: '**.r2.dev',
-            },
-            {
-                protocol: 'https',
-                hostname: '*.r2.dev',
+                hostname: r2PublicHostname,
             },
         ],
     },

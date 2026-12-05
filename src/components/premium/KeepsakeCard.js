@@ -380,8 +380,11 @@ export default function KeepsakeCard({
     hideActions = false,
 }) {
     const canvasRef = useRef(null);
-    const [status, setStatus] = useState('idle'); // idle | rendering | ready | saved | error
-    const [canShare, setCanShare] = useState(false);
+    const [status, setStatus] = useState('idle'); // idle | rendering | ready | downloaded | error
+    // How the image can leave the page: 'sheet' = a touch device whose share
+    // sheet takes files (Save Image / Photos / WhatsApp are in it), 'file' =
+    // files can be shared but a download is the natural save, 'none'.
+    const [shareMode, setShareMode] = useState('none');
     const blobRef = useRef(null);
 
     const dateLabel = React.useMemo(() => {
@@ -394,8 +397,12 @@ export default function KeepsakeCard({
 
     useEffect(() => {
         try {
+            if (typeof navigator === 'undefined' || !navigator.share || !navigator.canShare) return;
+            const probe = new File([new Blob(['x'], { type: 'image/png' })], 'keepsake.png', { type: 'image/png' });
+            if (!navigator.canShare({ files: [probe] })) return;
+            const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
             // eslint-disable-next-line react-hooks/set-state-in-effect
-            setCanShare(typeof navigator !== 'undefined' && !!navigator.share && !!navigator.canShare);
+            setShareMode(touch ? 'sheet' : 'file');
         } catch {}
     }, []);
 
@@ -427,13 +434,21 @@ export default function KeepsakeCard({
         if (autoRender) paint();
     }, [autoRender, paint]);
 
+    const getBlob = async () => {
+        let blob = blobRef.current;
+        if (!blob && canvasRef.current) {
+            blob = await new Promise((r) => canvasRef.current.toBlob(r, 'image/png', 0.94));
+        }
+        if (!blob) throw new Error('no blob');
+        return blob;
+    };
+
+    // A plain file download. On a phone this lands in Files / Downloads (and
+    // in-app browsers may drop it), so the copy says 'Downloaded', never
+    // 'Saved to your photos'.
     const download = async () => {
         try {
-            let blob = blobRef.current;
-            if (!blob && canvasRef.current) {
-                blob = await new Promise((r) => canvasRef.current.toBlob(r, 'image/png', 0.94));
-            }
-            if (!blob) throw new Error('no blob');
+            const blob = await getBlob();
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             const safe = String(to || 'keepsake').replace(/[^\w-]+/g, '-').toLowerCase();
@@ -443,28 +458,32 @@ export default function KeepsakeCard({
             a.click();
             document.body.removeChild(a);
             setTimeout(() => URL.revokeObjectURL(url), 4000);
-            setStatus('saved');
+            setStatus('downloaded');
             setTimeout(() => setStatus('ready'), 2600);
         } catch {
             setStatus('error');
         }
     };
 
+    // The share sheet carries the image itself, so the phone's own
+    // 'Save Image' / WhatsApp / Messages actions work on it.
     const share = async () => {
         try {
-            let blob = blobRef.current;
-            if (!blob && canvasRef.current) blob = await new Promise((r) => canvasRef.current.toBlob(r, 'image/png', 0.94));
-            if (!blob) throw new Error('no blob');
+            const blob = await getBlob();
             const file = new File([blob], `keepsake-${Date.now()}.png`, { type: 'image/png' });
             if (navigator.canShare?.({ files: [file] })) {
                 await navigator.share({ files: [file], title: `A keepsake for ${to}` });
             } else {
                 await download();
             }
-        } catch {
-            // User cancelled the share sheet, or share is unsupported: never error-shout.
+        } catch (err) {
+            // Closing the share sheet is not an error; anything else still
+            // gets the person their file.
+            if (err?.name !== 'AbortError') await download();
         }
     };
+
+    const save = () => (shareMode === 'sheet' ? share() : download());
 
     return (
         <div className={`relative mx-auto w-full ${compact ? 'max-w-[260px]' : 'max-w-[320px]'}`}>
@@ -500,14 +519,15 @@ export default function KeepsakeCard({
                     <>
                         <button
                             type="button"
-                            onClick={download}
+                            onClick={save}
                             disabled={status === 'rendering'}
                             className="press inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full bg-gold-400 px-5 py-3 text-sm font-semibold text-ink transition-colors hover:bg-gold-300 disabled:opacity-60"
                         >
-                            {status === 'saved' ? <Check className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> : <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}
-                            {status === 'saved' ? 'Saved to your photos' : 'Save keepsake image'}
+                            {status === 'downloaded' ? <Check className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> : <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}
+                            {status === 'downloaded' ? 'Downloaded' : 'Save keepsake image'}
                         </button>
-                        {(canShare || typeof navigator === 'undefined') && (
+                        {/* On a phone the save button already opens the share sheet. */}
+                        {shareMode !== 'sheet' && (shareMode === 'file' || typeof navigator === 'undefined') && (
                             <button
                                 type="button"
                                 onClick={share}
@@ -531,9 +551,12 @@ export default function KeepsakeCard({
             </div>
             <p className="mt-2 text-center text-xs leading-relaxed opacity-75">
                 {unlocked
-                    ? `A 1080 × 1350 image, made to be set as a wallpaper or posted for ${to}.`
+                    ? status === 'downloaded'
+                        ? 'Downloaded. Find it in your Downloads or Files app.'
+                        : `A 1080 × 1350 image, made to be set as a wallpaper or posted for ${to}.`
                     : 'Free preview. The clean, watermark-free image is part of the paid keepsake.'}
             </p>
+            <span className="sr-only" role="status">{status === 'downloaded' ? 'Keepsake downloaded' : ''}</span>
             </>
             )}
         </div>

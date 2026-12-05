@@ -1,10 +1,20 @@
 import { NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/clientIp';
 import prisma from '@/lib/prisma';
+import { ipBucket, rateLimit } from '@/lib/rateLimit';
 
 /**
  * Product + donation funnel analytics (append-only, no PII — no cookies, no
- * IP stored). POST /api/support/track { event, amount?, path? }
+ * IP stored). POST /api/support/track
+ *   { event, path?, amount?, currency?, sessionId?, cardId?, label? }
+ *
+ *   amount    MINOR units (paise / cents), an integer, only on money events;
+ *             send `currency` ('INR' | 'USD') with it. pay_click (a donation)
+ *             keeps whole rupees: /api/stats reads it that way.
+ *   sessionId random per-tab id from lib/track.js (joins one visitor's steps)
+ *   cardId    the card an event is about (cuid-like, 20-40 alphanumerics)
+ *   label     short tag, up to 40 chars of [a-z0-9_:-]
+ * Every optional field is validated and silently dropped when malformed.
  *
  * Funnel events answer the questions that matter for growth:
  * create_start → create_step_1/2/3 → create_submit → card_created, plus
@@ -113,53 +123,118 @@ const EVENTS = new Set([
     'magiclink_copy',
     'magiclink_whatsapp',
     'gift_open',
+    // ── v2 measurement: checkout outcomes (upgrade_order_failed stays one
+    // more release next to these, so older dashboards keep working) ────────
+    'checkout_open',
+    'checkout_dismiss',
+    'payment_failed',
+    'order_failed',
+    'grant_stuck',
+    // Landing + CTAs
+    'page_land',
+    'cta_click',
+    // Upgrade sheet
+    'sheet_open',
+    'sheet_close',
+    'sheet_letter_click',
+    // Owner try-before-you-buy
+    'rehearsal_open',
+    'rehearsal_cta_click',
+    'tryon_open',
+    'tryon_keep_click',
+    'film_teaser_play',
+    // Birthday Pass, top-ups and partners
+    'pass_view',
+    'pass_click',
+    'pass_success',
+    'topup_view',
+    'topup_click',
+    'partner_gift_click',
+    // Loops, leads and nudges
+    'reply_sent',
+    'remix_back_click',
+    'teams_lead',
+    'open_alert_optin',
+    'inapp_hint_shown',
+    'inapp_open_browser_click',
+    'demo_card_open',
 ]);
 
-// Events whose `amount` is stored (major currency units, truncated to an
-// integer). Everything else stores null so amount breakdowns stay clean.
-const AMOUNT_EVENTS = new Set(['pay_click', 'checkout_start', 'upgrade_click', 'plan_select']);
+// Money events: `amount` is MINOR units (paise / cents). Everything else
+// stores null so amount breakdowns stay clean.
+const MINOR_AMOUNT_EVENTS = new Set([
+    'checkout_start',
+    'upgrade_click',
+    'plan_select',
+    'checkout_open',
+    'checkout_dismiss',
+    'payment_failed',
+    'order_failed',
+    'grant_stuck',
+    'upgrade_order_failed',
+    'upgrade_success',
+    'pass_click',
+    'pass_success',
+    'topup_click',
+    'partner_gift_click',
+]);
+// Donations: whole rupees, as they always were.
+const RUPEE_AMOUNT_EVENTS = new Set(['pay_click']);
+const MAX_MINOR = 10_000_000; // 1 lakh rupees / $100,000
+const MAX_RUPEES = 100_000;
 
-// Best-effort per-IP throttle, mirroring the birthday react route.
-const WINDOW_MS = 60_000;
-const MAX_PER_WINDOW = 60;
-const hits = new Map();
+const CURRENCIES = new Set(['INR', 'USD']);
+const SESSION_ID_RE = /^[a-z0-9_-]{8,40}$/i;
+const CARD_ID_RE = /^[a-z0-9]{20,40}$/i;
+const LABEL_RE = /^[a-z0-9_:-]{1,40}$/;
 
-function throttled(ip) {
-    const now = Date.now();
-    const arr = (hits.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-    arr.push(now);
-    hits.set(ip, arr);
-    if (hits.size > 5000) hits.delete(hits.keys().next().value);
-    return arr.length > MAX_PER_WINDOW;
+function cleanAmount(event, value) {
+    const n = typeof value === 'number' ? value : parseInt(value, 10);
+    if (!Number.isFinite(n)) return null;
+    if (MINOR_AMOUNT_EVENTS.has(event)) return n >= 1 && n <= MAX_MINOR ? Math.trunc(n) : null;
+    if (RUPEE_AMOUNT_EVENTS.has(event)) return n >= 1 && n <= MAX_RUPEES ? Math.trunc(n) : null;
+    return null;
 }
 
 export async function POST(request) {
     try {
         const body = await request.json().catch(() => ({}));
-        const { event, amount, path } = body || {};
+        const { event, amount, path, currency, sessionId, cardId, label } = body || {};
 
         if (!EVENTS.has(event)) {
             return NextResponse.json({ success: false, error: 'Unknown event' }, { status: 400 });
         }
 
+        // Per-visitor limit (Workers Rate Limiting binding; per-process Map in
+        // local dev). No client IP (local dev only) means no limit.
         const ip = getClientIp(request);
-        if (ip && throttled(ip)) {
+        if (ip && !(await rateLimit('RL_PUBLIC', `track:${ipBucket(ip)}`))) {
             return NextResponse.json({ success: false, error: 'Slow down' }, { status: 429 });
         }
 
-        const n = typeof amount === 'number' ? amount : parseInt(amount, 10);
-        const validAmount = Number.isFinite(n) && n >= 1 && n <= 100000 ? Math.trunc(n) : null;
+        const validAmount = cleanAmount(event, amount);
         const cleanPath = typeof path === 'string' && path.startsWith('/')
             ? path.slice(0, 200)
             : null;
+        const cleanCurrency = typeof currency === 'string' && CURRENCIES.has(currency.toUpperCase())
+            ? currency.toUpperCase()
+            : null;
+        const cleanSessionId = typeof sessionId === 'string' && SESSION_ID_RE.test(sessionId) ? sessionId : null;
+        const cleanCardId = typeof cardId === 'string' && CARD_ID_RE.test(cardId) ? cardId : null;
+        const cleanLabel = typeof label === 'string' && LABEL_RE.test(label.toLowerCase()) ? label.toLowerCase() : null;
 
         await prisma.supportEvent.create({
             data: {
                 event,
                 // Amount is only meaningful on money events; ignore it otherwise
-                // so amount breakdowns stay clean.
-                amount: AMOUNT_EVENTS.has(event) ? validAmount : null,
+                // so amount breakdowns stay clean. A currency only travels with
+                // an amount.
+                amount: validAmount,
+                currency: validAmount !== null ? cleanCurrency : null,
                 path: cleanPath,
+                sessionId: cleanSessionId,
+                cardId: cleanCardId,
+                label: cleanLabel,
             },
         });
 

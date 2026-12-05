@@ -5,24 +5,29 @@
  * applyOrderGrant(); test mode calls applyTestGrant(). Rules:
  *   - flags and plan come only from grantsFor(tier) in pricing.js;
  *   - the universe grants nothing on a card (grantsFor → null);
- *   - plans only ever go up (higherPlan), so replays and late webhooks can
- *     never downgrade a card;
- *   - an order grants once: PremiumOrder.grantedAt is set after the grant,
- *     and a set grantedAt short-circuits every later call. The grant itself is
- *     monotonic, so two racing callers applying it twice is harmless.
+ *   - plans only ever go up, even when grants race: the flags are set-only
+ *     and the plan is written by a CONDITIONAL update ("only if the stored
+ *     plan is lower"), never read-then-write, so a late VIP webhook can never
+ *     overwrite a Premiere that landed a moment earlier;
+ *   - an order grants once: PremiumOrder.grantedAt is set after the grant
+ *     (conditionally, so exactly one caller wins), and a set grantedAt
+ *     short-circuits every later call.
  *
  * Also home to the validators for the Premiere card inputs (voice note,
  * midnight reveal, secret gift) shared by POST and PATCH /api/birthday.
  */
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
-import { sendEmailAlert } from '@/lib/alerts';
-import { CARD_TIER_IDS, COUNTS, PLAN_RANK, TIERS, grantsFor, higherPlan } from '@/lib/pricing';
+import { afterResponse, queueAlert, sendEmailAlert } from '@/lib/alerts';
+import { parseBuyerEmail } from '@/lib/email';
+import { CARD_TIER_IDS, COUNTS, PLAN_RANK, PLAN_TO_TIER, TIERS, grantsFor, higherPlan, priceOf, upgradeQuote } from '@/lib/pricing';
 import { getEntitlements, getPlan } from '@/lib/entitlements';
-import { cleanPageId } from '@/lib/razorpayOrders';
+import { cleanPageId, regionForCurrency } from '@/lib/razorpayOrders';
 import { sanitizeText } from '@/lib/utils';
 
 const PAGE_SELECT = { id: true, plan: true, isVip: true, isVipPro: true, isGroup: true };
+const CARD_PLANS = ['vip', 'premiere', 'group'];
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Literal paths only (Next: "if path is a literal path, omit type"). The
@@ -48,9 +53,27 @@ function snapshot(page) {
 }
 
 /**
- * Apply a tier's grants to one card. → { granted, changed, plan, paid, pageId, reason? }
+ * The `where` of the plan write: the card may only move UP to `newPlan`.
+ * Matches a stored plan below it, a stored value that is not a card plan at
+ * all, and a legacy row (plan null) whose plan derived from its flags is
+ * below it. Legacy rows that already have the plan through their flags are
+ * left alone, so they keep their legacy perks (scheduled delivery on old VIP
+ * cards) and keep plan null.
+ */
+function planRaiseWhere(id, newPlan) {
+    const rank = PLAN_RANK[newPlan] || 0;
+    const lower = CARD_PLANS.filter((plan) => PLAN_RANK[plan] < rank);
+    const legacy = { plan: null };
+    if (rank <= PLAN_RANK.vip) Object.assign(legacy, { isGroup: false, isVip: false, isVipPro: false });
+    else if (rank <= PLAN_RANK.premiere) legacy.isGroup = false;
+    return { id, OR: [{ plan: { in: lower } }, { plan: { notIn: CARD_PLANS } }, legacy] };
+}
+
+/**
+ * Apply a tier's grants to one card. → { granted, changed, plan, paid, pageId, fromPlan, reason? }
  *   granted: the tier's grants are now in effect on the card
  *   changed: this call actually wrote to the card
+ *   fromPlan: the card's plan before this call (what the order was priced from)
  * Throws on DB errors (callers decide how loud to be).
  */
 async function grantPage({ pageId, tier }) {
@@ -65,61 +88,169 @@ async function grantPage({ pageId, tier }) {
 
     const current = getPlan(page);
     const newPlan = higherPlan(current, grants.plan);
-    const data = {};
-    if (grants.isVip && !page.isVip) data.isVip = true;
-    if (grants.isVipPro && !page.isVipPro) data.isVipPro = true;
-    if (grants.isGroup && !page.isGroup) data.isGroup = true;
-    // Write the plan only when it rises (or an explicit plan disagrees).
-    // A legacy row (plan null) that already has this plan keeps plan null, so
-    // it keeps its legacy perks such as scheduled delivery on old VIP cards.
-    if (newPlan !== current || (page.plan && page.plan !== newPlan)) data.plan = newPlan;
+    const flags = {};
+    if (grants.isVip && !page.isVip) flags.isVip = true;
+    if (grants.isVipPro && !page.isVipPro) flags.isVipPro = true;
+    if (grants.isGroup && !page.isGroup) flags.isGroup = true;
+    // A plan value that is not a card plan ('free', junk) is replaced too.
+    const planWrite = newPlan !== current || (!!page.plan && !CARD_PLANS.includes(page.plan));
 
-    if (Object.keys(data).length === 0) {
-        return { granted: true, changed: false, plan: current, paid: true, pageId: id };
+    if (!planWrite && Object.keys(flags).length === 0) {
+        return { granted: true, changed: false, plan: current, paid: true, pageId: id, fromPlan: current };
     }
 
-    const updated = await prisma.birthdayPage.update({ where: { id }, data, select: PAGE_SELECT });
-    revalidateCard(id, { group: !!grants.isGroup });
-    return { granted: true, changed: true, ...snapshot(updated), pageId: id };
+    // Plan first: the legacy-row condition looks at the flags, which the next
+    // write sets. Both writes only ever move a card up, so racing grants of
+    // different tiers converge on the highest one whatever their order.
+    let changed = false;
+    if (planWrite) {
+        const raised = await prisma.birthdayPage.updateMany({ where: planRaiseWhere(id, newPlan), data: { plan: newPlan } });
+        changed = raised.count > 0;
+    }
+    if (Object.keys(flags).length) {
+        const set = await prisma.birthdayPage.updateMany({ where: { id }, data: flags });
+        changed = changed || set.count > 0;
+    }
+
+    const after = await prisma.birthdayPage.findUnique({ where: { id }, select: PAGE_SELECT });
+    if (changed) revalidateCard(id, { group: !!grants.isGroup });
+    return { granted: true, changed, ...snapshot(after || page), pageId: id, fromPlan: current };
 }
 
-async function alertGrantFailure({ orderId, tier, pageId, error }) {
+function alertGrantFailure({ orderId, tier, pageId, error }) {
+    queueAlert({
+        title: 'Paid upgrade could not be applied',
+        message: `Order ${String(orderId || 'test').slice(0, 40)} (${tier || 'unknown tier'}) for card ${pageId || 'none'} was paid, but the grant failed: ${String(error).slice(0, 300)}. The status poller retries automatically; check the card if it stays free.`,
+        level: 'critical',
+        key: `grant-failed:${orderId || pageId || 'test'}`,
+    });
+}
+
+/**
+ * Money checks for ONE card order, run once, right after its grant landed
+ * (the grantedAt claim): whatever the card now is, did the buyer pay for it
+ * more than once? (Runs inside afterResponse(): it awaits its alert.)
+ *
+ * Every paid card order counts as the fraction of the CURRENT plan's full
+ * price it covers (pay-the-difference orders are fractions that add up to
+ * exactly 1: ₹49 of ₹99 + ₹50 of ₹99). More than 1 means an overpayment, in
+ * any mix of currencies, whether or not this grant changed anything: a free
+ * card that paid VIP ₹49 in one tab and Premiere ₹99 in another is raised to
+ * Premiere AND overpaid by ₹49.
+ */
+async function checkCardOverpayment({ orderId, pageId, plan }) {
     try {
-        await sendEmailAlert({
-            title: 'Paid upgrade could not be applied',
-            message: `Order ${String(orderId || 'test').slice(0, 40)} (${tier || 'unknown tier'}) for card ${pageId || 'none'} was paid, but the grant failed: ${String(error).slice(0, 300)}. The status poller retries automatically; check the card if it stays free.`,
-            level: 'critical',
+        const tierId = PLAN_TO_TIER[plan];
+        if (!pageId || !orderId || !tierId) return;
+        const orders = await prisma.premiumOrder.findMany({
+            where: { pageId, status: 'paid', tier: { in: CARD_TIER_IDS } },
+            select: { orderId: true, tier: true, amount: true, currency: true },
         });
-    } catch {
-        // Alerts are best-effort.
+        if (orders.length < 2) return;
+        let covered = 0;
+        for (const o of orders) {
+            const full = priceOf(tierId, regionForCurrency(o.currency))?.minor || 0;
+            if (full > 0) covered += o.amount / full;
+        }
+        if (covered <= 1.0001) return;
+        const list = orders.map((o) => `${String(o.orderId).slice(0, 40)} (${o.tier}, ${o.amount} ${o.currency})`).join('; ');
+        await sendEmailAlert({
+            title: 'Possible double payment (card)',
+            message: `Card ${pageId} is on the ${plan} plan, but its paid orders add up to ${(covered * 100).toFixed(0)}% of that plan's price: ${list}. Order ${String(orderId).slice(0, 40)} was the latest grant. Consider refunding the surplus.`,
+            level: 'warning',
+            key: `double-card:${orderId}`,
+        });
+    } catch (err) {
+        console.error('[Grants] overpayment check failed:', err?.message || err);
     }
 }
 
 /**
- * A paid order that switched nothing on: the card already had this plan.
- * When another paid order already covers it, the buyer most likely paid
- * twice (two tabs, a second device, a retry after a slow UPI app). The owner
- * is told so they can refund. A race between /verify and the webhook for the
- * SAME order never alerts (the other order must have a different id).
+ * The order was paid for less than a fresh order would cost now (for example
+ * a ₹50 VIP→Premiere upgrade order whose card was lowered back to free by a
+ * refund before the late payment landed). The buyer paid what we asked, so
+ * the grant stands; the owner is told about the gap.
  */
-async function alertIfDuplicatePayment({ orderId, tier, pageId }) {
+async function checkUnderpayment({ orderId, tier, amount, currency, fromPlan }) {
     try {
-        const rank = PLAN_RANK[TIERS[tier]?.plan] || 0;
-        if (!pageId || !orderId || !rank) return;
-        const covering = CARD_TIER_IDS.filter((t) => (PLAN_RANK[TIERS[t].plan] || 0) >= rank);
-        const other = await prisma.premiumOrder.findFirst({
-            where: { pageId, status: 'paid', tier: { in: covering }, orderId: { not: String(orderId) } },
-            select: { orderId: true, tier: true },
-        });
-        if (!other) return;
+        if (!orderId || !amount || !fromPlan) return;
+        const quote = upgradeQuote(tier, fromPlan, regionForCurrency(currency));
+        if (!quote || quote.included || amount >= quote.minor) return;
         await sendEmailAlert({
-            title: 'Possible double payment',
-            message: `Order ${String(orderId).slice(0, 40)} (${tier}) was paid for card ${pageId}, which already had that plan from order ${String(other.orderId).slice(0, 40)} (${other.tier}). Nothing new was switched on: consider refunding ${String(orderId).slice(0, 40)}.`,
+            title: 'Card granted for less than its current price',
+            message: `Order ${String(orderId).slice(0, 40)} (${tier}) paid ${amount} ${currency}, but a ${fromPlan} card would pay ${quote.minor} ${quote.currency} for it now. The grant was applied anyway; check whether the card's plan was lowered while this checkout was open.`,
             level: 'warning',
+            key: `underpaid:${orderId}`,
         });
-    } catch {
-        // Best-effort.
+    } catch (err) {
+        console.error('[Grants] underpayment check failed:', err?.message || err);
     }
+}
+
+/**
+ * A second paid Love Letter order for the same buyer email and recipient
+ * within 24 hours is almost always the same gift paid twice (a late UPI
+ * approval plus a retry): tell the owner so one can be refunded. Call once,
+ * when an order transitions to paid, inside afterResponse() (it awaits its
+ * alert; it never throws).
+ */
+export async function checkDuplicateUniversePayment(orderId) {
+    try {
+        if (!orderId) return;
+        const row = await prisma.premiumOrder.findUnique({
+            where: { orderId: String(orderId) },
+            select: { orderId: true, tier: true, boundTo: true, buyerContact: true, paidAt: true, createdAt: true },
+        });
+        if (!row || (row.tier && row.tier !== 'universe') || !row.boundTo) return;
+        const email = parseBuyerEmail(row.buyerContact);
+        if (!email) return;
+        const at = (row.paidAt || row.createdAt || new Date()).getTime();
+        const others = await prisma.premiumOrder.findMany({
+            where: {
+                status: 'paid',
+                orderId: { not: row.orderId },
+                boundTo: row.boundTo,
+                OR: [{ tier: 'universe' }, { tier: null }],
+                buyerContact: { contains: email, mode: 'insensitive' },
+                paidAt: { gte: new Date(at - DAY_MS), lte: new Date(at + DAY_MS) },
+            },
+            select: { orderId: true, amount: true, currency: true },
+        });
+        if (!others.length) return;
+        await sendEmailAlert({
+            title: 'Possible double payment (Love Letter)',
+            message: `Order ${String(row.orderId).slice(0, 40)} and ${others.map((o) => `${String(o.orderId).slice(0, 40)} (${o.amount} ${o.currency})`).join(', ')} are both paid for the same buyer email and the same recipient within 24 hours. Likely the same gift paid twice: consider refunding one.`,
+            level: 'warning',
+            key: `double-universe:${row.orderId}`,
+        });
+    } catch (err) {
+        console.error('[Grants] universe duplicate check failed:', err?.message || err);
+    }
+}
+
+const CARD_ID_RE = /^[a-z0-9]{20,40}$/i;
+
+/**
+ * The revenue event, written once per order on its transition to paid (by
+ * /verify or the webhook, whichever wins). `amount` is MINOR units with its
+ * `currency`, `label` is the tier, `cardId` the card for card orders. Never
+ * throws: analytics must not break a payment.
+ */
+export async function recordPaidEvent({ orderId, tier, amount, currency, pageId }) {
+    try {
+        const minor = Number.isFinite(Number(amount)) ? Math.round(Number(amount)) : 0;
+        const code = String(currency || '').toUpperCase();
+        await prisma.supportEvent.create({
+            data: {
+                event: 'premium_paid',
+                amount: minor > 0 ? minor : null,
+                currency: minor > 0 && (code === 'INR' || code === 'USD') ? code : null,
+                label: typeof tier === 'string' && /^[a-z0-9_:-]{1,40}$/.test(tier) ? tier : null,
+                cardId: typeof pageId === 'string' && CARD_ID_RE.test(pageId) ? pageId : null,
+                path: pageId ? `/b/${pageId}` : `/premium (order ${String(orderId).slice(0, 24)})`,
+            },
+        });
+    } catch { }
 }
 
 /**
@@ -129,9 +260,10 @@ async function alertIfDuplicatePayment({ orderId, tier, pageId }) {
  * 1. If the order's grantedAt is already set, nothing is granted again; the
  *    card's current plan is returned.
  * 2. grantsFor(tier): the universe returns null and never touches a card.
- * 3–5. Load the card, raise it to higherPlan(current, grants.plan), set the
- *    flags (isGroup is never cleared).
- * 6. PremiumOrder.grantedAt = now.
+ * 3–5. Load the card, raise it to higherPlan(current, grants.plan) with
+ *    conditional writes, set the flags (isGroup is never cleared).
+ * 6. PremiumOrder.grantedAt = now (conditional: one caller wins). The winner
+ *    then runs the money checks after the response.
  * On a DB error: { granted:false, error } and the owner is alerted.
  */
 export async function applyOrderGrant({ orderId, tier, pageId }) {
@@ -141,7 +273,7 @@ export async function applyOrderGrant({ orderId, tier, pageId }) {
         if (orderId) {
             order = await prisma.premiumOrder.findUnique({
                 where: { orderId: String(orderId) },
-                select: { grantedAt: true },
+                select: { grantedAt: true, amount: true, currency: true },
             });
         }
 
@@ -153,16 +285,23 @@ export async function applyOrderGrant({ orderId, tier, pageId }) {
         const result = await grantPage({ pageId: id, tier });
 
         if (result.granted && orderId) {
-            await prisma.premiumOrder.updateMany({
+            const claim = await prisma.premiumOrder.updateMany({
                 where: { orderId: String(orderId), grantedAt: null },
                 data: { grantedAt: new Date() },
             });
-            if (!result.changed) alertIfDuplicatePayment({ orderId, tier, pageId: id }).catch(() => { });
+            if (claim.count === 1) {
+                afterResponse(async () => {
+                    await checkCardOverpayment({ orderId, pageId: id, plan: result.plan });
+                    if (order) {
+                        await checkUnderpayment({ orderId, tier, amount: order.amount, currency: order.currency, fromPlan: result.fromPlan });
+                    }
+                });
+            }
         }
 
         if (result.reason === 'page_not_found' && grantsFor(tier)) {
             console.error(`Grant target card missing: order ${orderId}, card ${id}`);
-            await alertGrantFailure({ orderId, tier, pageId: id, error: 'card not found' });
+            alertGrantFailure({ orderId, tier, pageId: id, error: 'card not found' });
             return { ...result, error: 'page_not_found' };
         }
 
@@ -170,7 +309,7 @@ export async function applyOrderGrant({ orderId, tier, pageId }) {
     } catch (error) {
         const message = error?.message || String(error);
         console.error(`Grant failed for order ${orderId} (${tier}) on card ${id}:`, message);
-        await alertGrantFailure({ orderId, tier, pageId: id, error: message });
+        alertGrantFailure({ orderId, tier, pageId: id, error: message });
         return { granted: false, changed: false, plan: null, paid: false, pageId: id, error: message };
     }
 }

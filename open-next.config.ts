@@ -17,8 +17,15 @@ export default defineCloudflareConfig({
 	queue: doQueue,
 	tagCache: doShardedTagCache({
 		baseShardSize: 12,
+		// Each colo remembers a tag's revalidation time for this long, so a
+		// card edited through another colo can still be served stale here for
+		// up to this many seconds (plus the 60 s worker edge copy). Persisting
+		// "never revalidated" tags is what keeps most reads off the Durable
+		// Object, which is why the TTL, not the cache, is what we shorten:
+		// 5 s costs a few more DO reads per popular card and keeps the
+		// cross-colo staleness window small.
 		regionalCache: true,
-		regionalCacheTtlSec: 30,
+		regionalCacheTtlSec: 5,
 		regionalCacheDangerouslyPersistMissingTags: true,
 	}),
 	enableCacheInterception: true,

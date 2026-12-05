@@ -2,14 +2,17 @@ import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { sendEmailAlert } from '@/lib/alerts';
-import { getClientIp } from '@/lib/clientIp';
+import { getClientIp, ipNetworkWhere, sameIpNetwork } from '@/lib/clientIp';
+import { ipBucket, rateLimit } from '@/lib/rateLimit';
+import { cleanPhotoUrls } from '@/lib/photoUrls';
 import { warmOgImage } from '@/lib/og-warm';
 import { isValidEmail, sanitizeText } from '@/lib/utils';
 import { VALID_THEMES } from '@/lib/entitlements';
 import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
 
-// Cap per-IP creations per hour. High enough for shared networks (family wifi,
-// CGNAT mobile carriers) but low enough to stop scripted abuse of storage.
+// Cap per-network creations per hour (IPv4 address, or IPv6 /64). High enough
+// for shared networks (family wifi, CGNAT mobile carriers) but low enough to
+// stop scripted abuse of storage.
 const MAX_PAGES_PER_HOUR = 10;
 
 /**
@@ -41,31 +44,50 @@ function normalizeSource(value) {
 
 export async function POST(request) {
     try {
-        const body = await request.json();
+        // Malformed JSON is the caller's mistake, not a server fault: a 400,
+        // never the critical "creation failed" alert email.
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object') {
+            return NextResponse.json({ success: false, error: 'Invalid request' }, { status: 400 });
+        }
         const {
             recipientName, birthdayDate, message, theme, photos, reminderEmail, remindNextYear,
             age, senderName, relationship, music, source, voiceUrl, revealAt, secretGift,
         } = body;
 
-        // Rate Limiting — findMany with take=limit is cheaper than count() for
-        // threshold checks: we only need to know whether >= limit rows exist.
-        // A null IP (host exposes none, e.g. local dev) skips the check rather
-        // than putting every visitor in one shared "unknown" bucket.
+        // Rate limiting, two layers. The Workers binding stops bursts across
+        // every isolate; the DB check below is the hourly cap (findMany with a
+        // small take is cheaper than count(): we only need to know whether the
+        // limit's worth of rows exists). A null IP (host exposes none, e.g.
+        // local dev) skips both rather than putting every visitor in one
+        // shared "unknown" bucket.
         const ip = getClientIp(request);
 
         if (ip) {
-            const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+            if (!(await rateLimit('RL_CREATE', `create:${ipBucket(ip)}`))) {
+                return NextResponse.json(
+                    { success: false, error: 'You are creating cards too quickly. Please wait a minute and try again.' },
+                    { status: 429 }
+                );
+            }
 
-            const recentCheck = await prisma.birthdayPage.findMany({
+            const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+            const ipv6 = ip.includes(':');
+
+            // IPv6 matches by /64 (one subscriber can rotate addresses inside
+            // it), which can over-match on prefix, so take a wider slice and
+            // confirm each row. IPv4 stays an exact match.
+            const recent = await prisma.birthdayPage.findMany({
                 where: {
-                    ipAddress: ip,
+                    ...ipNetworkWhere(ip),
                     createdAt: { gte: oneHourAgo },
                 },
-                select: { id: true },
-                take: MAX_PAGES_PER_HOUR,
+                select: { ipAddress: true },
+                take: ipv6 ? MAX_PAGES_PER_HOUR * 20 : MAX_PAGES_PER_HOUR,
             });
+            const recentCount = ipv6 ? recent.filter((row) => sameIpNetwork(row.ipAddress, ip)).length : recent.length;
 
-            if (recentCheck.length >= MAX_PAGES_PER_HOUR) {
+            if (recentCount >= MAX_PAGES_PER_HOUR) {
                 return NextResponse.json(
                     { success: false, error: `Rate limit exceeded. You can create up to ${MAX_PAGES_PER_HOUR} pages per hour.` },
                     { status: 429 }
@@ -139,14 +161,9 @@ export async function POST(request) {
         const editToken = crypto.randomBytes(24).toString('hex'); // 192-bit
 
         const cleanMessage = typeof message === 'string' ? sanitizeText(message, 2000) : null;
-        const cleanPhotos = Array.isArray(photos)
-            ? photos
-                .map((url) => sanitizeText(url, 2000, { trim: true }))
-                // Same rule as PATCH: upload-service URLs only, never other
-                // schemes or bare storage keys.
-                .filter((url) => /^https?:\/\//i.test(url))
-                .slice(0, 24)
-            : [];
+        // Same rule as PATCH: only photos our upload route stored, never
+        // other hosts, schemes or bare storage keys.
+        const cleanPhotos = cleanPhotoUrls(photos, { max: 24 });
 
         // Create the page and photos in a transaction
         const page = await prisma.birthdayPage.create({

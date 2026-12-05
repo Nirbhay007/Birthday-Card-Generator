@@ -42,7 +42,13 @@ export default function PremiumComparisonBanner({ relationship, source, title, i
             plan: 'free',
             priceSlot: 'Free',
             cta: (
-                <PrefillLink href="/#create" prefill={prefillBase} className={cn(BTN, 'bg-brand-600 text-white hover:bg-brand-700')}>
+                <PrefillLink
+                    href="/#create"
+                    prefill={prefillBase}
+                    trackEvent="cta_click"
+                    trackLabel="compare_free"
+                    className={cn(BTN, 'bg-brand-600 text-white hover:bg-brand-700')}
+                >
                     Create a free card
                 </PrefillLink>
             ),

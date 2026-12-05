@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Gift, Heart, Lock, Smartphone, Sparkles, UserRound } from 'lucide-react';
 import CountUp from '@/components/ui/CountUp';
+import { usePrice } from '@/hooks/usePrice';
 import { cn } from '@/lib/utils';
 import { TRUST } from '@/lib/pricing';
 
@@ -10,7 +11,9 @@ import { TRUST } from '@/lib/pricing';
  * Social proof, honestly: only real numbers from /api/public-stats, rounded
  * DOWN and shown only above a threshold (DESIGN.md §12). Until the stats
  * arrive, or when no number clears its threshold, the strip shows the static
- * facts instead. Fixed 56px in every state, so swapping never shifts layout.
+ * facts instead. At least 56px tall in every state (the usual one or two rows
+ * fit exactly), and it grows instead of clipping when a row wraps further
+ * (large text sizes), so no row is ever cut off.
  */
 const floorTo = (n, step) => Math.floor((Number(n) || 0) / step) * step;
 
@@ -28,9 +31,11 @@ function statItems(stats) {
     return items.slice(0, 3);
 }
 
-const FACTS = [
+// UPI is only promised to visitors paying in India (usePrice region); everyone
+// else gets the region-neutral "Pay only if you upgrade".
+const factsFor = (region) => [
     { id: 'signup', icon: UserRound, label: 'No signup' },
-    { id: 'upi', icon: Smartphone, label: 'Pay by UPI only if you upgrade' },
+    { id: 'upi', icon: Smartphone, label: region === 'INTL' ? 'Pay only if you upgrade' : 'Pay by UPI only if you upgrade' },
     { id: 'razorpay', icon: Lock, label: TRUST.secured },
 ];
 
@@ -43,6 +48,7 @@ const plus = (n) => {
 
 export default function ProofStrip() {
     const [items, setItems] = useState([]);
+    const { region } = usePrice();
 
     useEffect(() => {
         let cancelled = false;
@@ -73,7 +79,7 @@ export default function ProofStrip() {
 
     return (
         <section aria-label="BirthdayGen at a glance" className="border-y border-line bg-surface/60">
-            <div className="mx-auto flex h-14 max-w-6xl items-center justify-center overflow-hidden px-4 sm:px-6">
+            <div className="mx-auto flex min-h-14 max-w-6xl items-center justify-center px-4 py-2 sm:px-6">
                 <ul
                     key={showStats ? 'stats' : 'facts'}
                     className={cn(
@@ -85,7 +91,7 @@ export default function ProofStrip() {
                         ? items.map((item) => {
                             const Icon = item.icon;
                             return (
-                                <li key={item.id} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                <li key={item.id} className="inline-flex max-w-full items-center gap-1.5">
                                     <Icon className="h-3.5 w-3.5 shrink-0 text-brand-600" strokeWidth={1.75} aria-hidden="true" />
                                     <span>
                                         <span className="font-semibold text-ink">
@@ -96,10 +102,10 @@ export default function ProofStrip() {
                                 </li>
                             );
                         })
-                        : FACTS.map((f) => {
+                        : factsFor(region).map((f) => {
                             const Icon = f.icon;
                             return (
-                                <li key={f.id} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                <li key={f.id} className="inline-flex max-w-full items-center gap-1.5">
                                     <Icon className="h-3.5 w-3.5 shrink-0 text-brand-600" strokeWidth={1.75} aria-hidden="true" />
                                     {f.label}
                                 </li>

@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
+import { getClientIp } from '@/lib/clientIp';
+import { ipBucket, rateLimit } from '@/lib/rateLimit';
 import prisma from '@/lib/prisma';
 import { PREMIERE_ENABLED, TIERS, formatMoney, isTierId, priceOf } from '@/lib/pricing';
 import { expectedPollToken, pollTokensAvailable, safeEqual } from '@/lib/premiumTokens';
 import { resolveRazorpayKeys } from '@/lib/razorpayKeys';
-import { inferFromPlan, orderFreshness, regionForCurrency } from '@/lib/razorpayOrders';
+import { inferFromPlan, orderFreshness, regionForCurrency, universeSnapshotParams } from '@/lib/razorpayOrders';
 import { findSupersededOrderIds } from '@/lib/recovery';
 
 /**
@@ -30,7 +32,9 @@ import { findSupersededOrderIds } from '@/lib/recovery';
  *
  * Not resumable → 200 { success:false, code, error } (both clients then show
  * their normal checkout, never "finish my saved checkout"):
- *   code 'superseded'   the buyer paid for the same letter on a later attempt
+ *   code 'superseded'   the buyer already paid for the same letter (a paid
+ *                       order for the same buyer email and recipient within 24
+ *                       hours, before or after this one): never a second payment
  *   code 'refunded'     the order was paid and refunded
  *   code 'unavailable'  a Premiere order while PREMIERE_ENABLED is off
  */
@@ -39,24 +43,24 @@ function notResumable(code, error) {
     return NextResponse.json({ success: false, paid: false, code, error });
 }
 
-/** The universe this order was made for, as `/premium?…` (never a key). */
+/** The universe this order was made for, as `/premium?…` (studio parameters only, never a key). */
 function relativeSnapshot(value) {
-    if (typeof value !== 'string' || !value.trim()) return null;
-    try {
-        const u = new URL(value.trim(), 'https://birthdaygen.local');
-        if (u.pathname !== '/premium') return null;
-        for (const k of ['key', 'gift', 'resume', 'rt', 'fresh']) u.searchParams.delete(k);
-        if (!u.searchParams.get('to')) return null;
-        return `/premium?${u.searchParams.toString()}`;
-    } catch {
-        return null;
-    }
+    const q = universeSnapshotParams(value);
+    return q ? `/premium?${q}` : null;
 }
+
 export async function GET(request) {
     if (!pollTokensAvailable()) {
         return NextResponse.json({ success: false, error: 'Payments are not configured.' }, { status: 503 });
     }
     try {
+        // Resume is public (the token is the credential): keep it cheap to
+        // hammer-proof. Shares the order limit, keyed apart from creation.
+        const ip = getClientIp(request);
+        if (ip && !(await rateLimit('RL_ORDER', `resume:${ipBucket(ip)}`))) {
+            return NextResponse.json({ success: false, error: 'Slow down' }, { status: 429 });
+        }
+
         const { searchParams } = new URL(request.url);
         const orderId = String(searchParams.get('orderId') || '').trim();
         const token = String(searchParams.get('rt') || '').trim();

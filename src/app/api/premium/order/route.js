@@ -1,12 +1,23 @@
 import { NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/clientIp';
+import { ipBucket, rateLimit } from '@/lib/rateLimit';
 import prisma from '@/lib/prisma';
-import { sendEmailAlert } from '@/lib/alerts';
+import { queueAlert } from '@/lib/alerts';
+import { parseBuyerEmail } from '@/lib/email';
 import { PLAN_RANK, PREMIERE_ENABLED, TIERS, isTierId, serverAmount } from '@/lib/pricing';
 import { getPlan } from '@/lib/entitlements';
 import { pollTokenFor } from '@/lib/premiumTokens';
 import { TEST_KEYS_ON_PRODUCTION_ERROR, resolveRazorpayKeys, testKeysOnProductionSite } from '@/lib/razorpayKeys';
-import { SNAPSHOT_MAX, cleanPageId, createRazorpayOrder, normalizeBoundTo } from '@/lib/razorpayOrders';
+import {
+    SNAPSHOT_MAX,
+    boundToFromSnapshot,
+    cleanBuyerContact,
+    cleanPageId,
+    cleanUniverseSnapshot,
+    createRazorpayOrder,
+    normalizeBoundTo,
+    snapshotHosts,
+} from '@/lib/razorpayOrders';
 
 /**
  * POST /api/premium/order
@@ -17,12 +28,23 @@ import { SNAPSHOT_MAX, cleanPageId, createRazorpayOrder, normalizeBoundTo } from
  * src/lib/pricing.js and the card's current plan in the database ("you only
  * pay the difference"). The client never decides the amount.
  *
+ * The universe needs boundTo (the recipient the magic link is bound to):
+ * without it the key would open every universe. It also travels in the
+ * Razorpay order notes, so a row rebuilt from Razorpay (webhook, verify) can
+ * bind the key too. snapshotUrl is kept only for the universe and only as a
+ * /premium link on this site.
+ *
  * 200 { success, orderId, amount, currency, keyId, pollToken, tier, fromPlan }
  *     amount is the charged minor units (the difference for an upgrade)
  * 400 { success:false, code:'already_included', error }   card already has this plan or higher
  * 400 { success:false, error }                             premiere/group without a pageId
  * 400 { success:false, code:'unavailable', error }         Premiere while PREMIERE_ENABLED is false
+ * 400 { success:false, code:'unknown_tier', error }        a tier id we do not sell
+ * 400 { success:false, code:'name_required', error }       universe without a recipient name
+ * 400 { success:false, code:'invalid_snapshot', error }    universe snapshotUrl that is not a /premium link here
  * 400 { success:false, code:'snapshot_too_long', error }   snapshotUrl over SNAPSHOT_MAX (32000)
+ * 429 { success:false, code:'too_many_orders', error }     10+ orders in 24h for one buyer email
+ * 429 { success:false, error:'Slow down' }                 per-IP limit (RL_ORDER)
  * 403 { success:false, code:'test_keys_on_production', error }
  *     a deployed build serving the live site with rzp_test_ keys (the dev
  *     worker shares the production database): nothing may be sold there
@@ -36,34 +58,10 @@ const REQUIRES_PAGE_COPY = {
     card_premiere: 'Create the card first, then upgrade it.',
 };
 
-// Best-effort per-IP throttle (mirrors the other counter routes).
-const WINDOW_MS = 60_000;
-const MAX_PER_WINDOW = 20;
-const hits = new Map();
-
-function throttled(ip) {
-    const now = Date.now();
-    const arr = (hits.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-    arr.push(now);
-    hits.set(ip, arr);
-    if (hits.size > 5000) hits.delete(hits.keys().next().value);
-    return arr.length > MAX_PER_WINDOW;
-}
-
-/**
- * Buyer-supplied receipt contact (email and/or phone). Optional, never shown
- * on the card, and only used for support recovery. Control characters are
- * stripped so the value can never forge a second line in an admin view.
- */
-function cleanBuyerContact(value) {
-    if (typeof value !== 'string') return null;
-    const clean = value
-        .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 200);
-    return clean || null;
-}
+// One buyer email may open this many orders per rolling day. Reopening a
+// pending order does not count (it makes none), so a real buyer never nears it.
+const MAX_ORDERS_PER_EMAIL_PER_DAY = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function POST(request) {
     const { keyId, secret } = resolveRazorpayKeys();
@@ -71,11 +69,11 @@ export async function POST(request) {
         // In production this means every checkout is broken. Tell the owner
         // (alerts are throttled to one per 10 minutes per title).
         if (process.env.NODE_ENV === 'production') {
-            sendEmailAlert({
+            queueAlert({
                 title: 'Checkout is offline: Razorpay keys missing',
                 message: 'POST /api/premium/order answered 503 testMode because RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set. No one can pay until they are.',
                 level: 'critical',
-            }).catch(() => { });
+            });
         }
         return NextResponse.json(
             { success: false, testMode: true, error: 'Live payments are not connected yet (missing RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).' },
@@ -90,22 +88,60 @@ export async function POST(request) {
     }
 
     try {
+        // Per-visitor limit (Workers Rate Limiting binding; Map in local dev).
+        // Before any work: every accepted request can cost a Razorpay call.
+        const ip = getClientIp(request);
+        if (ip && !(await rateLimit('RL_ORDER', `order:${ipBucket(ip)}`))) {
+            return NextResponse.json({ success: false, error: 'Slow down' }, { status: 429 });
+        }
+
         const body = await request.json().catch(() => ({}));
         const region = body?.region === 'INTL' ? 'INTL' : 'IN';
-        const tier = isTierId(body?.tier) ? body.tier : 'universe';
+        // No tier means the universe (the original single product); a tier we
+        // do not sell is an error, never silently the universe.
+        const rawTier = body?.tier;
+        if (rawTier !== undefined && rawTier !== null && rawTier !== '' && !isTierId(rawTier)) {
+            return NextResponse.json(
+                { success: false, code: 'unknown_tier', error: 'That plan is not available.' },
+                { status: 400 }
+            );
+        }
+        const tier = isTierId(rawTier) ? rawTier : 'universe';
         const pageId = cleanPageId(body?.pageId);
-        const snapshotUrl = typeof body?.snapshotUrl === 'string' && body.snapshotUrl.trim() ? body.snapshotUrl.trim() : null;
+        const rawSnapshot = tier === 'universe' && typeof body?.snapshotUrl === 'string' && body.snapshotUrl.trim()
+            ? body.snapshotUrl.trim()
+            : null;
         // The snapshot becomes the paid magic link: store it whole or not at
         // all (never cut inside a parameter).
-        if (snapshotUrl && snapshotUrl.length > SNAPSHOT_MAX) {
+        if (rawSnapshot && rawSnapshot.length > SNAPSHOT_MAX) {
             return NextResponse.json(
                 { success: false, code: 'snapshot_too_long', error: 'This universe is too long to save. Shorten the letter or remove a few photos, then try again.' },
                 { status: 400 }
             );
         }
-        const buyerContact = cleanBuyerContact(body?.buyerContact);
-        // Universe magic links are bound to the recipient they were bought for.
+        // Universe links are bound to the recipient they were bought for. An
+        // unbound key would open every universe, so a name is required.
         const boundTo = tier === 'universe' ? normalizeBoundTo(body?.boundTo) : null;
+        if (tier === 'universe' && !boundTo) {
+            return NextResponse.json(
+                { success: false, code: 'name_required', error: 'Add their name first. The private link is made just for them.' },
+                { status: 400 }
+            );
+        }
+        let snapshotUrl = null;
+        if (rawSnapshot) {
+            const safe = cleanUniverseSnapshot(rawSnapshot, { allowedHosts: snapshotHosts(request) });
+            if (!safe) {
+                return NextResponse.json(
+                    { success: false, code: 'invalid_snapshot', error: 'Could not save this universe. Reload the page and try again.' },
+                    { status: 400 }
+                );
+            }
+            // A snapshot for another recipient would put a link in the receipt
+            // that the key cannot open: keep none, the receipt names boundTo.
+            snapshotUrl = boundToFromSnapshot(safe) === boundTo ? safe : null;
+        }
+        const buyerContact = cleanBuyerContact(body?.buyerContact);
         const cardTier = !!TIERS[tier].plan;
 
         // QA guardrail (pricing.js): with Premiere switched off nothing sells it.
@@ -125,9 +161,26 @@ export async function POST(request) {
             );
         }
 
-        const ip = getClientIp(request);
-        if (ip && throttled(ip)) {
-            return NextResponse.json({ success: false, error: 'Slow down' }, { status: 429 });
+        // Cap per buyer email: the contact becomes a recovery-email address, and
+        // anyone can type anyone's email. A failed count never blocks checkout.
+        const buyerEmail = parseBuyerEmail(buyerContact || '');
+        if (buyerEmail) {
+            try {
+                const recent = await prisma.premiumOrder.count({
+                    where: {
+                        buyerContact: { contains: buyerEmail, mode: 'insensitive' },
+                        createdAt: { gte: new Date(Date.now() - DAY_MS) },
+                    },
+                });
+                if (recent >= MAX_ORDERS_PER_EMAIL_PER_DAY) {
+                    return NextResponse.json(
+                        { success: false, code: 'too_many_orders', error: 'Too many checkouts for this email today. Finish the one you have open, or try again tomorrow.' },
+                        { status: 429 }
+                    );
+                }
+            } catch (countError) {
+                console.error('Premium order email cap check failed:', countError?.message || countError);
+            }
         }
 
         // Price: the full tier price, or the difference from the card's
@@ -145,11 +198,11 @@ export async function POST(request) {
                 // A database failure is not a gateway failure: never blame the
                 // Razorpay keys for it (see the catch below).
                 console.error('Premium order card lookup failed:', dbError?.message || dbError);
-                sendEmailAlert({
+                queueAlert({
                     title: 'Checkout could not read the card',
                     message: `POST /api/premium/order could not load card ${pageId}: ${String(dbError?.message || dbError).slice(0, 200)}. Card upgrades fail until the database answers.`,
                     level: 'critical',
-                }).catch(() => { });
+                });
                 return NextResponse.json(
                     { success: false, retry: true, error: 'Checkout is busy right now. Please try again in a moment. No money moved.' },
                     { status: 503 }
@@ -184,6 +237,9 @@ export async function POST(request) {
                     region,
                     ...(pageId ? { pageId } : {}),
                     ...(fromPlan ? { fromPlan } : {}),
+                    // Lets a row rebuilt from Razorpay (webhook, verify) bind
+                    // the magic link to the recipient. Max 60 chars.
+                    ...(boundTo ? { boundTo } : {}),
                 },
             },
         }).catch((err) => {
@@ -213,6 +269,15 @@ export async function POST(request) {
             });
         } catch (dbError) {
             console.error('PremiumOrder create failed (pending migration?):', dbError?.message || dbError);
+            // Checkout still opens (Razorpay's notes carry tier, card and
+            // recipient, so /verify and the webhook can rebuild the row), but a
+            // missing row also means no recovery email and no poll status.
+            queueAlert({
+                title: 'Order created at Razorpay but not saved',
+                message: `Order ${String(order.id).slice(0, 40)} (${tier}) could not be written to PremiumOrder: ${String(dbError?.message || dbError).slice(0, 200)}. The payment can still be reconciled from the Razorpay notes.`,
+                level: 'warning',
+                key: `order-row-failed:${order.id}`,
+            });
         }
 
         return NextResponse.json({
@@ -235,11 +300,11 @@ export async function POST(request) {
         // waste everyone's evening.
         const fromRazorpay = !!error?.fromRazorpay;
         if (fromRazorpay && (status === 401 || /authentication|unauthori[sz]ed/i.test(String(desc)))) {
-            sendEmailAlert({
+            queueAlert({
                 title: 'Razorpay rejected our API keys',
                 message: `POST /api/premium/order got ${status} from Razorpay: ${String(desc).slice(0, 200)}. Check that RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are a matching live pair.`,
                 level: 'critical',
-            }).catch(() => { });
+            });
             return NextResponse.json(
                 { success: false, error: 'Payment gateway rejected our keys. The owner has been notified — please try again in a bit.' },
                 { status: 502 }

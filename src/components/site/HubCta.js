@@ -1,16 +1,17 @@
-import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import CardPreview from '@/components/card-preview/CardPreview';
 import { PrefillLink } from '@/app/wishes/[slug]/WishCard';
+import TrackedLink from './TrackedLink';
 
 /*
  * Hub chrome shared by /wishes*, /ages* and /anniversary:
  *   - Ribbon   the 2px vermilion line motif (DESIGN.md §1) that draws once under a hub headline
  *   - HubCta   (default) the velvet "turn these words into a surprise" panel
  *
- * Both are server components. The only client piece is PrefillLink, which
- * writes { relationship, source: 'hub' } for the generator before navigating.
+ * Both are server components. The only client pieces are PrefillLink (writes
+ * { relationship, source: 'hub' } for the generator before navigating) and
+ * TrackedLink; both fire `cta_click` with a label.
  */
 
 const RIBBON_CSS = `
@@ -76,17 +77,21 @@ export default function HubCta({
                         <PrefillLink
                             href="/#create"
                             prefill={prefill}
+                            trackEvent="cta_click"
+                            trackLabel="hub_create"
                             className={cn(BTN, 'bg-velvet-ink text-ink hover:bg-white')}
                         >
                             Create a free card
                             <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />
                         </PrefillLink>
-                        <Link
+                        <TrackedLink
                             href="/#pricing"
+                            event="cta_click"
+                            eventData={{ label: 'hub_plans' }}
                             className={cn(BTN, 'border border-velvet-ink/40 text-velvet-ink hover:bg-velvet-ink/10')}
                         >
                             See plans
-                        </Link>
+                        </TrackedLink>
                     </div>
                     <p className="mt-5 text-sm text-velvet-muted">No signup · A WhatsApp-ready link · Upgrade only if you want to</p>
                 </div>

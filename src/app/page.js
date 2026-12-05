@@ -22,7 +22,7 @@ import FinalCta from '@/components/site/FinalCta';
 import StickyCreateBar from '@/components/site/StickyCreateBar';
 import InViewMark from '@/components/site/InViewMark';
 import { cn } from '@/lib/utils';
-import { getSoftwareApplicationSchema, getFAQSchema, getHowToSchema, getVideoObjectSchema, serializeJsonLd } from '@/lib/seo';
+import { getSoftwareApplicationSchema, getFAQSchema, getHowToSchema, serializeJsonLd } from '@/lib/seo';
 import { COUNTS, PLANS, PREMIERE_ENABLED, REFUND_LIVE, REFUND_POLICY, priceOf } from '@/lib/pricing';
 import { WISH_CATEGORIES } from '@/lib/wishesData';
 import styles from './page.module.css';
@@ -78,7 +78,7 @@ const FAQS = [
         answer: [
             `VIP (${P.vip}) makes the card gorgeous: all ${COUNTS.looks} looks, ${COUNTS.songs} songs, all ${COUNTS.maxPhotos} photos kept forever, a keepsake image and no BirthdayGen promos on their card.`,
             PREMIERE_ENABLED
-                ? `Premiere (${P.premiere}) is the midnight surprise: everything in VIP, plus it opens at 12:00 AM on their birthday, plays your voice note, ends with a birthday film and hides a secret gift they scratch to reveal.`
+                ? `Premiere (${P.premiere}) is the midnight surprise: everything in VIP, plus it opens at 12:00 AM on their birthday (in your time zone), plays your voice note, ends with a birthday film and hides a secret gift they scratch to reveal.`
                 : null,
             `The Group card (${P.group}) adds one link the whole gang can sign, with their wishes on a wall inside the card.`,
         ].filter(Boolean).join(' '),
@@ -164,7 +164,6 @@ export default function Home() {
     const softwareSchema = getSoftwareApplicationSchema(baseUrl);
     const faqSchema = getFAQSchema(FAQS);
     const howToSchema = getHowToSchema(baseUrl);
-    const videoSchema = getVideoObjectSchema(baseUrl);
     const wishCount = WISH_CATEGORIES.reduce((n, c) => n + c.wishes.length, 0);
 
     return (
@@ -172,9 +171,6 @@ export default function Home() {
             <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(softwareSchema) }} />
             <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }} />
             <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(howToSchema) }} />
-            {videoSchema && (
-                <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(videoSchema) }} />
-            )}
 
             <SiteNav current="home" />
 
@@ -343,7 +339,7 @@ export default function Home() {
                                             <Tag tone="velvet"><Lock size={11} strokeWidth={2} aria-hidden="true" /> {PLANS.premiere.name}</Tag>
                                             <h3 className="mt-3 font-display text-display-m">Lands at midnight</h3>
                                             <p className="mt-2 text-[15px] leading-relaxed text-velvet-muted">
-                                                It opens at 12:00 AM on their birthday, with a live countdown until then.
+                                                It opens at 12:00 AM on their birthday, in your time zone, with a live countdown until then.
                                             </p>
                                         </div>
                                     </InViewMark>

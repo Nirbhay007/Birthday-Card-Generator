@@ -19,7 +19,10 @@ import { DUR, EASE, MAX_STAGGER, STAGGER, prefersReducedMotion } from '@/lib/mot
  * Owners (isOwner + bgen_edit_token_<id> in localStorage) get a 44px
  * 'Hide wish' on every note: optimistic removal, an Undo toast, and
  * PATCH /api/group-wishes { pageId, wishId, hidden } with x-edit-token.
- * Owners also get 'Copy contributor link' and a WhatsApp invite.
+ * They load the newest wishes first and fetch older ones on demand, and when
+ * one name has signed several times (a spam wave) a 'Hide all from <name>'
+ * button hides them in one request. Owners also get 'Copy contributor link'
+ * and a WhatsApp invite.
  * Wishes are plain text rendered by React (escaped). Listens for
  * 'bgen:group-wish-added' (detail.wish, when present, is shown at once).
  */
@@ -41,6 +44,11 @@ function tiltFor(id) {
     for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
     return (((Math.abs(h) % 41) - 20) / 10).toFixed(1);
 }
+
+// Owners page through wishes newest first; this is one page.
+const OWNER_PAGE = 60;
+// A name with at least this many visible wishes gets a 'Hide all' button.
+const BULK_NAME_MIN = 3;
 
 function byCreated(a, b) {
     return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
@@ -77,6 +85,11 @@ export default function GroupWishes({
     const [copied, setCopied] = useState(false);
     const [origin, setOrigin] = useState('');
     const [token, setToken] = useState('');
+    // Owner view: server totals (the loaded list may be only the newest page)
+    // and the cursor for the next, older page.
+    const [total, setTotal] = useState(null);
+    const [cursor, setCursor] = useState(null);
+    const [loadingMore, setLoadingMore] = useState(false);
 
     const wallRef = useRef(null);
     const nodes = useRef(new Map());
@@ -118,7 +131,8 @@ export default function GroupWishes({
         let alive = true;
         const headers = {};
         if (isOwner && token) headers['x-edit-token'] = token;
-        fetch(`/api/group-wishes?pageId=${encodeURIComponent(pageId)}`, { headers, cache: 'no-store' })
+        const limit = isOwner && token ? `&limit=${OWNER_PAGE}` : '';
+        fetch(`/api/group-wishes?pageId=${encodeURIComponent(pageId)}${limit}`, { headers, cache: 'no-store' })
             .then((r) => r.json())
             .then((data) => {
                 if (!alive) return;
@@ -129,6 +143,8 @@ export default function GroupWishes({
                 const all = Array.isArray(data.wishes) ? data.wishes : [];
                 setWishes(all.filter((w) => !w.hidden).sort(byCreated));
                 setHiddenWishes(all.filter((w) => w.hidden).sort(byCreated));
+                setTotal(typeof data.count === 'number' ? data.count : null);
+                setCursor(data.nextCursor || null);
                 if (data.recipientName) setRecipientName((current) => current || data.recipientName);
                 setFailed(false);
             })
@@ -159,27 +175,31 @@ export default function GroupWishes({
         }
     }, [inView, loading, wishes, canMove]);
 
-    const patchHidden = useCallback(async (wishId, hidden) => {
+    // → the parsed response on success, null on failure. `target` is
+    // { wishId } | { wishIds } | { name }.
+    const patchHidden = useCallback(async (target, hidden) => {
         try {
             const res = await fetch('/api/group-wishes', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json', 'x-edit-token': token },
-                body: JSON.stringify({ pageId, wishId, hidden }),
+                body: JSON.stringify({ pageId, ...target, hidden }),
             });
             const data = await res.json().catch(() => ({}));
-            return res.ok && data?.success !== false;
+            return res.ok && data?.success !== false ? data : null;
         } catch {
-            return false;
+            return null;
         }
     }, [pageId, token]);
 
     const showWish = useCallback(async (wish) => {
         setHiddenWishes((list) => list.filter((w) => w.id !== wish.id));
         setWishes((list) => [...list.filter((w) => w.id !== wish.id), { ...wish, hidden: false }].sort(byCreated));
-        const ok = await patchHidden(wish.id, false);
+        setTotal((n) => (n === null ? n : n + 1));
+        const ok = await patchHidden({ wishId: wish.id }, false);
         if (!ok) {
             setWishes((list) => list.filter((w) => w.id !== wish.id));
             setHiddenWishes((list) => [...list, wish].sort(byCreated));
+            setTotal((n) => (n === null ? n : Math.max(0, n - 1)));
             toast({ title: 'Could not show that wish', description: 'Check your connection and try again.', tone: 'error' });
         }
     }, [patchHidden]);
@@ -187,18 +207,68 @@ export default function GroupWishes({
     const hideWish = useCallback(async (wish) => {
         setWishes((list) => list.filter((w) => w.id !== wish.id));
         setHiddenWishes((list) => [...list.filter((w) => w.id !== wish.id), { ...wish, hidden: true }].sort(byCreated));
+        setTotal((n) => (n === null ? n : Math.max(0, n - 1)));
         toast({
             title: 'Wish hidden',
             description: `${wish.name || 'This'}’s wish is off the card. Only you can see it.`,
             action: { label: 'Undo', onClick: () => showWish({ ...wish, hidden: true }) },
         });
-        const ok = await patchHidden(wish.id, true);
+        const ok = await patchHidden({ wishId: wish.id }, true);
         if (!ok) {
             setHiddenWishes((list) => list.filter((w) => w.id !== wish.id));
             setWishes((list) => [...list.filter((w) => w.id !== wish.id), wish].sort(byCreated));
+            setTotal((n) => (n === null ? n : n + 1));
             toast({ title: 'Could not hide that wish', description: 'It is still on the card. Try again in a moment.', tone: 'error' });
         }
     }, [patchHidden, showWish]);
+
+    // Every wish from one name in one request (a spam wave). The server also
+    // hides the ones not loaded yet, so refetch afterwards to resync counts.
+    const hideAllFrom = useCallback(async (wishName) => {
+        const data = await patchHidden({ name: wishName }, true);
+        if (!data) {
+            toast({ title: 'Could not hide those wishes', description: 'They are still on the card. Try again in a moment.', tone: 'error' });
+            return;
+        }
+        setReload((n) => n + 1);
+        const ids = Array.isArray(data.wishIds) ? data.wishIds : [];
+        toast({
+            title: `${data.updated || 0} wishes hidden`,
+            description: `Everything from ${wishName} is off the card. Only you can see it.`,
+            action: ids.length
+                ? {
+                    label: 'Undo',
+                    onClick: async () => {
+                        const undone = await patchHidden({ wishIds: ids }, false);
+                        if (undone) setReload((n) => n + 1);
+                        else toast({ title: 'Could not undo', description: 'Open Hidden wishes and show them one by one.', tone: 'error' });
+                    },
+                }
+                : undefined,
+        });
+    }, [patchHidden]);
+
+    const loadOlder = useCallback(async () => {
+        if (!cursor || loadingMore) return;
+        setLoadingMore(true);
+        try {
+            const res = await fetch(
+                `/api/group-wishes?pageId=${encodeURIComponent(pageId)}&limit=${OWNER_PAGE}&cursor=${encodeURIComponent(cursor)}`,
+                { headers: { 'x-edit-token': token }, cache: 'no-store' },
+            );
+            const data = await res.json();
+            if (!data?.success) throw new Error('load failed');
+            const older = Array.isArray(data.wishes) ? data.wishes : [];
+            const merge = (list, add) => [...list, ...add.filter((w) => !list.some((x) => x.id === w.id))].sort(byCreated);
+            setWishes((list) => merge(list, older.filter((w) => !w.hidden)));
+            setHiddenWishes((list) => merge(list, older.filter((w) => w.hidden)));
+            setCursor(data.nextCursor || null);
+        } catch {
+            toast({ title: 'Could not load older wishes', description: 'Check your connection and try again.', tone: 'error' });
+        } finally {
+            setLoadingMore(false);
+        }
+    }, [cursor, loadingMore, pageId, token]);
 
     if (!isGroup) return null;
 
@@ -237,7 +307,20 @@ export default function GroupWishes({
         toast({ title: 'Contributor link copied', description: 'Paste it in the group chat. Anyone with it can sign.' });
     };
 
-    const count = wishes.length;
+    // The owner's list can be a partial page, so count from the server total.
+    const count = owner && total !== null ? Math.max(total, wishes.length) : wishes.length;
+    const repeatNames = owner
+        ? Object.entries(
+            wishes.reduce((acc, w) => {
+                const n = String(w.name || '').trim();
+                if (n) acc[n] = (acc[n] || 0) + 1;
+                return acc;
+            }, {}),
+        )
+            .filter(([, n]) => n >= BULK_NAME_MIN)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 3)
+        : [];
     const subline = loading
         ? 'Loading wishes…'
         : count > 0
@@ -267,13 +350,46 @@ export default function GroupWishes({
                 <p className="mt-1.5 text-[15px]" style={MUTED} aria-live="polite">{subline}</p>
             </div>
 
+            {owner && !loading && (cursor || repeatNames.length > 0) ? (
+                <div className="mx-auto mt-6 flex max-w-xl flex-col items-center gap-2 text-center">
+                    {repeatNames.length > 0 ? (
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                            <span className="text-sm" style={MUTED}>Same name, many wishes?</span>
+                            {repeatNames.map(([repeat, n]) => (
+                                <button
+                                    key={repeat}
+                                    type="button"
+                                    onClick={() => hideAllFrom(repeat)}
+                                    className="press inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                                    style={{ border: 'var(--card-border, 1px solid rgba(0,0,0,0.14))' }}
+                                >
+                                    <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
+                                    Hide all from {repeat}{cursor ? '' : ` (${n})`}
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+                    {cursor ? (
+                        <button
+                            type="button"
+                            onClick={loadOlder}
+                            disabled={loadingMore}
+                            className="press inline-flex min-h-[44px] items-center rounded-full px-5 text-sm font-semibold disabled:opacity-60"
+                            style={{ border: 'var(--card-border, 1px solid rgba(0,0,0,0.14))' }}
+                        >
+                            {loadingMore ? 'Loading…' : 'Load older wishes'}
+                        </button>
+                    ) : null}
+                </div>
+            ) : null}
+
             {loading ? (
                 <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2" aria-hidden="true">
                     {[0, 1, 2].map((i) => (
                         <div key={i} className="h-36 rounded-[18px] opacity-60" style={{ ...NOTE_STYLE, rotate: `${[-1.5, 1.2, -0.6][i]}deg` }} />
                     ))}
                 </div>
-            ) : failed && count === 0 ? (
+            ) : failed && wishes.length === 0 ? (
                 <div className="mt-8 rounded-[18px] px-5 py-8 text-center" style={NOTE_STYLE}>
                     <p className="text-[15px] font-semibold">We could not load the wishes just now.</p>
                     <button
@@ -285,7 +401,7 @@ export default function GroupWishes({
                         Try again
                     </button>
                 </div>
-            ) : count > 0 ? (
+            ) : wishes.length > 0 ? (
                 <ul className="mt-8 columns-1 gap-4 sm:columns-2 [&>li]:mb-5">
                     {wishes.map((wish) => (
                         <li

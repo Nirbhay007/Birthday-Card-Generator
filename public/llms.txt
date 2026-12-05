@@ -23,7 +23,7 @@ BirthdayGen generates a unique URL (`/b/[id]`) that opens as a birthday experien
 |---|---|---|---|
 | Free | ₹0 | $0 | Gift reveal, real candles, confetti and hearts; 2 looks; the classic song; 3 photos on the card; WhatsApp-ready link; no signup |
 | VIP | ₹49 | $1.99 | All 10 looks, 12 songs, all 12 photos kept forever, a keepsake image, change the look and song any time, no BirthdayGen promos on their card |
-| Premiere | ₹99 | $3.99 | Everything in VIP, plus: opens at exactly 12:00 AM on their birthday with a live countdown, your voice note (up to 60 seconds), a birthday film from your photos and words, a secret gift they scratch to reveal, an open receipt, scheduled delivery |
+| Premiere | ₹99 | $3.99 | Everything in VIP, plus: opens at exactly 12:00 AM on their birthday (in the time zone of the phone that set it up) with a live countdown, your voice note (up to 60 seconds), a birthday film from your photos and words, a secret gift they scratch to reveal, an open receipt, scheduled delivery |
 | Group card | ₹149 | $4.99 | Everything in Premiere, plus: a contributor link the whole group can sign, a wishes wall inside the card, hide any wish |
 | Love Letter Universe | ₹99 | $3.99 | A separate product for partners and anniversaries: a cinematic love letter at its own link, with up to 6 reasons, 3 promises, a photo album, a film and a keepsake |
 

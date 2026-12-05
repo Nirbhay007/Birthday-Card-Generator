@@ -6,12 +6,12 @@ import {
     resolveTrackId,
     getTrackName,
     getTrackSrc,
-    schedulePolyphonicMelody,
     BIRTHDAY_OPENED_EVENT,
 } from '@/lib/music';
 
 export const AUDIO_PRIME_EVENT = 'bgen:audio_prime';
 export const AUDIO_DUCK_EVENT = 'bgen:audio_duck';
+export const AUDIO_STATE_EVENT = 'bgen:audio_state';
 
 const DUCK_VOLUME = 0.15;
 const FADE_MS = 300;
@@ -31,6 +31,18 @@ function canSetVolume(a) {
 }
 
 /**
+ * Tells the rest of the page whether the card has a music player and whether
+ * it is playing (the film's mute button mirrors it). The latest state is also
+ * kept on window.__bgenAudio, so a surface that opens later can read it.
+ */
+function publishAudioState(state) {
+    try {
+        window.__bgenAudio = state;
+        window.dispatchEvent(new CustomEvent(AUDIO_STATE_EVENT, { detail: state }));
+    } catch { }
+}
+
+/**
  * Background music for the card (and /premium).
  *
  * - <audio preload="none">: nothing downloads until the gift is pressed
@@ -42,6 +54,15 @@ function canSetVolume(a) {
  * - 'bgen:audio_duck' {on} fades to 15% over 300ms (ref-counted: voice note,
  *   film and mic can overlap), then restores. Where volume is read-only
  *   (iOS) it pauses and resumes instead.
+ * - 'bgen:audio_state' {present, playing} is broadcast on every change (and
+ *   kept on window.__bgenAudio); the film's mute button follows it and drives
+ *   the player with 'bgen:audio_toggle'.
+ * - The song pauses when the page goes to the background (the recipient
+ *   switches to WhatsApp) and resumes when it comes back, only if it was
+ *   playing; if the browser refuses play() without a gesture, the next tap
+ *   anywhere resumes it.
+ * - The Web Audio synth (lib/synth.js) is imported only for a track with no
+ *   MP3, never for the catalogue tracks.
  * - Keeps 'bgen:audio_toggle', 'bgen:preview_started/stopped',
  *   'bgen:vip_activated' and the data-audio-toggle attribute.
  */
@@ -64,6 +85,7 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
     const duckCount = useRef(0);
     const fadeRaf = useRef(0);
     const pausedByDuck = useRef(false);
+    const pausedByHidden = useRef(false);
     const volumeOk = useRef(null);
 
     useEffect(() => {
@@ -92,26 +114,37 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
         }
     }, []);
 
-    /** Resolves true once the AudioContext is actually running. */
+    /**
+     * Resolves true once the AudioContext is actually running. The context is
+     * created and resumed synchronously (inside the tap, as iOS requires);
+     * only the synth code itself is awaited.
+     */
     const startSynthLoop = useCallback(() => {
-        if (ctxRef.current) return Promise.resolve(true);
+        const existing = ctxRef.current;
+        if (existing) {
+            const resumed = existing.state === 'running' ? Promise.resolve() : (existing.resume?.() || Promise.resolve());
+            return Promise.resolve(resumed).then(() => existing.state === 'running').catch(() => false);
+        }
         try {
             const Ctx = window.AudioContext || window.webkitAudioContext;
             if (!Ctx) return Promise.resolve(false);
             const ctx = new Ctx();
             ctxRef.current = ctx;
-            const loop = () => {
-                if (!wantSound.current || ctxRef.current !== ctx) return;
-                cancelLoopRef.current = schedulePolyphonicMelody(ctx, trackRef.current, () => {
-                    if (wantSound.current && ctxRef.current === ctx) loop();
-                });
-            };
             const resumed = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
-            return resumed.then(() => {
+            return Promise.all([resumed, import('@/lib/synth')]).then(([, synth]) => {
                 if (ctxRef.current !== ctx) return false;
+                const loop = () => {
+                    if (!wantSound.current || ctxRef.current !== ctx) return;
+                    cancelLoopRef.current = synth.schedulePolyphonicMelody(ctx, trackRef.current, () => {
+                        if (wantSound.current && ctxRef.current === ctx) loop();
+                    });
+                };
                 loop();
                 return ctx.state === 'running';
-            }).catch(() => false);
+            }).catch(() => {
+                if (ctxRef.current === ctx) stopSynth();
+                return false;
+            });
         } catch {
             stopSynth();
             return Promise.resolve(false);
@@ -175,8 +208,13 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
     // Pressing the gift starts the download; the tap itself starts playback.
     useEffect(() => {
         const onPrime = () => {
+            if (!wantSound.current) return;
+            if (isSynth) {
+                import('@/lib/synth').catch(() => { });
+                return;
+            }
             const a = audioRef.current;
-            if (!a || !wantSound.current || a.preload === 'auto') return;
+            if (!a || a.preload === 'auto') return;
             a.preload = 'auto';
             try { a.load(); } catch { }
         };
@@ -190,7 +228,7 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
             window.removeEventListener(AUDIO_PRIME_EVENT, onPrime);
             window.removeEventListener(BIRTHDAY_OPENED_EVENT, onOpened);
         };
-    }, [startPlayback]);
+    }, [startPlayback, isSynth]);
 
     // If the open gesture could not start audio (strict WebViews), the next
     // tap anywhere does. Only armed after the card has been opened, so no
@@ -215,10 +253,15 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
             const now = duckCount.current;
             if ((before > 0) === (now > 0)) return;
             setDucked(now > 0);
+            // A duck that lifts while the page is in the background (the mic
+            // stops when the page hides) must not restart the song there: it
+            // resumes with the page instead.
+            const inBackground = now === 0 && (pausedByHidden.current || document.visibilityState === 'hidden');
             if (isSynth) {
                 const ctx = ctxRef.current;
                 if (!ctx) return;
                 if (now > 0) ctx.suspend?.().catch(() => { });
+                else if (inBackground) pausedByHidden.current = pausedByHidden.current || (wantSound.current && playingRef.current);
                 else if (wantSound.current) ctx.resume?.().catch(() => { });
                 return;
             }
@@ -236,12 +279,75 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
                 }
             } else if (pausedByDuck.current) {
                 pausedByDuck.current = false;
-                if (wantSound.current) a.play().catch(() => { });
+                if (inBackground) pausedByHidden.current = wantSound.current;
+                else if (wantSound.current) a.play().catch(() => { });
             }
         };
         window.addEventListener(AUDIO_DUCK_EVENT, onDuck);
         return () => window.removeEventListener(AUDIO_DUCK_EVENT, onDuck);
     }, [isSynth, applyVolume]);
+
+    // The page going to the background (the recipient switches to WhatsApp)
+    // silences the song; coming back resumes it only if it was playing. If the
+    // browser refuses play() without a gesture, `playing` drops to false, which
+    // arms the next-tap unlock above.
+    useEffect(() => {
+        const pauseForHidden = () => {
+            if (pausedByHidden.current || !wantSound.current || !playingRef.current) return;
+            pausedByHidden.current = true;
+            if (isSynth) ctxRef.current?.suspend?.().catch(() => { });
+            else audioRef.current?.pause();
+        };
+        const resumeFromHidden = () => {
+            if (!pausedByHidden.current) return;
+            pausedByHidden.current = false;
+            if (!wantSound.current) return;
+            if (isSynth) {
+                const ctx = ctxRef.current;
+                // Still ducked (the mic): the duck lifting resumes it.
+                if (!ctx || duckCount.current > 0) return;
+                Promise.resolve(ctx.resume?.())
+                    .then(() => { if (ctx.state !== 'running') setPlaying(false); })
+                    .catch(() => setPlaying(false));
+                return;
+            }
+            const a = audioRef.current;
+            if (!a) return;
+            if (duckCount.current > 0) {
+                if (volumeOk.current === null) volumeOk.current = canSetVolume(a);
+                if (!volumeOk.current) {
+                    // Paused-as-a-duck here: the duck lifting plays it.
+                    pausedByDuck.current = true;
+                    return;
+                }
+            }
+            const p = a.play();
+            if (p && typeof p.catch === 'function') p.catch(() => setPlaying(false));
+        };
+        const onVisibility = () => {
+            if (document.visibilityState === 'hidden') pauseForHidden();
+            else resumeFromHidden();
+        };
+        const onPageShow = (e) => {
+            if (e.persisted) resumeFromHidden();
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        window.addEventListener('pagehide', pauseForHidden);
+        window.addEventListener('pageshow', onPageShow);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibility);
+            window.removeEventListener('pagehide', pauseForHidden);
+            window.removeEventListener('pageshow', onPageShow);
+        };
+    }, [isSynth]);
+
+    // Tell the film (and anything else) whether there is music and whether it plays.
+    useEffect(() => {
+        const present = activeTrack !== 'off';
+        publishAudioState({ present, playing: present && playing });
+    }, [activeTrack, playing]);
+
+    useEffect(() => () => publishAudioState({ present: false, playing: false }), []);
 
     useEffect(() => {
         const onPreviewStarted = () => {

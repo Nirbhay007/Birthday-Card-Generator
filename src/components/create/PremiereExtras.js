@@ -5,7 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronDown, Gift, Mic, MoonStar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DUR, EASE, haptic } from '@/lib/motion';
-import { COUNTS, PREMIERE_ENABLED } from '@/lib/pricing';
+import { COUNTS, PREMIERE_ENABLED, isFutureBirthday } from '@/lib/pricing';
 import { setPlanIntent } from '@/lib/prefill';
 import VoiceRecorder from '@/components/ui/VoiceRecorder';
 import { Price } from '@/components/ui/Price';
@@ -18,11 +18,9 @@ export function parseLocalDate(value) {
     return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** The midnight that opens the card is still ahead of us. */
-export function isFutureBirthday(value, now = new Date()) {
-    const d = parseLocalDate(value);
-    return !!d && d.getTime() > now.getTime();
-}
+// The midnight that opens the card is still ahead of us. One definition for
+// the create flow and the paywall (pricing.js), re-exported for older imports.
+export { isFutureBirthday };
 
 export function formatBirthday(value) {
     const d = parseLocalDate(value);
@@ -147,7 +145,7 @@ export default function PremiereExtras({
                                         className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-line-strong bg-paper px-4 text-left"
                                     >
                                         <span className="text-[15px] text-ink">
-                                            Open at 12:00 AM on <span className="whitespace-nowrap">{formatBirthday(birthdayDate)}</span>
+                                            Open at 12:00 AM, your time, on <span className="whitespace-nowrap">{formatBirthday(birthdayDate)}</span>
                                         </span>
                                         <span
                                             aria-hidden="true"

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
-import { Crown, Eye, Copy, Check, X, Flame } from 'lucide-react';
+import { Crown } from 'lucide-react';
 import CelebrationBackground from '@/components/CelebrationBackground';
 import CandleBlower from '@/components/CandleBlower';
 import AudioPlayer from '@/components/AudioPlayer';
@@ -11,16 +11,16 @@ import GiftGate from '@/components/card/GiftGate';
 import RevealCountdown from '@/components/card/RevealCountdown';
 import HeartsBurst from '@/components/card/HeartsBurst';
 import ReplyCard, { trackOnce } from '@/components/card/ReplyCard';
-import OwnerDock, { DOCK_HEIGHT, openUpgrade, recommendFor } from '@/components/card/OwnerDock';
-import OpenReceipt from '@/components/card/OpenReceipt';
-import { Price } from '@/components/ui/Price';
-import { toast } from '@/components/ui/toast';
+import { useBackToClose } from '@/hooks/useBackToClose';
 import { trackShare } from '@/lib/shareTracking';
 import { track } from '@/lib/track';
 import { getEntitlements } from '@/lib/entitlements';
-import { PLAN_RANK, PLAN_TO_TIER, PLANS } from '@/lib/pricing';
+import { PLAN_RANK } from '@/lib/pricing';
 
 // Heavy or conditional pieces load on demand (client-only page section).
+// Everything owner-only (the dock, the creator notice, the upgrade nudge, and
+// with them Price, the pricing copy and the plan recommender) is one lazy
+// chunk behind ownerView: a recipient never downloads it.
 const Ambience = dynamic(() => import('@/components/ambience/Ambience'), { ssr: false });
 const PhotoGallery = dynamic(() => import('@/components/PhotoGallery'), { ssr: false });
 const VoiceNotePlayer = dynamic(() => import('@/components/card/VoiceNotePlayer'), { ssr: false });
@@ -32,6 +32,13 @@ const DeliveryScheduler = dynamic(() => import('@/components/DeliveryScheduler')
 const PostCreationModal = dynamic(() => import('@/components/PostCreationModal'), { ssr: false });
 const VipCustomizerModal = dynamic(() => import('@/components/VipCustomizerModal'), { ssr: false });
 const PremiereSettingsSheet = dynamic(() => import('@/components/card/PremiereSettingsSheet'), { ssr: false });
+const OwnerDock = dynamic(() => import('@/components/card/OwnerDock'), { ssr: false });
+const CreatorNotice = dynamic(() => import('@/components/card/OwnerDock').then((m) => m.CreatorNotice), { ssr: false });
+const ProofBanner = dynamic(() => import('@/components/card/OwnerDock').then((m) => m.ProofBanner), { ssr: false });
+
+// OwnerDock's DOCK_HEIGHT, kept here so the page reserves the dock's room
+// before its chunk arrives (keep the two in step).
+const DOCK_HEIGHT = 84;
 
 const KEEPSAKE_PALETTE = {
     royal: 'gold',
@@ -120,6 +127,16 @@ function readOwnerHint(pageId, q) {
     }
 }
 
+/** What the post-create sheet needs from the URL, read once at mount. */
+function modalQueryOf(q) {
+    const warning = Number.parseInt(q.get('uploadWarning') || '0', 10);
+    return {
+        uploadWarning: Number.isFinite(warning) && warning > 0 ? warning : 0,
+        resume: q.get('resume') || '',
+        rt: q.get('rt') || '',
+    };
+}
+
 function readFlags(pageId, preview, search) {
     const q = query(search);
     const ownerKey = readOwnerKey(pageId);
@@ -138,6 +155,8 @@ function readFlags(pageId, preview, search) {
         ownerHint: !ownerKey && readOwnerHint(pageId, q),
         created: isCreatedParam(q),
         resume: isResumeParam(q),
+        // Passed to PostCreationModal as `query`; the address bar is cleaned at mount.
+        modalQuery: modalQueryOf(q),
         vipQuery: q.has('vip'),
         freshQuery: q.has('fresh'),
         customize: q.has('customize'),
@@ -148,9 +167,11 @@ function readFlags(pageId, preview, search) {
 
 // One-shot flags, consumed into `flags` on the first render. They are
 // dropped from the address bar after mount so a copied or shared link never
-// carries them. (created / uploadWarning / resume / rt stay: the post-create
-// sheet reads them and removes them itself when it closes.)
-const ONE_SHOT_PARAMS = ['vip', 'fresh', 'customize', 'schedule', 'edit', 'owner'];
+// carries them, and so Back never lands on a URL that reopens the sheet.
+// created / new / manage / uploadWarning / resume / rt (the post-create
+// sheet's inputs, handed to it as `query`) are dropped for everyone: a
+// recipient who got the creator's address-bar link must not pass them on.
+const ONE_SHOT_PARAMS = ['vip', 'fresh', 'customize', 'schedule', 'edit', 'owner', 'created', 'new', 'manage', 'uploadWarning', 'resume', 'rt'];
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 
@@ -354,7 +375,10 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const blowTrackedRef = useRef(false);
     const candlePostedRef = useRef(false);
     const viewPostedRef = useRef(false);
-    const proofShownRef = useRef(false);
+    const loveInFlightRef = useRef(false);
+    const lovedRef = useRef(false);
+    const vipOpenRef = useRef(initialModal);
+    const sheetTrackedRef = useRef(false);
     const voiceRef = useRef(null);
     const voiceTimer = useRef(0);
     const customizeFlagRef = useRef(flags.customize);
@@ -367,7 +391,9 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         entRef.current = ent;
     });
 
-    // Drop the one-shot flags from the address bar (they are in `flags`).
+    // Drop the one-shot flags from the address bar (they are in `flags`). Runs
+    // before the sheet's useBackToClose below, so the entry it pushes copies
+    // the clean URL. replaceState(null) keeps Next's own history state.
     useEffect(() => {
         try {
             const url = new URL(window.location.href);
@@ -529,22 +555,25 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         return () => { alive = false; };
     }, [pageId, flags, page, photos]);
 
-    // A friendly nudge after an upgrade return (?vip=1).
+    // A friendly nudge after an upgrade return (?vip=1). The toast and the
+    // plan's display name are fetched only for this owner moment, so the
+    // recipient's page carries neither.
     const vipToastRef = useRef(false);
     useEffect(() => {
         if (!flags.vipQuery || !paid || !ownerView || vipToastRef.current) return;
         vipToastRef.current = true;
-        const name = PLANS?.[plan]?.name || 'VIP';
-        toast({
-            title: `${name} is on`,
-            description: ent.customize ? 'Same link, now upgraded. Tap Customize to change the look or song.' : 'Same link, now upgraded.',
-            tone: 'success',
-        });
+        const description = ent.customize ? 'Same link, now upgraded. Tap Customize to change the look or song.' : 'Same link, now upgraded.';
+        Promise.all([import('@/components/ui/toast'), import('@/lib/pricing')])
+            .then(([{ toast }, { PLANS }]) => {
+                toast({ title: `${PLANS?.[plan]?.name || 'VIP'} is on`, description, tone: 'success' });
+            })
+            .catch(() => { });
     }, [flags.vipQuery, paid, ownerView, plan, ent.customize]);
 
     // ── Owner surfaces: upgrade sheet, customizer, Premiere settings.
     const openVipModal = useCallback((detail = {}) => {
         track('upgrade_cta_click', { path: `/b/[id]${detail.plan ? `#${detail.plan}` : ''}` });
+        vipOpenRef.current = true;
         setVipModalMounted(true);
         setVipModal({ open: true, entry: 'upgrade', plan: detail.plan || null });
     }, []);
@@ -574,25 +603,13 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
             if (e?.cancelable && e?.detail?.source === 'post_create') return;
             openVipModal({ plan: 'vip', source: 'customize' });
         };
-        const onPopState = () => {
-            const q = query();
-            const createdHere = (q.has('created') || q.has('new') || q.has('manage')) && flags.ownerKey;
-            if (createdHere || (q.get('resume') && q.get('rt'))) {
-                setVipModalMounted(true);
-                setVipModal((m) => ({ ...m, open: true }));
-            } else {
-                setVipModal((m) => ({ ...m, open: false }));
-            }
-        };
         window.addEventListener('vip:open', onOpenVip);
         window.addEventListener('vip:customize', onCustomize);
-        window.addEventListener('popstate', onPopState);
         return () => {
             window.removeEventListener('vip:open', onOpenVip);
             window.removeEventListener('vip:customize', onCustomize);
-            window.removeEventListener('popstate', onPopState);
         };
-    }, [openVipModal, openCustomizer, flags.ownerKey]);
+    }, [openVipModal, openCustomizer]);
 
     // ?customize=1 opens the customizer for paid owners (once the plan is known).
     useEffect(() => {
@@ -607,17 +624,34 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         return () => window.cancelAnimationFrame(raf);
     }, [ownerView, ent.customize, openCustomizer]);
 
-    const handleCloseVipModal = () => {
+    // Closing is one path whoever asked for it: the sheet's own controls
+    // (X, Escape, swipe, 'Continue with free card'), an upgrade, or Back (via
+    // useBackToClose). `via` is what the funnel records as sheet_close.
+    const closeVipModal = useCallback((via) => {
+        if (!vipOpenRef.current) return;
+        vipOpenRef.current = false;
         setVipModal((m) => ({ ...m, open: false }));
-        try {
-            const q = query();
-            if (q.has('created') || q.has('new') || q.has('manage') || q.has('resume') || q.has('rt') || q.has('uploadWarning')) {
-                ['created', 'new', 'manage', 'resume', 'rt', 'uploadWarning'].forEach((key) => q.delete(key));
-                const search = q.toString();
-                window.history.pushState({}, '', `/b/${pageId}${search ? `?${search}` : ''}`);
-            }
-        } catch { }
-    };
+        track('sheet_close', { label: via, cardId: pageId });
+    }, [pageId]);
+
+    const handleCloseVipModal = (result) => closeVipModal(result?.upgraded ? 'upgraded' : 'close');
+
+    // The post-create sheet is the page's front layer: Back closes it (and the
+    // address bar is already clean, so Back can never reopen it or loop).
+    const sheetShown = vipModal.open && vipModalMounted && (ownerView || initialModal);
+    useBackToClose(sheetShown, () => closeVipModal('back'), 'post-create');
+    useBackToClose(ownerView && customizerMounted && customizerOpen, () => setCustomizerOpen(false), 'customizer');
+    useBackToClose(ownerView && premiereMounted && premiereOpen, () => setPremiereOpen(false), 'premiere-settings');
+
+    useEffect(() => {
+        if (!sheetShown) {
+            sheetTrackedRef.current = false;
+            return;
+        }
+        if (sheetTrackedRef.current) return;
+        sheetTrackedRef.current = true;
+        track('sheet_open', { label: vipModal.entry, cardId: pageId });
+    }, [sheetShown, vipModal.entry, pageId]);
 
     const handleCopyLink = async () => {
         try {
@@ -790,8 +824,10 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const handleCandleBlown = () => {
         setCandleDone(true);
         // Never while sealed: the open receipt must not say 'Candles blown'
-        // for a card the recipient has not seen yet.
-        const counted = recipientView && !flags.created && !activePage.sealed && !checkIsOwner(pageId);
+        // for a card the recipient has not seen yet. A recipient who opened
+        // the creator's copied ?created=1 link counts like any other (the
+        // owner is told apart by evidence on their device, never by the URL).
+        const counted = recipientView && !activePage.sealed && !checkIsOwner(pageId);
         if (counted && !candlePostedRef.current) {
             candlePostedRef.current = true;
             try {
@@ -810,16 +846,19 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
 
     // ── Love: every tap animates; only the first tap per browser counts
     // (bgen-loved-<id> in both storages; the server's cookie backs it up).
+    // The mark is written once the server has the love, so a failed request
+    // (a dropped connection) does not lose it: the next tap tries again.
     const sendLove = () => {
         if (!recipientView || checkIsOwner(pageId)) return;
+        if (loveInFlightRef.current || lovedRef.current) return;
+        const key = `bgen-loved-${pageId}`;
         try {
-            const key = `bgen-loved-${pageId}`;
-            if (sessionStorage.getItem(key) || localStorage.getItem(key)) return;
-            sessionStorage.setItem(key, '1');
-            localStorage.setItem(key, '1');
-        } catch {
-            return;
-        }
+            if (sessionStorage.getItem(key) || localStorage.getItem(key)) {
+                lovedRef.current = true;
+                return;
+            }
+        } catch { }
+        loveInFlightRef.current = true;
         fetch(`/api/birthday/${pageId}/react`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -827,30 +866,36 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         })
             .then((r) => r.json())
             // Only a counted love carries the new total. A duplicate (this
-            // browser was already counted) or a failure leaves the number
-            // as it is rather than showing a +1 that never happened.
-            .then((d) => { if (d?.success && typeof d.loves === 'number') setHeartCount(d.loves); })
-            .catch(() => { });
+            // browser was already counted) leaves the number as it is rather
+            // than showing a +1 that never happened.
+            .then((d) => {
+                if (!d?.success) return;
+                lovedRef.current = true;
+                try {
+                    sessionStorage.setItem(key, '1');
+                    localStorage.setItem(key, '1');
+                } catch { }
+                if (typeof d.loves === 'number') setHeartCount(d.loves);
+            })
+            .catch(() => { })
+            .finally(() => { loveInFlightRef.current = false; });
     };
 
-    // ── Proof moment (owner only): real love from the recipient.
+    // ── Proof moment (owner only): real love from the recipient. Free and VIP
+    // cards get a nudge; which plan it names (and its price) is decided inside
+    // the lazy ProofBanner, so recipients never load the recommender.
     const candleProof = ownerData?.owner?.candleBlownAt || null;
-    const proofPlan = plan === 'free' ? recommendFor(activePage, 'free') || 'vip' : plan === 'vip' ? 'premiere' : null;
-    const showProofBanner = ownerView && !!proofPlan && heartCount > 0 && !proofDismissed && stage === 'open';
+    const showProofBanner = ownerView && (plan === 'free' || plan === 'vip') && heartCount > 0 && !proofDismissed && stage === 'open';
 
-    useEffect(() => {
-        if (!showProofBanner || proofShownRef.current) return;
-        proofShownRef.current = true;
-        // Once per session; keeps the real /b/<id> path (the tests assert it).
-        trackOnce('proof_upsell_shown');
-    }, [showProofBanner]);
+    // Once per session; keeps the real /b/<id> path (the tests assert it).
+    const onProofShown = useCallback(() => trackOnce('proof_upsell_shown'), []);
 
     const dismissProof = () => {
         setProofDismissed(true);
         try { localStorage.setItem(`bgen-proof-dismissed-${pageId}`, '1'); } catch { }
     };
 
-    const openProofUpsell = () => {
+    const openProofUpsell = (proofPlan) => {
         track('proof_upsell_click', { path: '/b/[id]' });
         openVipModal({ plan: proofPlan, source: 'proof' });
     };
@@ -906,7 +951,6 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const hasTopBand = previewMode || (ownerView && showCreatorNotice) || ownerHint;
     const firstPhoto = photoUrl(activePhotos[0]) || null;
     const secretText = activePage.secretGift;
-    const planName = PLANS?.[plan]?.name || 'VIP';
 
     // The visitor is usually the birthday person sending love back to the
     // sender; on a group card it is just as often someone who signed it.
@@ -946,52 +990,19 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     ) : null}
 
                     {ownerView && showCreatorNotice ? (
-                        <section role="region" aria-label="Creator view notice" className="bgc-solid rounded-[20px] px-4 py-3.5 shadow-lift">
-                            <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0 flex-1">
-                                    <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold">
-                                        {paid ? (
-                                            <Crown size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
-                                        ) : (
-                                            <Eye size={16} strokeWidth={1.75} className="bgc-ink" aria-hidden="true" />
-                                        )}
-                                        <span>{paid ? `${planName} Creator Mode` : 'Creator Mode'}</span>
-                                    </p>
-                                    <p className="bgc-muted m-0 mt-0.5 text-sm">Only you see this. {name} gets a clean surprise.</p>
-                                    <div className="mt-2.5">
-                                        <OpenReceipt
-                                            openReceipt={!!ent.openReceipt}
-                                            group={!!ent.groupWall || !!activePage.isGroup}
-                                            owner={ownerData?.owner || null}
-                                            viewCount={activePage.viewCount || 0}
-                                            loading={ownerLoading}
-                                        />
-                                    </div>
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowCreatorNotice(false)}
-                                    className="bgc-focus bgc-muted -mr-2 -mt-1.5 grid h-11 w-11 shrink-0 place-items-center rounded-full"
-                                    aria-label="Dismiss creator view notice"
-                                >
-                                    <X size={18} strokeWidth={1.75} aria-hidden="true" />
-                                </button>
-                            </div>
-                            <div className="mt-3 grid grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap">
-                                <button type="button" onClick={handleCopyLink} className="bgc-btn bgc-btn-accent h-11 min-w-0 max-w-full px-4 text-sm">
-                                    {copiedNotice ? <Check size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" /> : <Copy size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />}
-                                    <span className="min-w-0 truncate">{copiedNotice ? 'Link Copied!' : `Copy Link for ${name}`}</span>
-                                </button>
-                                {plan === 'free' ? (
-                                    // Outline, not a gold fill: the dock carries the one
-                                    // filled upgrade button on screen.
-                                    <button type="button" onClick={() => openUpgrade('vip', 'notice')} className="bgc-btn bgc-btn-ghost h-11 px-4 text-sm" style={{ borderColor: '#C8962B' }}>
-                                        <Crown size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
-                                        <span>Upgrade to VIP · <Price tier="card_vip" /></span>
-                                    </button>
-                                ) : null}
-                            </div>
-                        </section>
+                        <CreatorNotice
+                            name={name}
+                            plan={plan}
+                            paid={paid}
+                            openReceipt={!!ent.openReceipt}
+                            group={!!ent.groupWall || !!activePage.isGroup}
+                            owner={ownerData?.owner || null}
+                            viewCount={activePage.viewCount || 0}
+                            loading={ownerLoading}
+                            copied={copiedNotice}
+                            onCopy={handleCopyLink}
+                            onDismiss={() => setShowCreatorNotice(false)}
+                        />
                     ) : null}
                 </div>
             ) : null}
@@ -1102,41 +1113,16 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     </div>
 
                     {showProofBanner ? (
-                        <section
-                            aria-label={plan === 'free' ? 'VIP upgrade suggestion' : 'Premiere upgrade suggestion'}
-                            className="bgc-solid relative mx-auto mt-10 w-full max-w-xl rounded-3xl p-5 text-left shadow-lift"
-                            style={{ borderColor: 'rgba(242, 193, 78, 0.6)' }}
-                        >
-                            <button
-                                type="button"
-                                onClick={dismissProof}
-                                aria-label="Dismiss upgrade suggestion"
-                                className="bgc-focus bgc-muted absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-full"
-                            >
-                                <X size={18} strokeWidth={1.75} aria-hidden="true" />
-                            </button>
-                            <p className="m-0 pr-10 text-base font-semibold leading-snug">
-                                {heartCount} {heartCount === 1 ? 'person has' : 'people have'} sent love to {name}&apos;s card
-                            </p>
-                            {candleProof ? (
-                                <p className="m-0 mt-1.5 flex items-center gap-1.5 text-sm font-semibold">
-                                    <Flame size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
-                                    {name} blew out the candles
-                                </p>
-                            ) : null}
-                            <p className="bgc-muted m-0 mt-2 text-[15px] leading-relaxed">
-                                {proofPlan === 'premiere'
-                                    ? 'That is the moment worth keeping. Premiere adds your voice, a birthday film and a midnight reveal, on this same link.'
-                                    : 'That is the moment worth keeping. VIP adds every look and song, all photos and a keepsake they can save.'}
-                            </p>
-                            <button type="button" onClick={openProofUpsell} className="bgc-btn bgc-btn-gold mt-4 h-12 px-5 text-[15px]">
-                                <Crown size={18} strokeWidth={1.75} aria-hidden="true" />
-                                <span>
-                                    Make it unforgettable · {plan === 'free' ? '' : '+'}
-                                    <Price tier={PLAN_TO_TIER[proofPlan]} upgradeFrom={plan === 'free' ? undefined : plan} />
-                                </span>
-                            </button>
-                        </section>
+                        <ProofBanner
+                            plan={plan}
+                            page={activePage}
+                            name={name}
+                            heartCount={heartCount}
+                            candleProof={candleProof}
+                            onDismiss={dismissProof}
+                            onOpen={openProofUpsell}
+                            onShown={onProofShown}
+                        />
                     ) : null}
 
                     {ownerView ? (
@@ -1196,6 +1182,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     entry={vipModal.entry}
                     initialPlan={vipModal.plan}
                     card={modalCard}
+                    query={flags.modalQuery}
                 />
             ) : null}
         </div>

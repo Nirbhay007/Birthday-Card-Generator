@@ -6,6 +6,11 @@ const IMMUTABLE_CACHE = 'public, immutable, no-transform, max-age=31536000, s-ma
 // stored image. Cache that hop briefly so the framed image takes over once
 // it has been pre-rendered.
 const SHORT_CACHE = 'public, no-transform, max-age=300, s-maxage=3600';
+// The generic default.png is a stand-in for an image that is still being
+// pre-rendered (src/lib/og-warm.js), so it must never be cached for long:
+// a crawler that pins it keeps showing the generic card after the real one
+// exists. Not `immutable`; the worker also caps its edge copy at this s-maxage.
+const DEFAULT_FALLBACK_CACHE = 'public, no-transform, max-age=60, s-maxage=60';
 
 // Upper bound on the R2 existence probe. If storage is slow or unreachable we
 // would rather render the image (correct, just slower) than stall the crawler.
@@ -71,7 +76,7 @@ export async function GET(request) {
             // Booting Satori / resvg WASM on Cloudflare Workers Free exceeds the 10ms CPU limit.
             const defaultOgUrl = ogPublicUrl('og/v1/default.png');
             if (defaultOgUrl) {
-                return redirect(defaultOgUrl, IMMUTABLE_CACHE);
+                return redirect(defaultOgUrl, DEFAULT_FALLBACK_CACHE);
             }
         }
 

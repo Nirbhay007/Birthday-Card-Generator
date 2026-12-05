@@ -2,6 +2,7 @@
 
 import { ArrowRight } from 'lucide-react';
 import Button from '@/components/ui/Button';
+import { Price } from '@/components/ui/Price';
 import { usePrice } from '@/hooks/usePrice';
 import { formatMoney } from '@/lib/pricing';
 import { track } from '@/lib/track';
@@ -14,12 +15,16 @@ const LABELS = {
     group: 'Start a group card',
 };
 
+// The tier each paid CTA sells, so its label can carry the honest price.
+const TIERS = { vip: 'card_vip', premiere: 'card_premiere', group: 'group_card' };
+
 /**
  * PlanCta({ plan, size, className }): the pricing-room CTAs.
  * Every plan starts the same way: make the card first (#create), unlock
  * after. Paid plans record the plan intent through writePrefill; the free
  * CTA clears any earlier intent. A real link to #create, so it works before
- * hydration too.
+ * hydration too. Paid labels end with the plan's price ("Start a Premiere
+ * card · ₹99"), region-aware like every <Price>.
  */
 export default function PlanCta({ plan = 'free', size = 'md', className }) {
     const paid = plan !== 'free';
@@ -42,6 +47,7 @@ export default function PlanCta({ plan = 'free', size = 'md', className }) {
             trailing={paid ? <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" /> : null}
         >
             {LABELS[plan] || LABELS.free}
+            {paid && TIERS[plan] ? <> · <Price tier={TIERS[plan]} /></> : null}
         </Button>
     );
 }

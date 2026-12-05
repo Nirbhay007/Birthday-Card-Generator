@@ -171,11 +171,15 @@ export async function deleteFilesFromR2(keys) {
     const normalizedKeys = (Array.isArray(keys) ? keys : [keys]).filter(Boolean);
     if (normalizedKeys.length === 0) return 0;
 
-    // Fast path: native Cloudflare R2 binding
+    // Fast path: native Cloudflare R2 binding. bucket.delete(keys) takes at
+    // most 1000 keys per call and throws beyond that.
     const nativeBucket = shouldUseNativeBinding() ? await getNativeR2Bucket() : null;
     if (nativeBucket) {
         try {
-            await withR2Retry(() => nativeBucket.delete(normalizedKeys));
+            for (let i = 0; i < normalizedKeys.length; i += 1000) {
+                const chunk = normalizedKeys.slice(i, i + 1000);
+                await withR2Retry(() => nativeBucket.delete(chunk));
+            }
             return normalizedKeys.length;
         } catch (nativeErr) {
             if (isCloudflareWorkersRuntime()) {
@@ -218,24 +222,33 @@ export async function deleteFilesFromR2(keys) {
 }
 
 /**
- * List files in R2 with an optional prefix
+ * One page of an R2 listing, in key order.
+ *   → { files: [{ key, size, lastModified, url }], cursor, truncated }
+ * Pass the returned `cursor` back while `truncated` is true to get the next
+ * page. `startAfter` (first call only) skips every key up to and including it,
+ * which lets a caller jump into a timestamp-ordered prefix.
  */
-export async function listR2Files({ prefix = '', limit = 1000 } = {}) {
+export async function listR2Page({ prefix = '', limit = 1000, cursor, startAfter } = {}) {
     const config = getR2Config();
     const publicDomain = config.publicDomain;
+    const toUrl = (key) => (publicDomain ? `${publicDomain}/${key}` : key);
 
     // Fast path: native Cloudflare R2 binding
     const nativeBucket = shouldUseNativeBinding() ? await getNativeR2Bucket() : null;
     if (nativeBucket) {
         try {
-            const res = await withR2Retry(() => nativeBucket.list({ prefix, limit }));
-            const objects = res.objects || [];
-            return objects.map((item) => ({
-                key: item.key,
-                size: item.size,
-                lastModified: item.uploaded,
-                url: publicDomain ? `${publicDomain}/${item.key}` : item.key,
-            }));
+            const options = { prefix, limit, ...(cursor ? { cursor } : startAfter ? { startAfter } : {}) };
+            const res = await withR2Retry(() => nativeBucket.list(options));
+            return {
+                files: (res.objects || []).map((item) => ({
+                    key: item.key,
+                    size: item.size,
+                    lastModified: item.uploaded,
+                    url: toUrl(item.key),
+                })),
+                cursor: res.truncated ? res.cursor || null : null,
+                truncated: !!res.truncated,
+            };
         } catch (nativeErr) {
             if (isCloudflareWorkersRuntime()) {
                 throw nativeErr;
@@ -250,16 +263,25 @@ export async function listR2Files({ prefix = '', limit = 1000 } = {}) {
             Bucket: config.bucketName,
             Prefix: prefix,
             MaxKeys: limit,
+            ...(cursor ? { ContinuationToken: cursor } : startAfter ? { StartAfter: startAfter } : {}),
         })
     );
 
-    const contents = res.Contents || [];
-    return contents.map((item) => ({
-        key: item.Key,
-        size: item.Size,
-        lastModified: item.LastModified,
-        url: publicDomain ? `${publicDomain}/${item.Key}` : item.Key,
-    }));
+    return {
+        files: (res.Contents || []).map((item) => ({
+            key: item.Key,
+            size: item.Size,
+            lastModified: item.LastModified,
+            url: toUrl(item.Key),
+        })),
+        cursor: res.IsTruncated ? res.NextContinuationToken || null : null,
+        truncated: !!res.IsTruncated,
+    };
+}
+
+/** List files in R2 with an optional prefix: the first page only (see listR2Page to follow the cursor). */
+export async function listR2Files({ prefix = '', limit = 1000 } = {}) {
+    return (await listR2Page({ prefix, limit })).files;
 }
 
 /**

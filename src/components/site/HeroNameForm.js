@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { track } from '@/lib/track';
 import { scrollToCreate, writePrefill } from '@/lib/prefill';
+import { PREMIERE_ENABLED } from '@/lib/pricing';
+import { Price } from '@/components/ui/Price';
 
 /*
  * Shared hero-name state. The name lives in memory and travels through a
@@ -132,6 +134,11 @@ export default function HeroNameForm() {
                     <ArrowRight className="hidden h-[18px] w-[18px] shrink-0 sm:block" strokeWidth={1.75} aria-hidden="true" />
                 </button>
             </div>
+            {/* One honest line under the CTA: free first, paid only after they see their card. */}
+            <p className="mt-3 text-[13px] leading-snug text-muted text-pretty sm:text-sm">
+                Free forever. VIP <Price tier="card_vip" />
+                {PREMIERE_ENABLED ? <> or Premiere <Price tier="card_premiere" /></> : null} if you want more, after you see your card.
+            </p>
         </form>
     );
 }

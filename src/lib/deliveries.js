@@ -10,6 +10,14 @@
  *
  * A due row is claimed by flipping `scheduled` → `sending`, so overlapping
  * cron runs cannot double-send. Failures release the row for up to 3 tries.
+ *
+ * Sending and bookkeeping are separate steps. Once the provider has accepted
+ * the email, a failure to record it must never put the row back to
+ * `scheduled` (that sends the card twice). A row stuck in `sending` for
+ * STUCK_AFTER_MS (a crashed run, a failed status write) is released once, with
+ * its attempt counter rolled back so the retry reuses the same Resend
+ * idempotency key and the provider drops a duplicate; a second stuck run marks
+ * it failed for a human to look at.
  */
 
 import prisma from '@/lib/prisma';
@@ -19,6 +27,8 @@ import { renderDeliveryEmail, renderDeliveryAssistEmail } from '@/lib/emailTempl
 export const MAX_DELIVERIES_PER_RUN = 25;
 const MAX_ATTEMPTS = 3;
 const SEND_GAP_MS = 550;
+const STUCK_AFTER_MS = 15 * 60 * 1000;
+const STUCK_MARK = 'released_from_sending';
 
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,7 +76,7 @@ export async function findDueDeliveries(now = new Date()) {
     });
 }
 
-async function sendOne(delivery) {
+async function sendOne(delivery, idempotencyKey) {
     const page = delivery.page;
     if (!page?.id) return { sent: false, reason: 'missing_page' };
 
@@ -88,6 +98,7 @@ async function sendOne(delivery) {
             text,
             kind: 'delivery',
             reference: delivery.id,
+            idempotencyKey,
         });
         return result.ok ? { sent: true, channel: 'email' } : { sent: false, reason: result.reason || 'send_failed' };
     }
@@ -108,8 +119,52 @@ async function sendOne(delivery) {
         text,
         kind: 'delivery_assist',
         reference: delivery.id,
+        idempotencyKey,
     });
     return result.ok ? { sent: true, channel: 'whatsapp_assist' } : { sent: false, reason: result.reason || 'send_failed' };
+}
+
+/**
+ * Release rows stuck in `sending` (see the file header). → how many were
+ * released or failed. Safe to run on every sweep.
+ */
+export async function releaseStuckDeliveries(now = new Date()) {
+    const cutoff = new Date(now.getTime() - STUCK_AFTER_MS);
+    const stuck = await prisma.cardDelivery.findMany({
+        where: { status: 'sending', updatedAt: { lt: cutoff } },
+        select: { id: true, attempts: true, error: true },
+        take: 50,
+    });
+    let released = 0;
+    for (const row of stuck) {
+        const again = row.error === STUCK_MARK;
+        const res = await prisma.cardDelivery.updateMany({
+            // Re-checking status and age makes a run that finished meanwhile a no-op.
+            where: { id: row.id, status: 'sending', updatedAt: { lt: cutoff } },
+            data: again
+                ? { status: 'failed', error: 'stuck_in_sending' }
+                : { status: 'scheduled', attempts: Math.max(0, (row.attempts || 0) - 1), error: STUCK_MARK },
+        });
+        released += res.count;
+        if (res.count) console.error(`[Delivery] ${row.id} was stuck in sending; ${again ? 'marked failed' : 'released for one retry'}.`);
+    }
+    return released;
+}
+
+/** Record the outcome. Retried briefly: a write failure here must not lose a sent email. */
+async function recordOutcome(id, data) {
+    let lastErr;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+            await prisma.cardDelivery.update({ where: { id }, data });
+            return true;
+        } catch (err) {
+            lastErr = err;
+            await sleep(200 * (attempt + 1));
+        }
+    }
+    console.error(`[Delivery] could not record outcome for ${id}:`, lastErr?.message || lastErr);
+    return false;
 }
 
 export async function deliverOne(delivery) {
@@ -119,45 +174,51 @@ export async function deliverOne(delivery) {
     });
     if (claim.count === 0) return { sent: false, reason: 'claimed_elsewhere' };
 
+    // The counter after this claim, read back (the row may have been edited
+    // since the sweep loaded it). It also names the attempt to the provider.
+    let attempts = (delivery.attempts || 0) + 1;
     try {
-        const result = await sendOne(delivery);
-        if (result.sent) {
-            await prisma.cardDelivery.update({
-                where: { id: delivery.id },
-                data: {
-                    status: 'sent',
-                    sentAt: new Date(),
-                    error: null,
-                    channel: result.channel || delivery.channel,
-                },
-            });
-            return result;
-        }
+        const fresh = await prisma.cardDelivery.findUnique({ where: { id: delivery.id }, select: { attempts: true } });
+        if (fresh) attempts = fresh.attempts;
+    } catch { }
 
-        const nextAttempts = (delivery.attempts || 0) + 1;
-        await prisma.cardDelivery.update({
-            where: { id: delivery.id },
-            data: {
-                status: nextAttempts >= MAX_ATTEMPTS ? 'failed' : 'scheduled',
-                error: String(result.reason || 'send_failed').slice(0, 300),
-            },
+    // 1. Send. Nothing here may touch the row's status.
+    let result;
+    try {
+        result = await sendOne(delivery, `delivery:${delivery.id}:${attempts}`);
+    } catch (err) {
+        result = { sent: false, reason: 'unexpected_error', message: err?.message };
+    }
+
+    // 2. Record. Accepted by the provider → `sent`, and if that write keeps
+    // failing the row stays `sending` for releaseStuckDeliveries (never back
+    // to `scheduled`, which would send again).
+    if (result.sent) {
+        await recordOutcome(delivery.id, {
+            status: 'sent',
+            sentAt: new Date(),
+            error: null,
+            channel: result.channel || delivery.channel,
         });
         return result;
-    } catch (err) {
-        const nextAttempts = (delivery.attempts || 0) + 1;
-        await prisma.cardDelivery.update({
-            where: { id: delivery.id },
-            data: {
-                status: nextAttempts >= MAX_ATTEMPTS ? 'failed' : 'scheduled',
-                error: String(err?.message || 'unexpected_error').slice(0, 300),
-            },
-        }).catch(() => { });
-        return { sent: false, reason: 'unexpected_error' };
     }
+
+    await recordOutcome(delivery.id, {
+        status: attempts >= MAX_ATTEMPTS ? 'failed' : 'scheduled',
+        error: String(result.message || result.reason || 'send_failed').slice(0, 300),
+    });
+    return result.reason === 'unexpected_error' ? { sent: false, reason: 'unexpected_error' } : result;
 }
 
 export async function runDeliveries({ now = new Date(), dryRun = false, max = MAX_DELIVERIES_PER_RUN } = {}) {
     const startedAt = Date.now();
+    if (!dryRun) {
+        try {
+            await releaseStuckDeliveries(now);
+        } catch (err) {
+            console.error('[Delivery] stuck-row release failed:', err?.message || err);
+        }
+    }
     const due = await findDueDeliveries(now);
     const batch = due.slice(0, Math.max(1, max));
     const configured = isEmailConfigured();

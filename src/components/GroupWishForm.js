@@ -87,6 +87,8 @@ export default function GroupWishForm({ pageId, recipientName = '' }) {
     }, [submitted]);
 
     const saving = status.phase === 'saving';
+    const left = MESSAGE_MAX - message.length;
+    const limitNotice = left <= 0 ? 'Character limit reached' : left <= 10 ? '10 characters left' : left <= 20 ? '20 characters left' : '';
 
     const submit = async (e) => {
         e.preventDefault();
@@ -248,9 +250,11 @@ export default function GroupWishForm({ pageId, recipientName = '' }) {
                         <label htmlFor="gw-message" className="block text-sm font-semibold" style={MUTED}>
                             Your wish
                         </label>
-                        <span className="text-xs tabular-nums" style={MUTED} aria-live="polite">
+                        <span className="text-xs tabular-nums" style={MUTED}>
                             {message.length}/{MESSAGE_MAX}
                         </span>
+                        {/* Screen readers hear the limit only at 20, 10 and 0 left, not every keystroke. */}
+                        <span className="sr-only" role="status" aria-live="polite">{limitNotice}</span>
                     </div>
                     <textarea
                         id="gw-message"

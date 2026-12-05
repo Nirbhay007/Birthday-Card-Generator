@@ -12,6 +12,7 @@ import {
     loadBuyerContact,
     saveBuyerContact,
     formatBuyerContact,
+    preloadRazorpay,
 } from '@/lib/payments';
 import { TRUST, formatMoney } from '@/lib/pricing';
 import { usePrice } from '@/hooks/usePrice';
@@ -29,9 +30,14 @@ const KeepsakeCard = dynamic(() => import('./KeepsakeCard'), {
 });
 
 /** localStorage key for surviving browser-kill during UPI app switch. */
-const PENDING_ORDER_KEY = 'bgen-premium-pending-v1';
+export const PENDING_ORDER_KEY = 'bgen-premium-pending-v1';
 const VIEW_ONCE_KEY = 'bgen-viewonce:paywall_view';
+// How long a page load still polls an interrupted checkout in the background.
 const PENDING_TTL_MS = 10 * 60 * 1000;
+// How long an unpaid order of this browser is still REUSED by the next tap.
+// A UPI approval can land long after the tab died, so a tap in this window
+// reopens the same Razorpay order instead of making a second one to pay.
+const REUSE_TTL_MS = 60 * 60 * 1000;
 
 /** The gift-ready panel replaces the wall the moment payment lands: fetch it early. */
 function preloadReadyPanel() {
@@ -43,6 +49,37 @@ function sleep(ms, signal) {
         const t = setTimeout(resolve, ms);
         signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
     });
+}
+
+/** SupportButton shows the donation button only to people who paid. */
+function markPaidDevice() {
+    try { localStorage.setItem('bgen-paid-v1', '1'); } catch { }
+}
+
+/**
+ * The unpaid order this browser last opened, if it is still reusable:
+ * { orderId, pollToken, ts, snap }. Forgets (removes) an expired or broken
+ * entry. Read straight from storage on every tap, not only on mount.
+ */
+function readPendingEntry() {
+    let raw;
+    try { raw = localStorage.getItem(PENDING_ORDER_KEY); } catch { return null; }
+    if (!raw) return null;
+    try {
+        const p = JSON.parse(raw);
+        const ts = Number(p?.ts) || 0;
+        if (p?.orderId && p?.pollToken && Date.now() - ts <= REUSE_TTL_MS) {
+            return { orderId: String(p.orderId), pollToken: String(p.pollToken), ts, snap: typeof p.snap === 'string' ? p.snap : null };
+        }
+    } catch { }
+    try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
+    return null;
+}
+
+/** A Razorpay error code as an analytics label ([a-z0-9_:-], ≤ 40). */
+function codeLabel(code) {
+    const label = String(code || '').toLowerCase().replace(/[^a-z0-9_:-]+/g, '_').slice(0, 40);
+    return label || undefined;
 }
 
 /** The recipient a /premium snapshot was made for (normalised), or ''. */
@@ -232,6 +269,7 @@ export default function Paywall({
                     if (!alive.current) return;
                     if (paid?.unlockKey) {
                         try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
+                        markPaidDevice();
                         onUnlocked?.({ testMode: false, unlockKey: paid.unlockKey, receiptKept: true, snapshotUrl: data.order?.snapshotUrl || null });
                     } else {
                         setAlreadyPaid(true);
@@ -253,26 +291,21 @@ export default function Paywall({
     // ---- UPI RECOVERY (mount) ----
     // If the browser died during a UPI app switch, the pending order is still
     // in localStorage. Poll the server: if the webhook already confirmed the
-    // payment, unlock automatically. Runs once on mount.
+    // payment, unlock automatically. Runs once on mount, only within
+    // PENDING_TTL_MS of the checkout.
     // It runs in the background: the button stays live, and a tap takes over
-    // (see checkout(), which reopens that same order for the same universe,
-    // so a double charge is impossible).
+    // (see checkout()). The entry is NOT cleared when the poll ends unpaid: a
+    // late UPI payment can still land, and the next tap must reopen that same
+    // order (checkout() reads the entry itself) instead of creating another.
     const recoveredRef = useRef(false);
     useEffect(() => {
         if (recoveredRef.current) return;
         recoveredRef.current = true;
-        let raw;
-        try { raw = localStorage.getItem(PENDING_ORDER_KEY); } catch { return; }
-        if (!raw) return;
-        let pending;
-        try { pending = JSON.parse(raw); } catch { try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { } return; }
-        const { orderId, pollToken, ts, snap } = pending || {};
-        if (!orderId || !pollToken || Date.now() - (ts || 0) > PENDING_TTL_MS) {
-            try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
-            return;
-        }
+        const pending = readPendingEntry();
+        if (!pending || Date.now() - pending.ts > PENDING_TTL_MS) return;
+        const { orderId, pollToken, snap } = pending;
         const ctl = new AbortController();
-        recoveryRef.current = { orderId, pollToken, snap: typeof snap === 'string' ? snap : null, ctl };
+        recoveryRef.current = { orderId, pollToken, snap, ctl };
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setRecovering(true);
         (async () => {
@@ -281,13 +314,14 @@ export default function Paywall({
             if (ctl.signal.aborted || !alive.current) return;
             recoveryRef.current = null;
             setRecovering(false);
-            try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
             if (result?.unlockKey) {
+                try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
+                markPaidDevice();
                 track('premium_unlock');
                 // The page may have reloaded without the giver's edits (or
                 // with other names): hand back the universe as it was paid for,
                 // so the link matches the name the key is bound to.
-                onUnlocked?.({ testMode: false, unlockKey: result.unlockKey, receiptKept: true, snapshotUrl: typeof snap === 'string' ? snap : null });
+                onUnlocked?.({ testMode: false, unlockKey: result.unlockKey, receiptKept: true, snapshotUrl: snap });
             }
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -309,6 +343,8 @@ export default function Paywall({
         }, { threshold: 0.55 });
         const sectionObs = new IntersectionObserver(([e]) => {
             sectionVisible = e.isIntersecting;
+            // The wall is on screen: a tap is likely next, warm Razorpay now.
+            if (sectionVisible) preloadRazorpay();
             update();
         }, { threshold: 0.04 });
         ctaObs.observe(cta);
@@ -356,6 +392,7 @@ export default function Paywall({
     // never invite a retry. Lock the button, point at a human, and keep
     // polling quietly in case the webhook confirms it.
     const verifyUnknown = (err, order) => {
+        track('grant_stuck', { amount: order?.amount, currency: order?.currency, label: 'universe_unconfirmed' });
         setStatus({ phase: 'unknown', message: err?.message || 'We could not confirm your payment. Do not pay again.' });
         if (order?.orderId && order?.pollToken) {
             pollOrderStatus(order.orderId, { token: order.pollToken, maxAttempts: 20, intervalMs: 3000 })
@@ -388,14 +425,22 @@ export default function Paywall({
         return saved;
     };
 
-    function finishUnlock(receipt, snapshotUrl = null) {
-        try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
+    // `order` is the paid order. When no key came back (verify could not
+    // persist the receipt), the pending entry STAYS and the order travels to
+    // the page, which keeps polling its status for the key the webhook mints.
+    function finishUnlock(receipt, snapshotUrl = null, order = null) {
+        const key = receipt?.unlockKey || null;
+        if (key) {
+            try { localStorage.removeItem(PENDING_ORDER_KEY); } catch { }
+        }
+        markPaidDevice();
         track('premium_unlock');
         onUnlocked?.({
             testMode: false,
-            unlockKey: receipt?.unlockKey || null,
-            receiptKept: !!receipt?.unlockKey,
+            unlockKey: key,
+            receiptKept: !!key,
             snapshotUrl: typeof snapshotUrl === 'string' ? snapshotUrl : null,
+            order: !key && order?.orderId && order?.pollToken ? { orderId: order.orderId, pollToken: order.pollToken } : null,
         });
     }
 
@@ -410,6 +455,8 @@ export default function Paywall({
     // An earlier checkout for THIS universe that never finished: reopen that
     // exact order (same Razorpay order, same amount) instead of a new one,
     // so a payment that landed late can never be charged twice.
+    // → true when this handled the tap (opened, unlocked or explained);
+    //   false → the caller makes a new order.
     const reopenPending = async (pending) => {
         let data = null;
         try {
@@ -418,7 +465,16 @@ export default function Paywall({
         } catch {
             return false;
         }
-        if (!data?.success) return false;
+        if (!data?.success) {
+            if (data?.code === 'superseded') {
+                // The same letter is already paid (this order, or one made on
+                // another device): never a second payment.
+                setAlreadyPaid(true);
+                setStatus({ phase: 'idle', message: '' });
+                return true;
+            }
+            return false;
+        }
         if (data.paid) {
             const paid = await pollPendingOrder(pending.orderId, pending.pollToken, { attempts: 2, intervalMs: 1500 });
             if (paid?.unlockKey) {
@@ -426,9 +482,15 @@ export default function Paywall({
                 return true;
             }
             setAlreadyPaid(true);
+            setStatus({ phase: 'idle', message: '' });
             return true;
         }
         if (!data.keyId) return false;
+        // Another currency than the one on screen: the buyer switched on
+        // purpose, so this is a new order (the old one stays reopenable from
+        // its recovery email).
+        const wanted = region === 'IN' ? 'INR' : 'USD';
+        if (data.order?.currency && data.order.currency !== wanted) return false;
         const snapshotUrl = snapshot() || null;
         try { localStorage.setItem(PENDING_ORDER_KEY, JSON.stringify({ orderId: pending.orderId, pollToken: pending.pollToken, ts: Date.now(), snap: snapshotUrl })); } catch { }
         await reopenOrder({ ...data.order, keyId: data.keyId, pollToken: pending.pollToken }, { snapshotUrl, saved: false });
@@ -461,17 +523,21 @@ export default function Paywall({
         const buyerContact = formatBuyerContact(savedContact);
         preloadReadyPanel();
 
-        // A tap during the background check takes over from it.
-        const pending = recoveryRef.current;
-        if (pending) {
-            pending.ctl.abort();
+        // A tap during the background check takes over from it. Past that
+        // window the order is still read straight from storage: an unpaid
+        // order for THIS recipient is always reopened (REUSE_TTL_MS), never
+        // replaced by a second one, because the first can still be paid late.
+        const background = recoveryRef.current;
+        if (background) {
+            background.ctl.abort();
             recoveryRef.current = null;
             setRecovering(false);
-            if (snapRecipient(pending.snap) === name.toLowerCase()) {
-                setStatus({ phase: 'verifying', message: 'Reopening your earlier checkout…' });
-                if (await reopenPending(pending)) return;
-                setStatus({ phase: 'idle', message: '' });
-            }
+        }
+        const pending = background || readPendingEntry();
+        if (pending && snapRecipient(pending.snap) === name.toLowerCase()) {
+            setStatus({ phase: 'verifying', message: 'Reopening your earlier checkout…' });
+            if (await reopenPending(pending)) return;
+            setStatus({ phase: 'idle', message: '' });
         }
 
         setStatus({ phase: 'verifying', message: 'Contacting secure checkout…' });
@@ -483,13 +549,16 @@ export default function Paywall({
             try {
                 order = await createPremiumOrder(region, { tier: 'universe', snapshotUrl, buyerContact, boundTo: name || null });
             } catch (orderErr) {
-                if (orderErr?.code !== 'TEST_MODE') track('order_create_failed');
+                if (orderErr?.code !== 'TEST_MODE') {
+                    track('order_create_failed');
+                    track('order_failed', { amount: price.minor, currency: price.currency, label: codeLabel(orderErr?.serverCode) });
+                }
                 throw orderErr;
             }
             // Persist order ID + poll token (and the universe being paid for)
             // so we can recover if the browser dies during the UPI app switch.
             try { localStorage.setItem(PENDING_ORDER_KEY, JSON.stringify({ orderId: order.orderId, pollToken: order.pollToken, ts: Date.now(), snap: snapshotUrl })); } catch { }
-            track('checkout_start', { amount: price.amount });
+            track('checkout_start', { amount: order.amount, currency: order.currency });
             setStatus({ phase: 'verifying', message: 'Opening secure checkout…' });
 
             // Background poll catches payments the Razorpay JS callback misses
@@ -506,6 +575,7 @@ export default function Paywall({
                     region,
                     buyerEmail: savedContact.email,
                     buyerPhone: savedContact.phone,
+                    onOpen: () => track('checkout_open', { amount: order.amount, currency: order.currency }),
                 });
                 callbackOk = true;
                 abort.abort();
@@ -516,8 +586,9 @@ export default function Paywall({
                     paymentId: resp.razorpay_payment_id,
                     signature: resp.razorpay_signature,
                     snapshotUrl,
+                    buyerContact,
                 });
-                finishUnlock(receipt);
+                finishUnlock(receipt, null, order);
             } catch (modalErr) {
                 if (callbackOk) {
                     if (modalErr?.code === 'VERIFY_UNKNOWN') verifyUnknown(modalErr, order);
@@ -530,12 +601,14 @@ export default function Paywall({
                 // of making the buyer wait through the UPI recovery window.
                 if (modalErr?.code && modalErr.code !== 'DISMISSED') {
                     abort.abort();
+                    track('payment_failed', { amount: order.amount, currency: order.currency, label: codeLabel(modalErr.code) });
                     fail(modalErr?.message || 'Payment failed. No money moved.');
                     return;
                 }
 
                 // Modal dismissed: the payment may still have gone through
                 // via UPI. Give the background poll a few more seconds.
+                track('checkout_dismiss', { amount: order.amount, currency: order.currency });
                 setStatus({ phase: 'verifying', message: 'Checking payment status…' });
                 const pollResult = await Promise.race([
                     poll,
@@ -587,6 +660,7 @@ export default function Paywall({
                 region: order.currency === 'INR' ? 'IN' : 'INTL',
                 buyerEmail: savedContact.email,
                 buyerPhone: savedContact.phone,
+                onOpen: () => track('checkout_open', { amount: order.amount, currency: order.currency }),
             });
             callbackOk = true;
             abort.abort();
@@ -597,8 +671,9 @@ export default function Paywall({
                 paymentId: resp.razorpay_payment_id,
                 signature: resp.razorpay_signature,
                 ...(saved || !snapshotUrl ? {} : { snapshotUrl }),
+                buyerContact: formatBuyerContact(savedContact),
             });
-            finishUnlock(receipt, paidFor);
+            finishUnlock(receipt, paidFor, order);
         } catch (modalErr) {
             if (callbackOk) {
                 if (modalErr?.code === 'VERIFY_UNKNOWN') verifyUnknown(modalErr, order);
@@ -607,9 +682,11 @@ export default function Paywall({
             }
             if (modalErr?.code && modalErr.code !== 'DISMISSED') {
                 abort.abort();
+                track('payment_failed', { amount: order.amount, currency: order.currency, label: codeLabel(modalErr.code) });
                 fail(modalErr?.message || 'Payment failed. No money moved.');
                 return;
             }
+            track('checkout_dismiss', { amount: order.amount, currency: order.currency });
             setStatus({ phase: 'verifying', message: 'Checking payment status…' });
             const pollResult = await Promise.race([
                 poll,
@@ -648,7 +725,7 @@ export default function Paywall({
         { t: 'An album of up to 12 photos', d: 'Instant-film cards that open full screen.', done: photosCount ? `${photosCount} added` : '' },
         { t: `A short film starring ${who}`, d: 'Four scenes and a candle wish, swipeable like a story.', done: '' },
         { t: 'A keepsake image to save', d: '1080 × 1350, made for a wallpaper.', done: '' },
-        { t: 'One private link, theirs to keep', d: 'Opens on any phone. No app, no account, no expiry.', done: '' },
+        { t: 'One private link, theirs to keep', d: 'Opens on any phone. No app, no account, and we set no expiry date.', done: '' },
     ];
 
     const contactSummary = [contact.email, contact.phone].filter(Boolean).join(' · ');
@@ -745,6 +822,7 @@ export default function Paywall({
                                     fullWidth
                                     className="mt-3"
                                     onClick={resumeCheckout}
+                                    onPointerDown={preloadRazorpay}
                                     disabled={busy}
                                     leading={<RotateCcw size={18} {...I} />}
                                 >
@@ -759,6 +837,7 @@ export default function Paywall({
                                 size="lg"
                                 fullWidth
                                 onClick={checkout}
+                                onPointerDown={preloadRazorpay}
                                 loading={verifying}
                                 disabled={unknown}
                                 aria-label={ctaLabel}
@@ -882,6 +961,7 @@ export default function Paywall({
                             size="lg"
                             fullWidth
                             onClick={resume ? resumeCheckout : checkout}
+                            onPointerDown={preloadRazorpay}
                             loading={verifying}
                             disabled={unknown}
                             aria-label={resume ? `Finish my saved checkout · ${formatMoney(resume.amount, resume.currency)}` : ctaLabel}

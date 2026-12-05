@@ -11,6 +11,7 @@ import PageTransition from '@/components/ui/PageTransition';
 import { Price } from '@/components/ui/Price';
 import PlanCard from '@/components/pricing/PlanCard';
 import TrustRow from '@/components/pricing/TrustRow';
+import TrackedLink from '@/components/site/TrackedLink';
 import { CopyTextButton } from '@/app/wishes/[slug]/WishCard';
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://birthday.nirbhay.online';
@@ -204,14 +205,16 @@ export default function AnniversaryPage() {
                             lede="A text gets lost in the chat. Send a letter they open, read and keep: your words, your photos and real promises."
                             actions={
                                 <>
-                                    <Link
+                                    <TrackedLink
                                         href={LETTER_URL}
+                                        event="cta_click"
+                                        eventData={{ label: 'anniv_letter_hero' }}
                                         prefetch={false}
                                         className="press inline-flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-gold-400 px-7 text-base font-semibold text-ink hover:bg-gold-300"
                                     >
                                         Make a love letter for them
                                         <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />
-                                    </Link>
+                                    </TrackedLink>
                                     <a
                                         href="#messages"
                                         className="press inline-flex min-h-[56px] items-center justify-center gap-2 rounded-full border border-velvet-ink/40 px-7 text-base font-semibold text-velvet-ink hover:bg-velvet-ink/10"
@@ -297,14 +300,16 @@ export default function AnniversaryPage() {
                                                             ariaLabel={`Copy the ${w.year.toLowerCase()} message`}
                                                             action={{ label: 'Put it in a love letter', href }}
                                                         />
-                                                        <Link
+                                                        <TrackedLink
                                                             href={href}
+                                                            event="cta_click"
+                                                            eventData={{ label: 'anniv_use_message' }}
                                                             prefetch={false}
                                                             className="press group/use inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-brand-50 px-4 text-sm font-semibold text-brand-700 hover:bg-brand-100"
                                                         >
                                                             Use in a love letter
                                                             <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" className="transition-transform duration-160 ease-expo fine:group-hover/use:translate-x-0.5" />
-                                                        </Link>
+                                                        </TrackedLink>
                                                     </div>
                                                 </article>
                                             </div>
@@ -335,9 +340,9 @@ export default function AnniversaryPage() {
                                         </ol>
                                         <p className="mt-8 text-[15px] text-muted">
                                             A birthday, not an anniversary?{' '}
-                                            <Link href="/#create" className="inline-flex min-h-[44px] items-center font-semibold text-brand-700 underline underline-offset-4">
+                                            <TrackedLink event="cta_click" eventData={{ label: 'anniv_birthday_card' }} href="/#create" className="inline-flex min-h-[44px] items-center font-semibold text-brand-700 underline underline-offset-4">
                                                 Make a free birthday card
-                                            </Link>
+                                            </TrackedLink>
                                         </p>
                                     </div>
                                     <div className="lg:col-span-5">
@@ -347,14 +352,16 @@ export default function AnniversaryPage() {
                                             headingLevel={3}
                                             priceSlot={<Price tier="universe" />}
                                             cta={
-                                                <Link
+                                                <TrackedLink
                                                     href={LETTER_URL}
+                                                    event="cta_click"
+                                                    eventData={{ label: 'anniv_preview' }}
                                                     prefetch={false}
                                                     className="press inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-full bg-brand-600 px-7 text-base font-semibold text-white hover:bg-brand-700 fine:hover:shadow-glow-flame"
                                                 >
                                                     Start your free preview
                                                     <ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />
-                                                </Link>
+                                                </TrackedLink>
                                             }
                                         />
                                         <TrustRow tone="paper" className="mt-5" />

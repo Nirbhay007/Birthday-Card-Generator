@@ -146,6 +146,7 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
     const [busy, setBusy] = useState({ reveal: false, voice: false, gift: false });
     const [savedGift, setSavedGift] = useState(init.secretGift || '');
     const removeIntent = useRef(false);
+    const [mountedAt] = useState(() => Date.now());
 
     // Owner data often arrives after mount: adopt it while the creator has not
     // touched the field yet ("adjust state on prop change", no effect).
@@ -167,8 +168,11 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
     const failed = (err) => toast({ title: 'Not saved', description: err?.message || 'Please try again.', tone: 'error' });
 
     // (a) Midnight reveal
+    // The time is the creator's own local midnight (this phone's time zone),
+    // so the copy says "your time". A midnight that is today or past cannot be set.
     const midnight = localMidnight(date);
-    const label = date ? `Open at 12:00 AM on ${shortDate(date)}` : 'Open at 12:00 AM on their birthday';
+    const midnightGone = !!midnight && midnight.getTime() <= mountedAt + 5 * 60 * 1000 && !revealOn;
+    const label = date ? `Open at 12:00 AM, your time, on ${shortDate(date)}` : 'Open at 12:00 AM, your time, on their birthday';
     const setReveal = async (next) => {
         if (busy.reveal) return;
         if (next) {
@@ -190,7 +194,7 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
                 // what it kept, never what we sent.
                 const stored = data?.page && 'revealAt' in data.page ? data.page.revealAt : iso;
                 if (!stored) throw new Error('That time could not be set. Pick a date that is still ahead.');
-                saved('revealAt', new Date(stored).toISOString(), `Opens at 12:00 AM on ${shortDate(date)}`);
+                saved('revealAt', new Date(stored).toISOString(), `Opens at 12:00 AM, your time, on ${shortDate(date)}`);
             } catch (err) {
                 setRevealOn(false);
                 failed(err);
@@ -288,7 +292,7 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
             <ol className={embedded ? 'mt-1' : 'mt-3'}>
                 <li className={cn('border-b py-4', t.rule)}>
                     <StepHead n={1} done={done.reveal} tone={tone} icon={Moon} title="Midnight reveal">
-                        The link works now and counts down to midnight. Then it opens.
+                        The link works now and counts down to midnight in your time zone. Then it opens.
                     </StepHead>
                     <div className="mt-2">
                         {!birthdayDate ? (
@@ -305,14 +309,20 @@ export default function PremiereSetup({ pageId, birthdayDate = null, initial = {
                                 />
                             </div>
                         ) : null}
-                        <Switch
-                            className="mt-1"
-                            tone={tone}
-                            checked={revealOn}
-                            disabled={busy.reveal || (!midnight && !revealOn)}
-                            onChange={setReveal}
-                            label={label}
-                        />
+                        {midnightGone ? (
+                            <p className={cn('mt-2 text-sm leading-snug text-pretty', t.sub)}>
+                                {shortDate(date)} has already begun, so this card can&apos;t wait for midnight. It opens as soon as they tap the link, with your voice, film and secret gift.
+                            </p>
+                        ) : (
+                            <Switch
+                                className="mt-1"
+                                tone={tone}
+                                checked={revealOn}
+                                disabled={busy.reveal || (!midnight && !revealOn)}
+                                onChange={setReveal}
+                                label={label}
+                            />
+                        )}
                     </div>
                 </li>
 

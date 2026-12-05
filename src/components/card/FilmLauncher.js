@@ -8,7 +8,6 @@ import { Clapperboard, Play } from 'lucide-react';
 import FlameSpinner from '@/components/ui/FlameSpinner';
 import { track } from '@/lib/track';
 import { AMBIENCE_PAUSE_EVENT } from '@/components/ambience/Ambience';
-import { AUDIO_DUCK_EVENT } from './VoiceNotePlayer';
 
 function FilmLoading() {
     return (
@@ -33,8 +32,11 @@ function signal(name, on) {
 /**
  * FilmLauncher({ page, photoUrl })
  * Premiere: "Watch your birthday film" opens the InstantCinemaPlayer, fed
- * with this card's names, first photo, message and age. The card music ducks
- * and the ambience canvas pauses while it plays.
+ * with this card's names, first photo, message and age. The ambience canvas
+ * pauses while it plays. The card music is NOT ducked: the film has no sound
+ * of its own, the card's song is its soundtrack (on iOS a duck is a pause,
+ * which made the film silent). Its mute button follows the music player, and
+ * the mic in the last scene still ducks the song while it listens.
  */
 export default function FilmLauncher({ page, photoUrl = null, quiet = false }) {
     const [open, setOpen] = useState(false);
@@ -43,12 +45,8 @@ export default function FilmLauncher({ page, photoUrl = null, quiet = false }) {
 
     useEffect(() => {
         if (!open) return undefined;
-        signal(AUDIO_DUCK_EVENT, true);
         signal(AMBIENCE_PAUSE_EVENT, true);
-        return () => {
-            signal(AUDIO_DUCK_EVENT, false);
-            signal(AMBIENCE_PAUSE_EVENT, false);
-        };
+        return () => signal(AMBIENCE_PAUSE_EVENT, false);
     }, [open]);
 
     const launch = () => {

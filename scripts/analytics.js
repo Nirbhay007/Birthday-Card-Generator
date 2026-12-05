@@ -13,6 +13,12 @@
  *    funnels (pricing room, post-create plan picker, photo cap, /premium
  *    paywall, Premiere engagement, recipient reply vs remix)
  *
+ * Money units: PremiumOrder.amount and every SupportEvent row that carries a
+ * `currency` hold MINOR units (paise / cents). SupportEvent rows written
+ * before the currency column existed held whole currency units (and the
+ * donation event pay_click still does), so amounts are summed per currency
+ * and rows without a currency are never added to them.
+ *
  * Every windowed section covers the past N days (--days, default 8) in IST,
  * except the theme table, which is always the past 7 days.
  *
@@ -247,6 +253,7 @@ async function run() {
             const attachPct = c.cards_created > 0 ? ((p.cards_with_photos / c.cards_created) * 100).toFixed(0) + '%' : '0%';
             const convPct = prem.intent_orders > 0 ? ((prem.paid_orders / prem.intent_orders) * 100).toFixed(0) + '%' : '0%';
             const inrRevenue = `₹${(Number(prem.inr_revenue_paise) / 100).toFixed(0)}`;
+            const usdRevenue = `$${(Number(prem.usd_revenue_cents || 0) / 100).toFixed(2)}`;
             const shareRate = c.cards_created > 0 ? ((shares.shares / c.cards_created) * 100).toFixed(0) + '%' : '0%';
 
             return {
@@ -263,6 +270,7 @@ async function run() {
                 'Intent V/P/G/U': `${prem.vip_intent || 0}/${prem.premiere_intent || 0}/${prem.group_intent || 0}/${prem.universe_intent || 0}`,
                 'Prem Paid': `${prem.paid_orders} (${convPct})`,
                 Revenue: inrRevenue,
+                'Revenue USD': usdRevenue,
             };
         });
 
@@ -404,13 +412,88 @@ async function run() {
             SELECT
                 "event",
                 NULLIF(split_part(COALESCE("path", ''), '#', 2), '') AS plan,
-                COUNT(*)::int AS count,
-                COALESCE(SUM("amount"), 0)::int AS amount
+                COUNT(*)::int AS count
             FROM "SupportEvent"
             WHERE "event" IN ('plan_view', 'plan_select', 'upgrade_click', 'upgrade_success')
               AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
             GROUP BY 1, 2
             ORDER BY 1, 2
+        `;
+
+        // Money on events: only rows with a currency are minor units (see the
+        // header), so this never mixes them with older whole-unit amounts.
+        const eventAmountRows = await prisma.$queryRaw`
+            SELECT
+                "event",
+                "currency",
+                COUNT(*)::int AS count,
+                COALESCE(SUM("amount"), 0)::bigint AS minor
+            FROM "SupportEvent"
+            WHERE "currency" IS NOT NULL
+              AND "amount" IS NOT NULL
+              AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1, 2
+            ORDER BY 1, 2
+        `;
+        // How checkouts ended. `label` is the decline code / failure reason;
+        // upgrade_order_failed is the old catch-all kept for one release, so
+        // it is listed but is not the sum of the specific outcomes.
+        const checkoutOutcomeRows = await prisma.$queryRaw`
+            SELECT
+                "event",
+                COALESCE("label", '') AS label,
+                COUNT(*)::int AS count,
+                COUNT(DISTINCT "sessionId")::int AS sessions
+            FROM "SupportEvent"
+            WHERE "event" IN ('checkout_open', 'checkout_dismiss', 'payment_failed', 'order_failed', 'grant_stuck', 'upgrade_order_failed')
+              AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1, 2
+            ORDER BY 1, count DESC
+        `;
+        // Distinct browser tabs per step (sessionId), so one person tapping
+        // five times counts once. Older events have no sessionId.
+        const sessionStepRows = await prisma.$queryRaw`
+            SELECT "event", COUNT(DISTINCT "sessionId")::int AS sessions
+            FROM "SupportEvent"
+            WHERE "sessionId" IS NOT NULL
+              AND "event" IN ('plan_view', 'plan_select', 'upgrade_click', 'checkout_start', 'checkout_open', 'checkout_dismiss', 'payment_failed', 'order_failed', 'grant_stuck', 'upgrade_success', 'premium_unlock')
+              AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1
+        `;
+        // Of the sessions that opened Razorpay, how many went on to an unlock.
+        const checkoutSessionRows = await prisma.$queryRaw`
+            WITH opened AS (
+                SELECT "sessionId", MIN("createdAt") AS first_open
+                FROM "SupportEvent"
+                WHERE "event" = 'checkout_open'
+                  AND "sessionId" IS NOT NULL
+                  AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+                GROUP BY 1
+            )
+            SELECT
+                COUNT(*)::int AS opened_sessions,
+                COUNT(*) FILTER (WHERE EXISTS (
+                    SELECT 1 FROM "SupportEvent" s
+                    WHERE s."sessionId" = o."sessionId"
+                      AND s."event" IN ('upgrade_success', 'premium_unlock', 'pass_success')
+                      AND s."createdAt" >= o.first_open
+                ))::int AS converted_sessions
+            FROM opened o
+        `;
+        // Server-side premium_paid events (tier in label, card in cardId) next
+        // to paid orders: a gap means a missed event, not a missed payment.
+        const paidEventRows = await prisma.$queryRaw`
+            SELECT
+                COALESCE("label", 'unknown') AS tier,
+                "currency",
+                COUNT(*)::int AS events,
+                COUNT(DISTINCT "cardId")::int AS cards,
+                COALESCE(SUM("amount"), 0)::bigint AS minor
+            FROM "SupportEvent"
+            WHERE "event" = 'premium_paid'
+              AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1, 2
+            ORDER BY minor DESC, events DESC
         `;
 
         const paidOrders = paidByTier.map((r) => ({
@@ -428,6 +511,46 @@ async function run() {
             upgradeByPlan[plan] = upgradeByPlan[plan] || { plan_view: 0, plan_select: 0, upgrade_click: 0, upgrade_success: 0 };
             upgradeByPlan[plan][r.event] = r.count;
         }
+        const eventAmounts = eventAmountRows.map((r) => ({
+            event: r.event,
+            currency: r.currency,
+            count: r.count,
+            minor: Number(r.minor),
+            label: formatCurrency(Number(r.minor), r.currency),
+        }));
+        const checkoutOutcomes = checkoutOutcomeRows.map((r) => ({
+            event: r.event,
+            reason: r.label || null,
+            count: r.count,
+            sessions: r.sessions,
+        }));
+        const sessionsByStep = Object.fromEntries(sessionStepRows.map((r) => [r.event, r.sessions]));
+        const checkoutSessions = {
+            opened: checkoutSessionRows[0]?.opened_sessions || 0,
+            converted: checkoutSessionRows[0]?.converted_sessions || 0,
+        };
+        checkoutSessions.pctConverted = checkoutSessions.opened
+            ? +((checkoutSessions.converted / checkoutSessions.opened) * 100).toFixed(1)
+            : null;
+        const paidEvents = paidEventRows.map((r) => ({
+            tier: r.tier,
+            currency: r.currency || null,
+            events: r.events,
+            cards: r.cards,
+            // Rows from before the currency column carry no usable amount.
+            minor: r.currency ? Number(r.minor) : null,
+        }));
+        // Paid orders vs premium_paid events, per tier. Events without a
+        // currency (older rows) still count toward the tier.
+        const eventsByTier = {};
+        for (const r of paidEvents) eventsByTier[r.tier] = (eventsByTier[r.tier] || 0) + r.events;
+        const ordersByTier = {};
+        for (const r of paidOrders) ordersByTier[r.tier] = (ordersByTier[r.tier] || 0) + r.paidOrders;
+        const paidReconciliation = [...new Set([...Object.keys(ordersByTier), ...Object.keys(eventsByTier)])].sort().map((tier) => ({
+            tier,
+            paidOrders: ordersByTier[tier] || 0,
+            paidEvents: eventsByTier[tier] || 0,
+        }));
         const engagementBase = eventCounts.reveal_gate_view || 0;
         const premiereEngagement = ['reveal_gate_view', 'voice_note_play', 'film_open', 'secret_gift_reveal'].map((event) => {
             const count = eventCounts[event] || 0;
@@ -451,6 +574,12 @@ async function run() {
                 paywall: funnel(eventCounts, ['paywall_view', 'paywall_cta_click', 'checkout_start', 'premium_unlock']),
             },
             upgradeByPlan,
+            eventAmounts,
+            checkoutOutcomes,
+            sessionsByStep,
+            checkoutSessions,
+            paidEvents,
+            paidReconciliation,
             premiereEngagement,
             recipientCtas: {
                 reply: replies,
@@ -622,6 +751,29 @@ async function run() {
         if (Object.keys(upgradeByPlan).length > 0) {
             console.log('   Upgrade steps by plan');
             console.table(upgradeByPlan);
+        }
+        if (eventAmounts.length > 0) {
+            console.log('   Money on events (minor units summed per currency)');
+            console.table(
+                eventAmounts.map((r) => ({ Event: r.event, Currency: r.currency, Count: r.count, Amount: r.label }))
+            );
+        }
+        if (checkoutOutcomes.length > 0) {
+            console.log('   Checkout outcomes (why people did not pay)');
+            console.table(
+                checkoutOutcomes.map((r) => ({ Event: r.event, Reason: r.reason || '—', Count: r.count, Sessions: r.sessions }))
+            );
+        }
+        if (Object.keys(sessionsByStep).length > 0) {
+            console.log('   Distinct sessions per step');
+            console.table(sessionsByStep);
+            console.log(
+                `   ↳ ${checkoutSessions.converted}/${checkoutSessions.opened} sessions that opened checkout went on to unlock (${pct(checkoutSessions.pctConverted)}).`
+            );
+        }
+        if (paidReconciliation.length > 0) {
+            console.log('   Paid orders vs premium_paid events');
+            console.table(paidReconciliation.map((r) => ({ Tier: r.tier, 'Paid orders': r.paidOrders, 'Paid events': r.paidEvents })));
         }
         console.log('   Premiere engagement (recipients)');
         console.table(

@@ -201,12 +201,15 @@ export default function RootLayout({ children }) {
           </>
         )}
 
-        {/* Cloudflare Web Analytics */}
-        <Script
-          src="https://static.cloudflareinsights.com/beacon.min.js"
-          strategy="afterInteractive"
-          data-cf-beacon='{"token": "59ceaa3fbfc34f339c861188d2d6a2a7"}'
-        />
+        {/* Cloudflare Web Analytics: production only (the beacon rejects
+            localhost and every dev/preview origin with a console error). */}
+        {process.env.NODE_ENV === 'production' && (
+          <Script
+            src="https://static.cloudflareinsights.com/beacon.min.js"
+            strategy="afterInteractive"
+            data-cf-beacon='{"token": "59ceaa3fbfc34f339c861188d2d6a2a7"}'
+          />
+        )}
 
         <ToasterLazy />
       </body>

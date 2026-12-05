@@ -284,7 +284,7 @@ export default function GiftReadyPanel({
                             {isTest
                                 ? 'Nothing was charged.'
                                 : !fresh
-                                    ? 'Saved on this device. The link never expires.'
+                                    ? 'Saved on this device. We set no expiry date on the link.'
                                     : buyerEmail
                                         ? `Your receipt and this link are on their way to ${buyerEmail}.`
                                         : 'No email was added, so this page is your receipt. Save the link somewhere safe.'}

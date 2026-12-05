@@ -161,9 +161,11 @@ test.describe('share tracking', () => {
     // The modal WhatsApp control is a real external anchor. Neutralise the
     // navigation so the test never opens WhatsApp; the click handler still runs.
     const whatsapp = dialog.getByRole('link', { name: /Share to WhatsApp/ });
+    // (An href="#" would push a fragment history entry, which the sheet's
+    // back-to-close handling correctly treats as Back.)
     await whatsapp.evaluate((a) => {
       a.removeAttribute('target');
-      a.setAttribute('href', '#');
+      a.addEventListener('click', (e) => e.preventDefault());
     });
     await whatsapp.click();
     await cards.waitForShareEvent(card.id, {

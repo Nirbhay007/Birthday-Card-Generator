@@ -23,6 +23,20 @@ function progressFor(phase, uploaded, total) {
     return total > 0 ? 0.86 : 0.55;
 }
 
+const MAX_NAMES = 3;
+
+// 'None of your 3 photos uploaded.' / 'Didn't upload: a.jpg, b.jpg and 2 more.'
+function failedPhotos(error, total) {
+    const names = Array.isArray(error?.names) ? error.names.filter((n) => typeof n === 'string' && n.trim()) : [];
+    if (names.length) {
+        const shown = names.slice(0, MAX_NAMES).map((n) => n.trim());
+        const more = names.length - shown.length;
+        return `Didn’t upload: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+    }
+    if (total > 0) return total === 1 ? 'Your photo didn’t upload.' : `None of your ${total} photos uploaded.`;
+    return '';
+}
+
 function GiftMark({ reduce, progress, showRing }) {
     const draw = (delay) => (reduce
         ? { initial: false, animate: { pathLength: 1 } }
@@ -78,13 +92,17 @@ function GiftMark({ reduce, progress, showRing }) {
 
 /**
  * WrapOverlay({ open, phase: 'upload'|'ribbon'|'lights', uploaded, total, name,
- *               error: null | { kind: 'photos'|'create', message }, onRetry, onSkipPhotos, onBack })
+ *               error: null | { kind: 'photos'|'create', message, names? }, onRetry, onSkipPhotos, onBack })
  *
  * 'Wrapping your surprise': a full-screen paper overlay (z 60, role=status,
  * aria-live polite) shown while Generate uploads photos and creates the card.
  * The Ribbon strokes on over 900ms inside an upload progress ring; the copy
  * follows the real work. Reduced motion: static art, text and a progress bar.
- * Failures render inline with retry choices, never a browser dialog.
+ * Failures render inline, never a browser dialog, and always offer a way back:
+ * 'Try again', 'Create without photos' (photo failures) and 'Back to editing'
+ * (also Escape), because the form behind the overlay is inert. A photo failure
+ * says how many photos did not go through, and names them when the caller
+ * passes error.names (file names).
  */
 export default function WrapOverlay({ open, phase = 'ribbon', uploaded = 0, total = 0, name, error, onRetry, onSkipPhotos, onBack }) {
     const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
@@ -106,6 +124,7 @@ export default function WrapOverlay({ open, phase = 'ribbon', uploaded = 0, tota
     const text = copyFor(phase, uploaded, total);
     const progress = progressFor(phase, uploaded, total);
     const who = (name || '').trim();
+    const failed = error?.kind === 'photos' ? failedPhotos(error, total) : '';
 
     return createPortal(
         <div
@@ -114,6 +133,12 @@ export default function WrapOverlay({ open, phase = 'ribbon', uploaded = 0, tota
             aria-live="polite"
             tabIndex={-1}
             data-wrap-overlay=""
+            onKeyDown={(event) => {
+                if (error && event.key === 'Escape') {
+                    event.preventDefault();
+                    onBack?.();
+                }
+            }}
             className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-paper px-6 text-center outline-none"
             style={{ backgroundImage: 'var(--grain-paper)', backgroundSize: '128px 128px' }}
         >
@@ -128,6 +153,9 @@ export default function WrapOverlay({ open, phase = 'ribbon', uploaded = 0, tota
                     <p className="mt-2 text-[15px] leading-relaxed text-muted [text-wrap:pretty]">
                         {error.message || 'Please check your connection and try again.'} Your words, look and photos are still here.
                     </p>
+                    {failed ? (
+                        <p className="mt-2 break-words text-[15px] font-medium leading-relaxed text-ink [text-wrap:pretty]">{failed}</p>
+                    ) : null}
                     <div className="mt-6 flex flex-col gap-2">
                         <Button ref={retryRef} variant="primary" size="lg" fullWidth onClick={onRetry}>
                             Try again
@@ -136,11 +164,10 @@ export default function WrapOverlay({ open, phase = 'ribbon', uploaded = 0, tota
                             <Button variant="secondary" size="lg" fullWidth onClick={onSkipPhotos}>
                                 Create without photos
                             </Button>
-                        ) : (
-                            <Button variant="ghost" size="lg" fullWidth onClick={onBack}>
-                                Back to editing
-                            </Button>
-                        )}
+                        ) : null}
+                        <Button variant="ghost" size="lg" fullWidth onClick={onBack}>
+                            Back to editing
+                        </Button>
                     </div>
                 </div>
             ) : (

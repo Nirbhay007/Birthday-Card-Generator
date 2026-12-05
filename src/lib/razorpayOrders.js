@@ -143,6 +143,102 @@ export function normalizeBoundTo(value) {
     return clean || raw || null;
 }
 
+/**
+ * The studio parameters of a /premium link (PremiumPage SNAP_PARAMS). These
+ * are the only query parameters ever copied from a stored snapshot into an
+ * emailed or resumed link: anything else a buyer put in the snapshot (keys,
+ * tracking, free text under other names) is dropped.
+ */
+export const UNIVERSE_SNAPSHOT_PARAMS = [
+    'occasion', 'to', 'from', 'age', 'msg', 'rs', 'vs', 'theme', 'music', 'musicUrl', 'musicName', 'for', 'mode', 'photo', 'pics',
+];
+
+function parseSnapshot(value) {
+    if (typeof value !== 'string' || !value.trim()) return null;
+    try {
+        return new URL(value.trim(), 'https://birthdaygen.local');
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The recipient a /premium snapshot was made for, normalised like boundTo.
+ * null when the URL is not a /premium link or has no `to`.
+ */
+export function boundToFromSnapshot(snapshotUrl) {
+    const u = parseSnapshot(snapshotUrl);
+    if (!u || u.pathname.replace(/\/+$/, '') !== '/premium') return null;
+    return normalizeBoundTo(u.searchParams.get('to') || '');
+}
+
+/**
+ * A checkout snapshot made safe to store (→ string | null). Only a /premium
+ * link survives: another path, a non-http(s) URL, or an absolute URL on a
+ * host that is not ours (`allowedHosts`, lower-case `host[:port]`) is
+ * dropped. The hash and credential-like parameters (key, resume, rt, fresh)
+ * are removed, so a stored snapshot can never carry an unlock key.
+ */
+export function cleanUniverseSnapshot(value, { allowedHosts = [] } = {}) {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    const u = parseSnapshot(raw);
+    if (!u || !/^https?:$/.test(u.protocol) || u.pathname.replace(/\/+$/, '') !== '/premium') return null;
+    const absolute = /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//');
+    if (absolute && !allowedHosts.map((h) => String(h).toLowerCase()).includes(u.host.toLowerCase())) return null;
+    u.hash = '';
+    for (const k of ['key', 'resume', 'rt', 'fresh']) u.searchParams.delete(k);
+    return absolute ? u.toString() : `${u.pathname}${u.search}`;
+}
+
+/**
+ * `to=…&from=…` (whitelisted studio parameters only, no key) of a stored
+ * /premium snapshot. '' when it is not a /premium link or has no recipient.
+ */
+export function universeSnapshotParams(snapshotUrl) {
+    const u = parseSnapshot(snapshotUrl);
+    if (!u || u.pathname.replace(/\/+$/, '') !== '/premium' || !u.searchParams.get('to')) return '';
+    const q = new URLSearchParams();
+    for (const k of UNIVERSE_SNAPSHOT_PARAMS) {
+        const v = u.searchParams.get(k);
+        if (v) q.set(k, v);
+    }
+    return q.get('to') ? q.toString() : '';
+}
+
+/**
+ * The hosts a snapshot URL may name: this request's host and the configured
+ * site host. (Order and verify routes pass the result to cleanUniverseSnapshot.)
+ */
+export function snapshotHosts(request) {
+    const hosts = new Set();
+    try {
+        if (request?.url) hosts.add(new URL(request.url).host.toLowerCase());
+    } catch { }
+    const header = request?.headers?.get?.('host');
+    if (header) hosts.add(String(header).toLowerCase());
+    for (const site of [process.env.NEXT_PUBLIC_SITE_URL, 'https://birthday.nirbhay.online']) {
+        try {
+            if (site) hosts.add(new URL(String(site).trim()).host.toLowerCase());
+        } catch { }
+    }
+    return [...hosts];
+}
+
+/**
+ * Buyer-supplied receipt contact (email and/or phone). Optional, never shown
+ * on the card, and only used for support recovery. Control characters are
+ * stripped so the value can never forge a second line in an admin view.
+ */
+export function cleanBuyerContact(value) {
+    if (typeof value !== 'string') return null;
+    const clean = value
+        .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+    return clean || null;
+}
+
 // PremiumOrder.snapshotUrl is TEXT. A full universe (letter, reasons, vows,
 // 12 photos) is a few thousand characters; this cap only stops abuse.
 export const SNAPSHOT_MAX = 32000;
@@ -211,7 +307,9 @@ export function inferFromPlan(tier, amount, currency) {
  * → { plan, included, repriced, quote }
  *   plan      the card's current plan (null when unknown or not a card tier)
  *   included  the card already has this tier's plan: never charge again
- *   repriced  the card's plan rose since the order: start a fresh order
+ *   repriced  the card's plan CHANGED since the order was made (up: it would
+ *             overcharge; down, e.g. after a refund: it would grant the plan
+ *             for less than it now costs): start a fresh order instead
  *   quote     what a fresh order would charge now ({ minor, label, currency })
  */
 export function orderFreshness(tier, amount, currency, page) {
@@ -225,7 +323,7 @@ export function orderFreshness(tier, amount, currency, page) {
     return {
         plan,
         included: false,
-        repriced: PLAN_RANK[plan] > PLAN_RANK[orderedFrom],
+        repriced: PLAN_RANK[plan] !== PLAN_RANK[orderedFrom],
         quote: q ? { minor: q.minor, label: q.label, currency: q.currency } : null,
     };
 }

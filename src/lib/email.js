@@ -26,7 +26,9 @@ import { isBirthdayRelevant } from '@/lib/cardDates';
 import { pollTokenFor } from '@/lib/premiumTokens';
 import { isValidEmail } from '@/lib/utils';
 import { PREMIERE_ENABLED, TIERS, isTierId } from '@/lib/pricing';
-import { inferFromPlan, orderFreshness } from '@/lib/razorpayOrders';
+import { resolveRazorpayKeys } from '@/lib/razorpayKeys';
+import { fetchRazorpayOrder, inferFromPlan, orderFreshness, universeSnapshotParams } from '@/lib/razorpayOrders';
+import { queueAlert } from '@/lib/alerts';
 
 const DEFAULT_SITE_URL = 'https://birthday.nirbhay.online';
 const UNSUBSCRIBE_TOKEN_TTL_MS = 400 * 24 * 60 * 60 * 1000; // 400 days
@@ -101,8 +103,13 @@ export function mergeBuyerContacts(existing, incoming) {
 /**
  * Send one email. Returns { ok: true, id } or { ok: false, reason, error }.
  * `kind` and `reference` are logged instead of the recipient address.
+ *
+ * `idempotencyKey` (optional, ≤ 256 chars) is sent to Resend as the
+ * Idempotency-Key header: sending the same key again within 24 hours returns
+ * the first send instead of emailing twice (a retry after a lost response, a
+ * cron re-run). Reuse a key only for the same payload.
  */
-export async function sendEmail({ to, subject, html, text, headers, replyTo, kind = 'email', reference = '' }) {
+export async function sendEmail({ to, subject, html, text, headers, replyTo, idempotencyKey, kind = 'email', reference = '' }) {
     const recipient = typeof to === 'string' ? to.trim() : '';
     if (!isValidEmail(recipient)) {
         return { ok: false, reason: 'invalid_recipient' };
@@ -124,15 +131,19 @@ export async function sendEmail({ to, subject, html, text, headers, replyTo, kin
 
     try {
         const resend = new Resend(apiKey);
-        const { data, error } = await resend.emails.send({
-            from,
-            to: [recipient],
-            subject: cleanSubject(subject),
-            html,
-            ...(text ? { text } : {}),
-            ...(reply && isValidEmail(reply) ? { replyTo: reply } : {}),
-            ...(headers && Object.keys(headers).length ? { headers } : {}),
-        });
+        const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim().slice(0, 256) : '';
+        const { data, error } = await resend.emails.send(
+            {
+                from,
+                to: [recipient],
+                subject: cleanSubject(subject),
+                html,
+                ...(text ? { text } : {}),
+                ...(reply && isValidEmail(reply) ? { replyTo: reply } : {}),
+                ...(headers && Object.keys(headers).length ? { headers } : {}),
+            },
+            key ? { idempotencyKey: key } : undefined
+        );
 
         if (error) {
             console.error(`[Email] ${kind} rejected by Resend (${reference || 'no ref'}):`, error?.message || error);
@@ -202,7 +213,7 @@ function magicLinkForOrder(order) {
         try {
             const url = new URL(snapshot);
             const own = new URL(siteUrl());
-            if (url.origin === own.origin && /^https?:$/.test(url.protocol)) {
+            if (url.origin === own.origin && /^https?:$/.test(url.protocol) && url.pathname.replace(/\/+$/, '') === '/premium') {
                 // Snapshot keeps the recipient/sender params; set() replaces
                 // any stale key with the canonical token for this order.
                 url.searchParams.set('key', order.unlockToken);
@@ -210,7 +221,10 @@ function magicLinkForOrder(order) {
             }
         } catch { }
     }
-    return `${siteUrl()}/premium?key=${encodeURIComponent(order.unlockToken)}`;
+    // No usable snapshot: the key is bound to a recipient, so the link must
+    // name them or it would open as "made for someone else".
+    const bound = typeof order?.boundTo === 'string' && order.boundTo ? `to=${encodeURIComponent(order.boundTo)}&` : '';
+    return `${siteUrl()}/premium?${bound}key=${encodeURIComponent(order.unlockToken)}`;
 }
 
 /** The buyer's own edit link: the magic link plus edit=1 (PremiumPage). */
@@ -255,6 +269,7 @@ export async function sendReceiptForOrder(orderId) {
                 snapshotUrl: true,
                 buyerContact: true,
                 receiptSentAt: true,
+                boundTo: true,
             },
         });
     } catch (err) {
@@ -329,11 +344,15 @@ export async function sendReceiptForOrder(orderId) {
         fromPlan: inferFromPlan(tier, order.amount, order.currency),
     });
 
+    // The idempotency key makes the retry below (and a re-claim after a lost
+    // response) safe: Resend answers the first send instead of emailing twice.
+    const idempotencyKey = `receipt:${orderId}`;
     let result = await sendEmail({
         to: email,
         subject,
         html,
         text,
+        idempotencyKey,
         kind: 'receipt',
         reference: orderId,
     });
@@ -347,6 +366,7 @@ export async function sendReceiptForOrder(orderId) {
             subject,
             html,
             text,
+            idempotencyKey,
             kind: 'receipt',
             reference: orderId,
         });
@@ -372,18 +392,48 @@ export async function sendReceiptForOrder(orderId) {
 /**
  * The universe a /premium order was made for, as `to=…&from=…&` (no key), so
  * the recovery link reopens the giver's own names and letter instead of the
- * default studio. Empty when the order has no usable snapshot.
+ * default studio. Only the studio parameters are copied (never keys or free
+ * extra parameters). With no usable snapshot the bound recipient name stands
+ * in. Empty when the order has neither.
  */
-function universeSnapshotQuery(snapshotUrl) {
-    if (typeof snapshotUrl !== 'string' || !snapshotUrl.trim()) return '';
+function universeResumeQuery(order) {
+    const q = universeSnapshotParams(order?.snapshotUrl);
+    if (q) return `${q}&`;
+    return typeof order?.boundTo === 'string' && order.boundTo ? `to=${encodeURIComponent(order.boundTo)}&` : '';
+}
+
+/** The bare mailbox of EMAIL_REPLY_TO / EMAIL_FROM ("Name <a@b.c>" → "a@b.c"). */
+function replyMailbox() {
+    for (const raw of [process.env.EMAIL_REPLY_TO, senderFrom()]) {
+        const value = (raw || '').trim();
+        if (!value) continue;
+        const angle = value.match(/<([^<>\s]+)>/);
+        const candidate = angle ? angle[1] : value;
+        if (isValidEmail(candidate)) return candidate;
+    }
+    return '';
+}
+
+/** List-Unsubscribe for mail sent to an address a stranger typed into a form. */
+function listUnsubscribeHeaders() {
+    const mailbox = replyMailbox();
+    return mailbox ? { 'List-Unsubscribe': `<mailto:${mailbox}?subject=Unsubscribe>` } : {};
+}
+
+/**
+ * Take an order out of the recovery queue for good (its birthday passed, the
+ * card already has the plan, the buyer paid another way). Without this the
+ * row stays at the front of the oldest-first queue and crowds out real
+ * nudges. Never throws.
+ */
+export async function markRecoverySkipped(orderId) {
     try {
-        const u = new URL(snapshotUrl.trim(), 'https://birthdaygen.local');
-        if (u.pathname !== '/premium' || !u.searchParams.get('to')) return '';
-        for (const k of ['key', 'gift', 'resume', 'rt', 'fresh']) u.searchParams.delete(k);
-        const q = u.searchParams.toString();
-        return q ? `${q}&` : '';
-    } catch {
-        return '';
+        await prisma.premiumOrder.updateMany({
+            where: { orderId, recoverySentAt: null, recoverySkippedAt: null },
+            data: { recoverySkippedAt: new Date() },
+        });
+    } catch (err) {
+        console.error(`[Email] recovery skip mark failed for ${orderId}:`, err?.message || err);
     }
 }
 
@@ -393,6 +443,10 @@ function universeSnapshotQuery(snapshotUrl) {
  * Claims `recoverySentAt` atomically before sending, exactly like receipts.
  * The resume link carries the order id plus its poll token, so the buyer can
  * finish the exact checkout from the email without exposing an unlock key.
+ *
+ * Nothing is claimed unless every check could be answered: a card lookup
+ * that errors returns db_error (retried next run), and an order Razorpay
+ * reports as paid is never nudged.
  */
 export async function sendRecoveryForOrder(orderId) {
     if (typeof orderId !== 'string' || !orderId) {
@@ -413,6 +467,7 @@ export async function sendRecoveryForOrder(orderId) {
                 buyerContact: true,
                 recoverySentAt: true,
                 snapshotUrl: true,
+                boundTo: true,
             },
         });
     } catch (err) {
@@ -432,7 +487,8 @@ export async function sendRecoveryForOrder(orderId) {
 
     // Resolve the card before claiming the order: a nudge sent after the
     // birthday has passed is worse than no nudge, and it should never consume
-    // the one-shot claim.
+    // the one-shot claim. A failed lookup must not read as "no card": that
+    // would pass every freshness check and nudge a card that already has it.
     let recipientName = '';
     let birthdayDate = null;
     let cardPage = null;
@@ -442,23 +498,56 @@ export async function sendRecoveryForOrder(orderId) {
                 where: { id: order.pageId },
                 select: { recipientName: true, birthdayDate: true, plan: true, isVip: true, isVipPro: true, isGroup: true },
             });
-            recipientName = cardPage?.recipientName || '';
-            birthdayDate = cardPage?.birthdayDate || null;
-        } catch { }
+        } catch (err) {
+            console.error(`[Email] recovery card lookup failed for ${orderId}:`, err?.message || err);
+            return { sent: false, reason: 'db_error' };
+        }
+        if (!cardPage) {
+            await markRecoverySkipped(orderId);
+            return { sent: false, reason: 'card_missing' };
+        }
+        recipientName = cardPage.recipientName || '';
+        birthdayDate = cardPage.birthdayDate || null;
     }
     if (!isBirthdayRelevant(birthdayDate)) {
+        await markRecoverySkipped(orderId);
         return { sent: false, reason: 'birthday_passed' };
     }
     // The card already has this plan (bought through another order), or it
     // moved up a plan since, so resuming this order would overcharge.
     const fresh = orderFreshness(order.tier, order.amount, order.currency, cardPage);
-    if (fresh.included) return { sent: false, reason: 'already_included' };
-    if (fresh.repriced) return { sent: false, reason: 'repriced' };
+    if (fresh.included) {
+        await markRecoverySkipped(orderId);
+        return { sent: false, reason: 'already_included' };
+    }
+    if (fresh.repriced) {
+        await markRecoverySkipped(orderId);
+        return { sent: false, reason: 'repriced' };
+    }
 
     // The resume link is signed with the poll token. Without a secret there
     // is no safe link to send, so do not consume the one-shot claim.
     const token = pollTokenFor(orderId);
     if (!token) return { sent: false, reason: 'no_secret' };
+
+    // The local row says unpaid, but Razorpay may know better (a webhook that
+    // never arrived): never ask someone who already paid to pay again. A
+    // lookup that fails is not evidence either way, so it does not block.
+    const { keyId, secret } = resolveRazorpayKeys();
+    if (keyId && secret) {
+        const remote = await fetchRazorpayOrder(orderId, { keyId, secret });
+        if (remote && remote.amount_paid > 0) {
+            await markRecoverySkipped(orderId);
+            queueAlert({
+                title: 'Paid order is not recorded locally',
+                message: `Razorpay shows order ${orderId.slice(0, 40)} as paid (${remote.amount_paid} minor units), but the PremiumOrder row is still ${order.status}. The recovery email was NOT sent. Check the webhook deliveries in the Razorpay dashboard.`,
+                level: 'critical',
+                key: `unrecorded-paid:${orderId}`,
+                throttleMs: 6 * 60 * 60 * 1000,
+            });
+            return { sent: false, reason: 'already_paid' };
+        }
+    }
 
     const claimAt = new Date();
     try {
@@ -477,7 +566,7 @@ export async function sendRecoveryForOrder(orderId) {
     // device; never count it as the recipient opening the card.
     const resumeUrl = order.pageId
         ? `${siteUrl()}/b/${order.pageId}?${resumeQuery}&owner=1`
-        : `${siteUrl()}/premium?${universeSnapshotQuery(order.snapshotUrl)}${resumeQuery}`;
+        : `${siteUrl()}/premium?${universeResumeQuery(order)}${resumeQuery}`;
 
     const tier = isTierId(order.tier) ? order.tier : 'universe';
     const { subject, html, text } = renderRecoveryEmail({
@@ -490,11 +579,15 @@ export async function sendRecoveryForOrder(orderId) {
         fromPlan: inferFromPlan(tier, order.amount, order.currency),
     });
 
+    const idempotencyKey = `recovery:${orderId}`;
+    const headers = listUnsubscribeHeaders();
     let result = await sendEmail({
         to: email,
         subject,
         html,
         text,
+        headers,
+        idempotencyKey,
         kind: 'recovery',
         reference: orderId,
     });
@@ -506,6 +599,8 @@ export async function sendRecoveryForOrder(orderId) {
             subject,
             html,
             text,
+            headers,
+            idempotencyKey,
             kind: 'recovery',
             reference: orderId,
         });

@@ -1,7 +1,7 @@
 'use client';
 
 import '@/app/premium/premium.css';
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
     Download,
     Heart,
@@ -21,15 +21,24 @@ import {
 import CinemaCanvas from './CinemaCanvas';
 import CandleBlower from '@/components/CandleBlower';
 import { BIRTHDAY_OPENED_EVENT } from '@/lib/music';
-import { priceOf } from '@/lib/pricing';
-import { detectRegion } from '@/lib/region';
 import { track } from '@/lib/track';
+import { useBackToClose } from '@/hooks/useBackToClose';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useScrollLock } from '@/hooks/useScrollLock';
 import { getFilmCopy, fill } from './occasions';
 import { Monogram } from './SealGateStatic';
 
 const SCENE_DURATIONS = [6500, 7500, 8500, 12000]; // ms per scene
+const AUDIO_STATE_EVENT = 'bgen:audio_state';
+const NO_AUDIO = { present: false, playing: false };
+
+// The card's AudioPlayer publishes { present, playing } (window.__bgenAudio +
+// the event). The film has no sound of its own: the song is its soundtrack.
+const subscribeAudio = (onChange) => {
+    window.addEventListener(AUDIO_STATE_EVENT, onChange);
+    return () => window.removeEventListener(AUDIO_STATE_EVENT, onChange);
+};
+const readAudio = () => window.__bgenAudio || NO_AUDIO;
 const SCENE_NAMES = ['Overture', 'The memory', 'Heartstrings', 'The wish'];
 const I = { strokeWidth: 1.75, 'aria-hidden': true };
 
@@ -47,6 +56,10 @@ const I = { strokeWidth: 1.75, 'aria-hidden': true };
  *   returns to the trigger, page scroll is locked.
  * - Motion is CSS (transform/opacity), keyed per scene; reduced motion gets
  *   still frames. The canvas pauses when the tab is hidden.
+ * - The soundtrack is the card's own music (AudioPlayer keeps playing; the
+ *   film never ducks it). The mute button mirrors and drives that player, and
+ *   is hidden when the card has none (music 'off').
+ * - Back (phone gesture) closes the film instead of leaving the page.
  * - Styles ship with the component (premium.css), so it renders the same on
  *   /premium, the card page and the upgrade sheet.
  */
@@ -83,7 +96,6 @@ export default function InstantCinemaPlayer({
     const [loveCount, setLoveCount] = useState(0);
     const [candleBlown, setCandleBlown] = useState(false);
     const [ended, setEnded] = useState(false);
-    const [muted, setMuted] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [photoBroken, setPhotoBroken] = useState(false);
 
@@ -111,19 +123,34 @@ export default function InstantCinemaPlayer({
     // Unlocked mid-film (or opened as a gift): the curtain can never stay up.
     if (showPaywallScene && !isTeaser) setShowPaywallScene(false);
 
+    const audio = useSyncExternalStore(subscribeAudio, readAudio, () => NO_AUDIO);
+    const muted = !audio.playing;
+
     useFocusTrap(theaterRef, true, { initialFocusRef: closeRef });
     useScrollLock(true);
 
-    const curtainLabel = useMemo(() => {
-        if (unlockLabel) return unlockLabel;
-        const p = priceOf('universe', detectRegion());
-        return `Unlock everything for ${p?.label || ''}`.trim();
-    }, [unlockLabel]);
+    // Only the giver's teaser has a price on screen: the pricing and region
+    // code is fetched for that alone, so the recipient's film never loads it.
+    const [fallbackLabel, setFallbackLabel] = useState('Unlock everything');
+    useEffect(() => {
+        if (!isTeaser || unlockLabel) return undefined;
+        let alive = true;
+        Promise.all([import('@/lib/pricing'), import('@/lib/region')])
+            .then(([{ priceOf }, { detectRegion }]) => {
+                const p = priceOf('universe', detectRegion());
+                if (alive && p?.label) setFallbackLabel(`Unlock everything for ${p.label}`);
+            })
+            .catch(() => { });
+        return () => { alive = false; };
+    }, [isTeaser, unlockLabel]);
+    const curtainLabel = unlockLabel || fallbackLabel;
 
     const handleDismiss = useCallback(() => {
         if (onClose) onClose();
         else if (onCloseToScroll) onCloseToScroll();
     }, [onClose, onCloseToScroll]);
+
+    useBackToClose(true, handleDismiss, 'film');
 
     const displayQuote = String(quote || '').trim() || 'Of all the moments I keep close, the ones with you shine the brightest.';
     // The letter scene never repeats the memory scene's line word for word.
@@ -317,13 +344,14 @@ export default function InstantCinemaPlayer({
         };
     }, []);
 
-    // ---- Mute: the AudioPlayer owns the actual sound; we ask it to toggle.
+    // ---- Mute: the AudioPlayer owns the actual sound; we ask it to toggle and
+    // follow the state it publishes (so the button never lies).
     const toggleMute = useCallback(() => {
+        if (!audio.present) return;
         try {
             window.dispatchEvent(new CustomEvent('bgen:audio_toggle'));
         } catch { }
-        setMuted((m) => !m);
-    }, []);
+    }, [audio.present]);
 
     // ---- Keyboard: ← → scenes, Space play/pause, Esc close, F fullscreen, M mute
     useEffect(() => {
@@ -478,14 +506,16 @@ export default function InstantCinemaPlayer({
                         {!isTeaser && !ended ? <span className="hidden sm:inline"> · {SCENE_NAMES[currentScene]}</span> : null}
                     </p>
                     <div className="flex items-center gap-1.5">
-                        <button
-                            type="button"
-                            onClick={toggleMute}
-                            className={iconBtn}
-                            aria-label={muted ? 'Unmute background music (M)' : 'Mute background music (M)'}
-                        >
-                            {muted ? <VolumeX size={18} {...I} /> : <Volume2 size={18} {...I} />}
-                        </button>
+                        {audio.present ? (
+                            <button
+                                type="button"
+                                onClick={toggleMute}
+                                className={iconBtn}
+                                aria-label={muted ? 'Unmute background music (M)' : 'Mute background music (M)'}
+                            >
+                                {muted ? <VolumeX size={18} {...I} /> : <Volume2 size={18} {...I} />}
+                            </button>
+                        ) : null}
                         {canFullscreen ? (
                             <button
                                 type="button"
@@ -722,7 +752,7 @@ export default function InstantCinemaPlayer({
                 </div>
                 <p className="mt-1.5 text-center text-xs text-[#f6efe6]/70">
                     Tap anywhere to send hearts
-                    <span className="hidden sm:inline"> · Space play or pause · Arrows change scenes · F fullscreen · M mute</span>
+                    <span className="hidden sm:inline"> · Space play or pause · Arrows change scenes · F fullscreen{audio.present ? ' · M mute' : ''}</span>
                 </p>
             </footer>
         </div>

@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { warmOgImage } from '@/lib/og-warm';
+import { getClientIp } from '@/lib/clientIp';
+import { ipBucket, rateLimit } from '@/lib/rateLimit';
+import { cleanPhotoUrls } from '@/lib/photoUrls';
 import { isValidEmail, sanitizeText } from '@/lib/utils';
 import { VALID_THEMES, buildClientPage, getPlan } from '@/lib/entitlements';
 import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
@@ -9,6 +12,17 @@ import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
 const VALID_TRACKS = ['classic', 'rock', 'off', 'musicbox', 'strings', 'party', 'piano', 'retro', 'acoustic', 'reggae', 'techno', 'beats', 'waltz', 'lullaby', 'fanfare', 'chamber', 'marching'];
 
 const MAX_PHOTOS = 24;
+
+/**
+ * Cards made before edit tokens existed (editToken NULL) have no owner secret,
+ * so nobody can prove ownership. They are locked rather than open to anyone
+ * holding the link; the UI turns this code into "contact support".
+ */
+const LEGACY_LOCKED = {
+    success: false,
+    code: 'legacy_card_locked',
+    error: 'This card was made before editing links existed, so it cannot be changed from here. Contact support and we will help.',
+};
 
 /** Constant-time string comparison for the card's edit token. */
 function tokensMatch(expected, provided) {
@@ -27,7 +41,16 @@ export async function PATCH(request, { params }) {
             return NextResponse.json({ success: false, error: 'Missing card ID' }, { status: 400 });
         }
 
-        const body = await request.json();
+        // Card edits are write traffic: cap them per network before any DB work.
+        const ip = getClientIp(request);
+        if (ip && !(await rateLimit('RL_WRITE', `patch:${ipBucket(ip)}`))) {
+            return NextResponse.json({ success: false, error: 'Too many changes at once. Wait a moment and try again.' }, { status: 429 });
+        }
+
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object') {
+            return NextResponse.json({ success: false, error: 'Invalid request' }, { status: 400 });
+        }
         const {
             theme, music, message, cleanFree, photos,
             birthdayDate, reminderEmail, reminderPhone, remindNextYear,
@@ -39,7 +62,8 @@ export async function PATCH(request, { params }) {
             ? body.editToken
             : request.headers.get('x-edit-token') || '';
 
-        // For cleanFree we need to read existing values — single select query
+        // cleanFree is a read-only echo of the card's public look: it writes
+        // nothing, so it needs no token (and is the one PATCH legacy cards may use).
         if (cleanFree) {
             const existing = await prisma.birthdayPage.findUnique({
                 where: { id },
@@ -63,8 +87,6 @@ export async function PATCH(request, { params }) {
 
         // Ownership gate: the card ID is public (it is in the share link), so
         // edits require the secret handed to the creator at creation time.
-        // Cards created before edit tokens existed (null) keep the legacy
-        // open-edit behavior so existing owners don't lose access.
         const ownership = await prisma.birthdayPage.findUnique({
             where: { id },
             select: { editToken: true, birthdayDate: true, reminderEmail: true },
@@ -72,7 +94,10 @@ export async function PATCH(request, { params }) {
         if (!ownership) {
             return NextResponse.json({ success: false, error: 'Card not found' }, { status: 404 });
         }
-        if (ownership.editToken && !tokensMatch(ownership.editToken, editToken)) {
+        if (!ownership.editToken) {
+            return NextResponse.json(LEGACY_LOCKED, { status: 403 });
+        }
+        if (!tokensMatch(ownership.editToken, editToken)) {
             // The edit token lives only on the phone that made the card.
             return NextResponse.json({ success: false, error: 'To change this card, open it on the phone you made it on.' }, { status: 403 });
         }
@@ -92,15 +117,14 @@ export async function PATCH(request, { params }) {
         }
 
         if (Array.isArray(photos)) {
-            // Replace the whole gallery. Only http(s) URLs survive — these are
-            // upload-service URLs, never arbitrary schemes.
+            // Replace the whole gallery. Only upload-service URLs survive, plus
+            // URLs this card already holds (so saving an old card's gallery
+            // never drops photos stored before the host allowlist existed).
+            const current = await prisma.photo.findMany({ where: { pageId: id }, select: { url: true } });
+            const keep = cleanPhotoUrls(photos, { max: MAX_PHOTOS, allow: new Set(current.map((row) => row.url)) });
             updateData.photos = {
                 deleteMany: {},
-                create: photos
-                    .map((url) => sanitizeText(url, 2000, { trim: true }))
-                    .filter((url) => /^https?:\/\//i.test(url))
-                    .slice(0, MAX_PHOTOS)
-                    .map((url, index) => ({ url, order: index })),
+                create: keep.map((url, index) => ({ url, order: index })),
             };
         }
 

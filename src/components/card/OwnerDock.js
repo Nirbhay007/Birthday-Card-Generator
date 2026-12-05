@@ -1,14 +1,17 @@
 'use client';
 
-import { Crown, Eye, Palette, Share2, SlidersHorizontal } from 'lucide-react';
+import { useEffect } from 'react';
+import { Check, Copy, Crown, Eye, Flame, Palette, Share2, SlidersHorizontal, X } from 'lucide-react';
+import OpenReceipt from '@/components/card/OpenReceipt';
 import { Price } from '@/components/ui/Price';
 import { toast } from '@/components/ui/toast';
 import { usePrice } from '@/hooks/usePrice';
-import { recommendPlan, PLAN_TO_TIER, PREMIERE_ENABLED } from '@/lib/pricing';
+import { midnightAvailable, recommendPlan, PLAN_TO_TIER, PLANS, PREMIERE_ENABLED } from '@/lib/pricing';
 import { FREE_THEMES, FREE_TRACKS } from '@/lib/entitlements';
 import { getPlanIntent } from '@/lib/prefill';
 import { trackShare } from '@/lib/shareTracking';
 
+/** BirthdayExperience keeps a copy (it reserves the room before this chunk loads). */
 export const DOCK_HEIGHT = 84;
 
 export function openUpgrade(plan, source) {
@@ -25,6 +28,8 @@ export function recommendFor(page, currentPlan = 'free') {
         pickedVipTheme: !!page?.originalTheme && !FREE_THEMES.includes(page.originalTheme),
         pickedVipTrack: !!page?.originalMusic && !FREE_TRACKS.includes(page.originalMusic),
         currentPlan,
+        // A birthday that is today or past drops midnight (Premiere) from the pick.
+        birthdayDate: page?.birthdayDate,
     });
 }
 
@@ -174,5 +179,115 @@ export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiere
                 {actions}
             </nav>
         </div>
+    );
+}
+
+/**
+ * CreatorNotice: the owner-only "Creator Mode" card at the top of the page
+ * (open receipt, Copy Link, and the free plan's upgrade button). It lives here,
+ * not in BirthdayExperience, so the pricing it names (Price, plan names, the
+ * dock's recommender) ships in the same lazy owner chunk as the dock.
+ */
+export function CreatorNotice({ name, plan = 'free', paid = false, openReceipt = false, group = false, owner = null, viewCount = 0, loading = false, copied = false, onCopy, onDismiss }) {
+    const planName = PLANS?.[plan]?.name || 'VIP';
+    return (
+        <section role="region" aria-label="Creator view notice" className="bgc-solid rounded-[20px] px-4 py-3.5 shadow-lift">
+            <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                    <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold">
+                        {paid ? (
+                            <Crown size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
+                        ) : (
+                            <Eye size={16} strokeWidth={1.75} className="bgc-ink" aria-hidden="true" />
+                        )}
+                        <span>{paid ? `${planName} Creator Mode` : 'Creator Mode'}</span>
+                    </p>
+                    <p className="bgc-muted m-0 mt-0.5 text-sm">Only you see this. {name} gets a clean surprise.</p>
+                    <div className="mt-2.5">
+                        <OpenReceipt
+                            openReceipt={openReceipt}
+                            group={group}
+                            owner={owner}
+                            viewCount={viewCount}
+                            loading={loading}
+                        />
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    onClick={onDismiss}
+                    className="bgc-focus bgc-muted -mr-2 -mt-1.5 grid h-11 w-11 shrink-0 place-items-center rounded-full"
+                    aria-label="Dismiss creator view notice"
+                >
+                    <X size={18} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-2 min-[420px]:flex min-[420px]:flex-wrap">
+                <button type="button" onClick={onCopy} className="bgc-btn bgc-btn-accent h-11 min-w-0 max-w-full px-4 text-sm">
+                    {copied ? <Check size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" /> : <Copy size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />}
+                    <span className="min-w-0 truncate">{copied ? 'Link Copied!' : `Copy Link for ${name}`}</span>
+                </button>
+                {plan === 'free' ? (
+                    // Outline, not a gold fill: the dock carries the one
+                    // filled upgrade button on screen.
+                    <button type="button" onClick={() => openUpgrade('vip', 'notice')} className="bgc-btn bgc-btn-ghost h-11 px-4 text-sm" style={{ borderColor: '#C8962B' }}>
+                        <Crown size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
+                        <span>Upgrade to VIP · <Price tier="card_vip" /></span>
+                    </button>
+                ) : null}
+            </div>
+        </section>
+    );
+}
+
+/**
+ * ProofBanner: the owner-only nudge once the recipient has sent love. Free
+ * cards are offered the plan recommendFor() picks (VIP by default), VIP cards
+ * Premiere. `onOpen(plan)` opens the upgrade sheet on that plan.
+ */
+export function ProofBanner({ plan = 'free', page, name, heartCount = 0, candleProof = null, onDismiss, onOpen, onShown }) {
+    const proofPlan = plan === 'free' ? recommendFor(page, 'free') || 'vip' : plan === 'vip' ? 'premiere' : null;
+
+    useEffect(() => {
+        if (proofPlan) onShown?.();
+    }, [proofPlan, onShown]);
+
+    if (!proofPlan) return null;
+    return (
+        <section
+            aria-label={plan === 'free' ? 'VIP upgrade suggestion' : 'Premiere upgrade suggestion'}
+            className="bgc-solid relative mx-auto mt-10 w-full max-w-xl rounded-3xl p-5 text-left shadow-lift"
+            style={{ borderColor: 'rgba(242, 193, 78, 0.6)' }}
+        >
+            <button
+                type="button"
+                onClick={onDismiss}
+                aria-label="Dismiss upgrade suggestion"
+                className="bgc-focus bgc-muted absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-full"
+            >
+                <X size={18} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <p className="m-0 pr-10 text-base font-semibold leading-snug">
+                {heartCount} {heartCount === 1 ? 'person has' : 'people have'} sent love to {name}&apos;s card
+            </p>
+            {candleProof ? (
+                <p className="m-0 mt-1.5 flex items-center gap-1.5 text-sm font-semibold">
+                    <Flame size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
+                    {name} blew out the candles
+                </p>
+            ) : null}
+            <p className="bgc-muted m-0 mt-2 text-[15px] leading-relaxed">
+                {proofPlan === 'premiere'
+                    ? `That is the moment worth keeping. Premiere adds your voice, a birthday film${midnightAvailable(page?.birthdayDate) ? ' and a midnight reveal' : ' and a secret gift'}, on this same link.`
+                    : 'That is the moment worth keeping. VIP adds every look and song, all photos and a keepsake they can save.'}
+            </p>
+            <button type="button" onClick={() => onOpen?.(proofPlan)} className="bgc-btn bgc-btn-gold mt-4 h-12 px-5 text-[15px]">
+                <Crown size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                    Make it unforgettable · {plan === 'free' ? '' : '+'}
+                    <Price tier={PLAN_TO_TIER[proofPlan]} upgradeFrom={plan === 'free' ? undefined : plan} />
+                </span>
+            </button>
+        </section>
     );
 }

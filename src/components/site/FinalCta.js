@@ -1,5 +1,6 @@
 import { ArrowRight } from 'lucide-react';
-import Button from '@/components/ui/Button';
+import TrackedCta from './TrackedCta';
+import TrackedLink from './TrackedLink';
 import { cn } from '@/lib/utils';
 import InViewMark from './InViewMark';
 import styles from '@/app/page.module.css';
@@ -40,15 +41,18 @@ export default function FinalCta() {
                     Free to make, ready in thirty seconds, made to be opened on WhatsApp.
                 </p>
                 <div className="mt-9 flex w-full flex-col items-center gap-3 sm:w-auto sm:flex-row sm:gap-4">
-                    <Button as="a" href="#create" variant="velvet" size="lg" className="w-full sm:w-auto" trailing={<ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />}>
+                    <TrackedCta label="final_create" href="#create" variant="velvet" size="lg" className="w-full sm:w-auto" trailing={<ArrowRight size={18} strokeWidth={1.75} aria-hidden="true" />}>
                         Create a free card
-                    </Button>
-                    <a
+                    </TrackedCta>
+                    <TrackedLink
+                        plain
                         href="#pricing"
+                        event="cta_click"
+                        eventData={{ label: 'final_plans' }}
                         className="inline-flex min-h-[48px] items-center px-4 text-[15px] font-semibold text-velvet-ink underline decoration-velvet-muted/60 decoration-1 underline-offset-4 transition-colors hover:decoration-velvet-ink"
                     >
                         See plans
-                    </a>
+                    </TrackedLink>
                 </div>
             </InViewMark>
         </section>

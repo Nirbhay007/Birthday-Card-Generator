@@ -11,9 +11,10 @@ import FlameSpinner from '@/components/ui/FlameSpinner';
 import { Price } from '@/components/ui/Price';
 import CardPreview from '@/components/card-preview/CardPreview';
 import { getPlan, FREE_TRACKS } from '@/lib/entitlements';
-import { PLAN_IDS, PLAN_RANK, PLANS, PREMIERE_ENABLED, TIER_TO_PLAN, TRUST, explainRecommendation, formatMoney, higherPlan } from '@/lib/pricing';
+import { PLAN_IDS, PLAN_RANK, PLAN_TO_TIER, PLANS, PREMIERE_ENABLED, TIER_TO_PLAN, TRUST, explainRecommendation, formatMoney, higherPlan, planCopy } from '@/lib/pricing';
 import { getPlanIntent } from '@/lib/prefill';
 import { loadBuyerContact } from '@/lib/payments';
+import { track } from '@/lib/track';
 import { getTrackName } from '@/lib/music';
 import { DUR, EASE, SPRING, STAGGER, celebrate, haptic } from '@/lib/motion';
 import { usePrice } from '@/hooks/usePrice';
@@ -23,7 +24,7 @@ import BeforeAfterCard, { LOOK_NAMES, pickedVipLook } from './upsell/BeforeAfter
 import PlanPicker, { CheckoutStatus } from './upsell/PlanPicker';
 import ReminderToggle from './upsell/ReminderToggle';
 import ActivationCelebration from './upsell/ActivationCelebration';
-import { useCardCheckout, fetchOwnerCard, readEditToken, trackOnce } from './upsell/useCardCheckout';
+import { useCardCheckout, fetchOwnerCard, planPath, readEditToken, trackOnce } from './upsell/useCardCheckout';
 
 const PremiereSetup = dynamic(() => import('./upsell/PremiereSetup'), {
     ssr: false,
@@ -43,6 +44,31 @@ function hardNavigate(path) {
 }
 const noopSubscribe = () => () => { };
 const getOrigin = () => window.location.origin;
+
+/* ── Sheet query: { uploadWarning, resume, rt } ──────────────────────────────
+   BirthdayExperience passes it as the `query` prop (and strips the params from
+   the address bar); reading window.location stays as the fallback. */
+
+const EMPTY_QUERY = { uploadWarning: 0, resume: '', rt: '' };
+
+function cleanQuery(q) {
+    if (!q || typeof q !== 'object') return null;
+    const warning = parseInt(String(q.uploadWarning ?? '0'), 10);
+    return {
+        uploadWarning: Number.isFinite(warning) && warning > 0 ? warning : 0,
+        resume: typeof q.resume === 'string' ? q.resume : '',
+        rt: typeof q.rt === 'string' ? q.rt : '',
+    };
+}
+
+function readUrlQuery() {
+    try {
+        const q = new URLSearchParams(window.location.search);
+        return cleanQuery({ uploadWarning: q.get('uploadWarning') || '0', resume: q.get('resume') || '', rt: q.get('rt') || '' }) || EMPTY_QUERY;
+    } catch {
+        return EMPTY_QUERY;
+    }
+}
 
 /* ── Card normalisation: every new field is optional (WP6 may lag) ───────── */
 
@@ -124,10 +150,11 @@ function vipLossLine(card) {
 }
 
 /** "Your voice note and midnight reveal are saved. They switch on with Premiere." */
-function premiereLossLine(saved) {
+function premiereLossLine(saved, midnight = true) {
     const items = [];
     if (saved.voice) items.push('voice note');
-    if (saved.reveal) items.push('midnight reveal');
+    // A birthday that is today or past has no midnight left to promise.
+    if (saved.reveal && midnight) items.push('midnight reveal');
     if (saved.secretGift) items.push('secret gift');
     if (!items.length) return null;
     const many = items.length > 1;
@@ -206,9 +233,9 @@ function Reveal({ i = 0, reduce, className, children, as = 'div' }) {
 
 /* ── Body: mounts with the sheet, so every open starts fresh ─────────────── */
 
-function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFreeClose, onPaidClose, onCustomize }) {
+function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef, onUpgraded, onFreeClose, onPaidClose, onCustomize }) {
     const reduce = useReducedMotion();
-    const { region } = usePrice();
+    const { region, upgrade } = usePrice();
     const origin = useSyncExternalStore(noopSubscribe, getOrigin, () => null) || FALLBACK_ORIGIN;
     const cardUrl = `${origin}/b/${card.id}`;
     const rootRef = useRef(null);
@@ -220,19 +247,9 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
     const [selected, setSelected] = useState(initialPlan);
     const [contact, setContact] = useState(() => loadBuyerContact());
     const [success, setSuccess] = useState(null); // { plan, testMode, email }
-    const [query] = useState(() => {
-        try {
-            const q = new URLSearchParams(window.location.search);
-            const warning = parseInt(q.get('uploadWarning') || '0', 10);
-            return {
-                uploadWarning: Number.isFinite(warning) && warning > 0 ? warning : 0,
-                resume: q.get('resume') || '',
-                rt: q.get('rt') || '',
-            };
-        } catch {
-            return { uploadWarning: 0, resume: '', rt: '' };
-        }
-    });
+    // The prop wins when present; the URL is read once as the fallback.
+    const [urlQuery] = useState(readUrlQuery);
+    const query = useMemo(() => cleanQuery(queryProp) || urlQuery, [queryProp, urlQuery]);
     const [resumeInfo, setResumeInfo] = useState(null);
     const [resumeLoading, setResumeLoading] = useState(() => !!(query.resume && query.rt));
     // Only the browser that made the card holds its edit token. A buyer who
@@ -351,7 +368,10 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
         pickedVipTheme: !!pickedVipLook(card.originalTheme),
         pickedVipTrack: !!card.originalMusic && !FREE_TRACKS.includes(card.originalMusic),
         currentPlan: plan,
+        // Today's or a past birthday: VIP is recommended and no midnight is promised.
+        birthdayDate: card.birthdayDate,
     }), [card, relationship, saved, plan]);
+    const midnight = rec.midnight;
 
     const validInitial = initialPlan && PLAN_RANK[initialPlan] > PLAN_RANK[plan] && (initialPlan !== 'premiere' || PREMIERE_ENABLED);
     const selectedPlan = selected && PLAN_RANK[selected] > PLAN_RANK[plan] && (selected !== 'premiere' || PREMIERE_ENABLED)
@@ -362,7 +382,7 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
     const canUpgrade = plan !== 'group';
     const chip = birthdayChip(card.birthdayDate, now);
     const vipLine = free ? vipLossLine(card) : null;
-    const premLine = PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere ? premiereLossLine(saved) : null;
+    const premLine = PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere ? premiereLossLine(saved, midnight) : null;
     // The heading names the plan shown first, so it never says VIP above an
     // expanded Premiere or Group card.
     const lead = selectedPlan || rec.plan;
@@ -370,7 +390,7 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
         ? 'Let the whole gang sign it'
         : free
             ? (lead === 'premiere' ? 'Make it Unforgettable with Premiere' : 'Make it Unforgettable with VIP')
-            : 'Make it a midnight surprise';
+            : midnight ? 'Make it a midnight surprise' : 'Add your voice, a film and a secret gift';
 
     // One instance in both views (same key, same parent): a reminder saved
     // before an upgrade stays on in the success view.
@@ -408,7 +428,7 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
                     ) : null}
                     {(sp === 'premiere' || sp === 'group') && !canEdit ? (
                         <p className="rounded-2xl border border-velvet-line bg-velvet-2 p-4 text-[15px] leading-snug text-velvet-muted text-pretty">
-                            Set up the voice note, midnight reveal and secret gift from the phone where you made this card. It&apos;s the same link.
+                            Set up the {midnight ? 'voice note, midnight reveal and secret gift' : 'voice note and secret gift'} from the phone where you made this card. It&apos;s the same link.
                         </p>
                     ) : null}
                 </ActivationCelebration>
@@ -515,10 +535,12 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
                 ) : null}
 
                 <Reveal i={2} reduce={reduce}>
-                    <BeforeAfterCard card={view} plan={selectedPlan || rec.plan} currentPlan={plan} />
+                    <BeforeAfterCard card={view} plan={selectedPlan || rec.plan} currentPlan={plan} midnight={midnight} />
                 </Reveal>
 
                 <Reveal i={3} reduce={reduce}>
+                    {/* Target of the teaser's "See the upgrade". */}
+                    <div data-upgrade-plans="" tabIndex={-1} className="-mt-1 scroll-mt-4 outline-none" />
                     <PlanPicker
                         card={view}
                         currentPlan={plan}
@@ -530,10 +552,44 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
                         contact={contact}
                         onContactChange={setContact}
                         ownerVoiceUrl={PLAN_RANK[plan] < PLAN_RANK.premiere ? owner?.voiceUrl || null : null}
+                        midnight={midnight}
                     />
                 </Reveal>
             </div>
         </section>
+    ) : null;
+
+    /* ── Recommended-plan teaser: price before the share block, one row ── */
+    const teaserPlan = rec.plan;
+    const teaserQuote = teaserPlan ? upgrade(PLAN_TO_TIER[teaserPlan], plan) : null;
+    const showTeaser = canUpgrade && !!teaserPlan && !!teaserQuote && entry !== 'upgrade' && !resumeLoading && !resumeInfo;
+    const seeUpgrade = () => {
+        track('cta_click', { label: 'sheet_see_upgrade', path: planPath(teaserPlan) });
+        const target = rootRef.current?.querySelector('[data-upgrade-plans]');
+        if (!target) return;
+        try { target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); } catch { target.scrollIntoView(); }
+        try { target.focus({ preventScroll: true }); } catch { }
+    };
+    const teaser = showTeaser ? (
+        <Reveal i={entry === 'created' ? 5 : 1} reduce={reduce}>
+            <section
+                aria-label="Recommended upgrade"
+                className="flex items-center gap-3 rounded-2xl border border-gold-400/40 bg-gold-400/[0.06] px-4 py-3"
+            >
+                <div className="min-w-0 flex-1 text-left">
+                    <p className="flex items-center gap-1.5 text-[15px] font-semibold leading-tight text-velvet-ink">
+                        <Crown size={15} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-gold-300" />
+                        <span className="min-w-0">
+                            {PLANS[teaserPlan].name} <span className="tabular-nums text-gold-300">{teaserQuote.isUpgrade ? `+${teaserQuote.label}` : teaserQuote.label}</span>
+                        </span>
+                    </p>
+                    <p className="mt-1 text-sm leading-snug text-velvet-muted text-pretty">{planCopy(teaserPlan, { midnight }).teaser}</p>
+                </div>
+                <Button variant="vip" size="md" className="shrink-0" onClick={seeUpgrade}>
+                    See the upgrade
+                </Button>
+            </section>
+        </Reveal>
     ) : null;
 
     const share = (
@@ -544,6 +600,7 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
         <div ref={rootRef} className="flex flex-col gap-8 pb-2">
             {header}
             {resumeCard}
+            {teaser}
             {entry === 'upgrade' ? (
                 <>
                     {upgradeBlock}
@@ -562,29 +619,39 @@ function PostCreationBody({ card, entry, initialPlan, titleRef, onUpgraded, onFr
                 <Button variant="velvet" size="lg" fullWidth onClick={onFreeClose}>
                     {entry === 'created' && free ? 'Continue with free card' : 'View card'}
                 </Button>
-                <a
-                    href="/premium"
-                    className="press inline-flex min-h-[44px] items-center gap-1 text-center text-sm text-velvet-muted underline decoration-velvet-muted/40 underline-offset-4 hover:text-velvet-ink"
-                >
-                    <span>
-                        Want a cinematic love-letter version? From <Price tier="universe" />
-                    </span>
-                    <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />
-                </a>
+                {/* A competing exit while the creator is deciding on VIP: only for cards made
+                    earlier (reopened sheet), never on the fresh post-create sheet. */}
+                {entry !== 'created' ? (
+                    <a
+                        href="/premium"
+                        onClick={() => track('sheet_letter_click', { path: '/b/[id]' })}
+                        className="press inline-flex min-h-[44px] items-center gap-1 text-center text-sm text-velvet-muted underline decoration-velvet-muted/40 underline-offset-4 hover:text-velvet-ink"
+                    >
+                        <span>
+                            Want a cinematic love-letter version? From <Price tier="universe" />
+                        </span>
+                        <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />
+                    </a>
+                ) : null}
             </footer>
         </div>
     );
 }
 
 /**
- * PostCreationModal({ isOpen, onClose(result?), entry = 'created'|'upgrade'|'resume', initialPlan = null, card })
+ * PostCreationModal({ isOpen, onClose(result?), entry = 'created'|'upgrade'|'resume', initialPlan = null, card, query })
+ *
+ * `query` ({ uploadWarning, resume, rt }) comes from BirthdayExperience, which
+ * strips those params from the address bar; without it the URL is read.
+ * The recommended plan and every midnight promise follow card.birthdayDate
+ * (today or past: VIP, no 12:00 AM copy).
  *
  * The post-create sheet and the main paywall: celebrate, share first, then
  * show the creator THEIR card upgraded with one honest button per plan.
  * Velvet Sheet: 100dvh bottom sheet on phones, 560px dialog from 768px.
  * After any upgrade, closing navigates to /b/{id}?vip=1 (fresh server render).
  */
-export default function PostCreationModal({ isOpen, onClose, entry = 'created', initialPlan = null, card }) {
+export default function PostCreationModal({ isOpen, onClose, entry = 'created', initialPlan = null, card, query }) {
     const safeCard = useMemo(() => normalizeCard(card), [card]);
     const [upgradedPlan, setUpgradedPlan] = useState(null);
     // Initial focus lands on the title (announced by screen readers) rather
@@ -658,6 +725,7 @@ export default function PostCreationModal({ isOpen, onClose, entry = 'created', 
                     card={safeCard}
                     entry={safeEntry}
                     initialPlan={PLAN_IDS.includes(initialPlan) ? initialPlan : null}
+                    query={query}
                     titleRef={titleRef}
                     onUpgraded={setUpgradedPlan}
                     onFreeClose={handleClose}

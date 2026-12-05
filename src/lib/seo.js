@@ -109,7 +109,7 @@ export function getSoftwareApplicationSchema(siteUrl) {
       '@type': 'AggregateOffer',
       lowPrice: 0,
       highPrice: TOP_PRICE.major,
-      priceCurrency: 'INR',
+      priceCurrency: ENTRY_PRICE.currency,
       // Free plus every paid card plan on sale.
       offerCount: 1 + SALE_TIERS.length,
       availability: 'https://schema.org/InStock',
@@ -144,11 +144,13 @@ export function getWebApplicationSchema(siteUrl) {
     description: `Free browser-based birthday website maker. Create an interactive birthday page with photos, candle blowing, music and custom messages, shareable on WhatsApp instantly. ${FROM_LINE}.`,
     datePublished: SITE_DATE_PUBLISHED,
     dateModified: SITE_DATE_MODIFIED,
+    // Same currency and "free to make" claim as the SoftwareApplication offer.
     offers: {
       '@type': 'Offer',
-      price: '0.00',
-      priceCurrency: 'USD',
+      price: '0',
+      priceCurrency: ENTRY_PRICE.currency,
       availability: 'https://schema.org/InStock',
+      description: `${FROM_LINE}.`,
     },
     author: {
       '@type': 'Organization',
@@ -205,7 +207,7 @@ export function getHowToSchema(siteUrl) {
     totalTime: 'PT2M',
     estimatedCost: {
       '@type': 'MonetaryAmount',
-      currency: 'USD',
+      currency: ENTRY_PRICE.currency,
       value: '0',
     },
     step: [
@@ -220,7 +222,7 @@ export function getHowToSchema(siteUrl) {
         '@type': 'HowToStep',
         position: 2,
         name: 'Customize Theme & Media',
-        text: `Pick a look (Fun & Colorful and Classic Ivory are free; ${COUNTS.vipLooks} more come with VIP), choose a song and add up to ${COUNTS.maxPhotos} photos.`,
+        text: `Pick a look (Fun & Colorful and Classic Ivory are free; ${COUNTS.vipLooks} more come with VIP), choose a song and add up to ${COUNTS.freePhotos} photos free (up to ${COUNTS.maxPhotos} with VIP).`,
         url: `${siteUrl}/#create`,
       },
       {
@@ -296,37 +298,5 @@ export function getCollectionSchema(siteUrl, category) {
       name: 'BirthdayGen',
       url: siteUrl,
     },
-  };
-}
-
-/**
- * VideoObject schema for the app demo video.
- * Set NEXT_PUBLIC_DEMO_VIDEO_URL env var to the publicly hosted video URL
- * (e.g. a YouTube link or Vercel Blob URL after uploading birthday.mov).
- */
-export function getVideoObjectSchema(siteUrl) {
-  const videoUrl = process.env.NEXT_PUBLIC_DEMO_VIDEO_URL;
-  if (!videoUrl) return null;
-
-  return {
-    '@context': 'https://schema.org',
-    '@type': 'VideoObject',
-    name: 'BirthdayGen Demo — Create a Free Personalized Birthday Website',
-    description:
-      'Watch how BirthdayGen lets you build an interactive birthday website in under 30 seconds — gift reveal, mic-powered candle blowing, photo gallery, custom music and instant WhatsApp sharing.',
-    thumbnailUrl: `${siteUrl}/api/og?name=Friend&theme=fun`,
-    contentUrl: videoUrl,
-    embedUrl: videoUrl,
-    uploadDate: '2024-09-01T00:00:00+05:30',
-    duration: 'PT1M',
-    publisher: {
-      '@type': 'Organization',
-      name: 'BirthdayGen',
-      logo: {
-        '@type': 'ImageObject',
-        url: `${siteUrl}/icon.svg`,
-      },
-    },
-    inLanguage: 'en-US',
   };
 }

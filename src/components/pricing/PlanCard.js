@@ -57,14 +57,15 @@ export function PlanGlyph({ plan, className }) {
 /**
  * PlanCard({ plan: 'free'|'vip'|'premiere'|'group'|'universe', tone = 'velvet'|'paper'|'sheet',
  *            emphasis = false, badge, priceSlot, cta, preview, compact = false,
- *            headingLevel = 3, footnote, className, outcomes })
+ *            headingLevel = 3, footnote, className, outcomes, tagline })
  *
  * Hook-free, driven by PLANS in pricing.js. Renders the name (heading level
  * configurable), tagline, flames glyph, priceSlot (e.g. <Price tier=…/>), the
  * "Everything in X, plus:" line and five outcome bullets. `emphasis` adds the
  * one-time .gold-ignite ring and shadow-glow-gold. `compact` shows three
  * bullets with tighter spacing. `outcomes` (optional) overrides the bullets,
- * e.g. a region-aware group split line.
+ * e.g. a region-aware group split line; `tagline` overrides the subtitle
+ * (Premiere on a card whose birthday midnight has passed).
  */
 export default function PlanCard({
     plan = 'vip',
@@ -79,6 +80,7 @@ export default function PlanCard({
     footnote,
     className,
     outcomes,
+    tagline,
 }) {
     const p = PLANS[plan] || PLANS.vip;
     const t = TONES[tone] || TONES.velvet;
@@ -110,7 +112,7 @@ export default function PlanCard({
                     <Heading className={cn('font-display font-bold tracking-[-0.02em] text-balance', compact ? 'text-xl leading-tight' : 'text-display-m')}>
                         {p.name}
                     </Heading>
-                    <p className={cn('mt-1 text-[15px] leading-snug text-pretty', t.sub)}>{p.tagline}</p>
+                    <p className={cn('mt-1 text-[15px] leading-snug text-pretty', t.sub)}>{tagline || p.tagline}</p>
                 </div>
                 <PlanGlyph plan={p.id} className={cn('mt-1.5 shrink-0', p.icon === 'flame' ? t.glyph : t.icon)} />
             </div>

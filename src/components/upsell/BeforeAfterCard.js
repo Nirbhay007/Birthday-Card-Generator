@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, ChevronsLeftRight, Mic, Moon, Users } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeftRight, Film, Mic, Moon, Users } from 'lucide-react';
 import CardPreview from '@/components/card-preview/CardPreview';
 import Segmented from '@/components/ui/Segmented';
 import { useInView } from '@/hooks/useInView';
@@ -48,15 +48,25 @@ const PAID_CHIP = {
     velvet: 'inline-flex items-center gap-1.5 rounded-full border border-gold-400/40 bg-velvet-2 px-3 py-1.5 text-xs font-semibold leading-none text-velvet-ink',
 };
 
-export function PlanOverlay({ plan, tone = 'card' }) {
+/**
+ * The plan's extras as chips. `midnight` is false when the card's birthday is
+ * today or past: the "Opens 12:00 AM" chip then gives way to the film chip,
+ * so no chip promises a midnight that is gone.
+ */
+export function PlanOverlay({ plan, tone = 'card', midnight = true }) {
     const chip = PAID_CHIP[tone] || PAID_CHIP.card;
     const icon = tone === 'velvet' ? 13 : 11;
     const iconClass = tone === 'velvet' ? 'text-gold-300' : undefined;
     if (plan === 'premiere') {
         return (
             <>
-                <span className={chip}><Moon size={icon} strokeWidth={1.75} aria-hidden="true" className={iconClass} />Opens 12:00 AM</span>
+                {midnight ? (
+                    <span className={chip}><Moon size={icon} strokeWidth={1.75} aria-hidden="true" className={iconClass} />Opens 12:00 AM</span>
+                ) : null}
                 <span className={chip}><Mic size={icon} strokeWidth={1.75} aria-hidden="true" className={iconClass} />Your voice</span>
+                {!midnight ? (
+                    <span className={chip}><Film size={icon} strokeWidth={1.75} aria-hidden="true" className={iconClass} />Birthday film</span>
+                ) : null}
             </>
         );
     }
@@ -69,7 +79,7 @@ export function PlanOverlay({ plan, tone = 'card' }) {
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 /**
- * BeforeAfterCard({ card, plan = 'vip' })
+ * BeforeAfterCard({ card, plan = 'vip', currentPlan = 'free', midnight = true })
  *
  * Their own card twice: the free variant (what goes live today) and the paid
  * variant in their picked look (or the suggested look for `plan`), split by a
@@ -80,7 +90,7 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
  * screen-reader control, and the only control under reduced motion (where the
  * two cards simply swap). vip_compare_view fires once at 50% visible.
  */
-export default function BeforeAfterCard({ card, plan = 'vip', currentPlan = 'free' }) {
+export default function BeforeAfterCard({ card, plan = 'vip', currentPlan = 'free', midnight = true }) {
     const reduce = useReducedMotion();
     const rootRef = useRef(null);
     const stageRef = useRef(null);
@@ -197,7 +207,7 @@ export default function BeforeAfterCard({ card, plan = 'vip', currentPlan = 'fre
                 lockedCount={variant === 'free' ? card.lockedPhotosCount : 0}
                 ribbon={after ? ribbon : null}
                 crown={variant === 'paid'}
-                overlay={chips ? <PlanOverlay plan={plan} /> : undefined}
+                overlay={chips ? <PlanOverlay plan={plan} midnight={midnight} /> : undefined}
             />
         );
     };
@@ -267,7 +277,7 @@ export default function BeforeAfterCard({ card, plan = 'vip', currentPlan = 'fre
 
             <p className={cn('max-w-[320px] text-center text-sm leading-snug text-velvet-muted text-pretty')}>
                 {isPaid
-                    ? `Your ${LOOK_NAMES[paidLook] || 'current'} look stays. ${planName} adds ${plan === 'group' ? 'a wishes wall the whole gang can sign' : 'the midnight opening, your voice and a film'}.`
+                    ? `Your ${LOOK_NAMES[paidLook] || 'current'} look stays. ${planName} adds ${plan === 'group' ? 'a wishes wall the whole gang can sign' : midnight ? 'the midnight opening, your voice and a film' : 'your voice, a film and a secret gift'}.`
                     : picked
                         ? `${LOOK_NAMES[paidLook]} is the look you picked. It switches on the moment you unlock.`
                         : `${LOOK_NAMES[paidLook]} shown as an example. Pick any of the ${COUNTS.looks} looks after you unlock.`}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import Link from 'next/link';
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { Check, ChevronDown, LifeBuoy, Pause, Play, Receipt, RotateCcw } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -10,7 +11,8 @@ import PlanCard, { PlanGlyph } from '@/components/pricing/PlanCard';
 import TrustRow from '@/components/pricing/TrustRow';
 import { usePrice } from '@/hooks/usePrice';
 import { useInView } from '@/hooks/useInView';
-import { COUNTS, PLANS, PLAN_RANK, PLAN_TO_TIER, PREMIERE_ENABLED, TIER_TO_PLAN, formatMoney } from '@/lib/pricing';
+import * as payments from '@/lib/payments';
+import { PLANS, PLAN_RANK, PLAN_TO_TIER, PREMIERE_ENABLED, REFUND_LIVE, REFUND_POLICY, TIER_TO_PLAN, TRUST, formatMoney, planCopy } from '@/lib/pricing';
 import { DUR, EASE, SPRING } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { track } from '@/lib/track';
@@ -20,13 +22,18 @@ import { planPath, trackOnce } from './useCardCheckout';
 
 const LADDER = ['vip', 'premiere', 'group'];
 
-// One-line "what you get" for compact rows, so plans compare without expanding.
-const HIGHLIGHTS = {
-    vip: `All ${COUNTS.looks} looks, ${COUNTS.songs} songs and every photo, kept forever.`,
-    premiere: 'Opens at 12:00 AM, plays your voice, and comes with a birthday film.',
-    // Not a repeat of the tagline ('Everyone signs one card').
-    group: 'A contributor link and a wishes wall, plus everything in Premiere.',
-};
+// Razorpay's checkout script is warmed (B1's preloadRazorpay) when the plans
+// first show and on the first press of a pay button, so the tap that matters
+// does not wait for the script. Looked up by key so an older payments module
+// without the export can never break the sheet.
+const PRELOAD_KEY = 'preloadRazorpay';
+function warmRazorpay() {
+    try {
+        const fn = payments[PRELOAD_KEY];
+        if (typeof fn === 'function') fn();
+    } catch { }
+}
+
 const SPLIT_FRIENDS = 6;
 
 /** Button copy: full price for a free card, "+difference" for an upgrade. */
@@ -208,7 +215,7 @@ function ReceiptEmail({ contact, onContactChange, error, onClearError }) {
     const email = String(contact?.email || '');
 
     return (
-        <div className="mt-2 flex flex-col gap-1.5 border-t border-velvet-line pt-3">
+        <div className="flex flex-col gap-1.5">
             <label htmlFor={inputId} className="flex items-center gap-2 text-sm font-medium text-velvet-ink">
                 <Receipt size={16} strokeWidth={1.75} aria-hidden="true" className="text-velvet-muted" />
                 <span>
@@ -242,13 +249,52 @@ function ReceiptEmail({ contact, onContactChange, error, onClearError }) {
 }
 
 /**
+ * The reassurance line under every pay button: who handles the money, how it
+ * pays, where a person answers (and the refund line only once the owner has
+ * confirmed the refund policy: REFUND_LIVE). Region-aware: UPI is not promised
+ * to a buyer paying in dollars.
+ */
+function PayNote({ region }) {
+    const help = supportWhatsAppUrl('Hi! I have a question about upgrading my BirthdayGen card.');
+    const method = region === 'INTL' ? 'Cards accepted' : 'UPI in seconds';
+    return (
+        <p className="mt-2.5 text-center text-sm leading-snug text-velvet-muted">
+            <span>{TRUST.secured} · {method} · </span>
+            {help ? (
+                <a
+                    href={help}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="relative whitespace-nowrap underline decoration-velvet-muted/60 underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-velvet-ink hover:decoration-velvet-ink"
+                >
+                    Help on WhatsApp
+                </a>
+            ) : (
+                <Link
+                    href="/contact"
+                    className="relative whitespace-nowrap underline decoration-velvet-muted/60 underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-velvet-ink hover:decoration-velvet-ink"
+                >
+                    Need help?
+                </Link>
+            )}
+            {REFUND_LIVE ? <span className="mt-1 block">{REFUND_POLICY.line}</span> : null}
+        </p>
+    );
+}
+
+/**
  * PlanPicker({ card, currentPlan, recommended, badge, selected, onSelect, checkout,
- *              contact, onContactChange, ownerVoiceUrl })
+ *              contact, onContactChange, ownerVoiceUrl, midnight = true })
  *
  * Recommended plan first and expanded; the others compact. EVERY plan keeps
  * its own button (so /Upgrade to VIP/ is always present on a free card); a
  * plan the card already has shows "Included". All buttons are disabled while
  * a checkout is creating / open / verifying / pending.
+ *
+ * The receipt email sits ABOVE the pay buttons (an abandoned card order then
+ * still leaves an address to recover it). `midnight` is false when the card's
+ * birthday is today or past: Premiere then sells voice, film and secret gift
+ * with no 12:00 AM promise.
  */
 export default function PlanPicker({
     card,
@@ -261,6 +307,7 @@ export default function PlanPicker({
     contact,
     onContactChange,
     ownerVoiceUrl = null,
+    midnight = true,
 }) {
     const reduce = useReducedMotion();
     const { upgrade, region } = usePrice();
@@ -279,10 +326,37 @@ export default function PlanPicker({
         if (inView && first) trackOnce('plan_view', { path: planPath(first) });
     }, [inView, first]);
 
+    // Warm Razorpay once the plans are first on screen.
+    const warmedRef = useRef(false);
+    useEffect(() => {
+        if (!inView || warmedRef.current) return;
+        warmedRef.current = true;
+        warmRazorpay();
+    }, [inView]);
+
+    // A compact row unmounts when it is picked (its plan becomes the open
+    // card), so hand focus to the new card's heading instead of <body>.
+    const focusAfterPick = useRef(null);
+    useEffect(() => {
+        const target = focusAfterPick.current;
+        if (!target || target !== expanded) return;
+        focusAfterPick.current = null;
+        const heading = rootRef.current?.querySelector(`article[data-plan="${target}"] h4`);
+        if (!heading) return;
+        heading.setAttribute('tabindex', '-1');
+        try { heading.focus({ preventScroll: true }); } catch { }
+    }, [expanded]);
+
     const choose = (plan) => {
         if (plan === expanded) return;
         const q = upgrade(PLAN_TO_TIER[plan], currentPlan);
-        track('plan_select', { path: planPath(plan), amount: q ? q.minor / 100 : undefined });
+        // Minor units + currency (paise / cents), never major units.
+        track('plan_select', {
+            path: planPath(plan),
+            amount: q ? q.minor : undefined,
+            currency: q ? q.currency : undefined,
+        });
+        focusAfterPick.current = plan;
         onSelect?.(plan);
     };
 
@@ -302,10 +376,12 @@ export default function PlanPicker({
                     fullWidth
                     loading={active}
                     disabled={checkout.locked}
+                    onPointerDown={warmRazorpay}
                     onClick={() => checkout.start(tier)}
                 >
                     {planCtaLabel(plan, quote)}
                 </Button>
+                <PayNote region={region} />
                 <CheckoutStatus checkout={checkout} tier={tier} onRetry={() => checkout.start(tier)} />
             </div>
         );
@@ -324,6 +400,15 @@ export default function PlanPicker({
 
     return (
         <div ref={rootRef} className="flex flex-col gap-3" data-inview={inView ? 'true' : 'false'}>
+            {/* Before any pay button: an abandoned order still leaves an address to recover it. */}
+            {order.length ? (
+                <ReceiptEmail
+                    contact={contact}
+                    onContactChange={onContactChange}
+                    error={checkout.emailError}
+                    onClearError={checkout.clearEmailError}
+                />
+            ) : null}
             <LayoutGroup>
                 {order.map((plan) => {
                     const tier = PLAN_TO_TIER[plan];
@@ -331,13 +416,15 @@ export default function PlanPicker({
                     const isOpen = plan === expanded;
                     const isRec = plan === first && plan === recommended;
                     const p = PLANS[plan];
+                    const copy = planCopy(plan, { midnight });
 
                     if (isOpen) {
                         // Group: the card already says "Everything in Premiere, plus:",
                         // so swap that bullet out and use a region-aware split line.
+                        // Premiere on a card whose birthday midnight is gone: no 12:00 AM bullet.
                         const outcomes = plan === 'group'
                             ? [...p.outcomes.slice(0, 4).filter((line) => !/^Everything in /.test(line)), splitLine(quote)]
-                            : undefined;
+                            : plan === 'premiere' && !midnight ? copy.outcomes : undefined;
                         return (
                             <motion.div key={plan} layout={reduce ? false : 'position'} transition={SPRING.snappy} {...fade}>
                                 <PlanCard
@@ -347,6 +434,7 @@ export default function PlanPicker({
                                     emphasis={isRec}
                                     badge={isRec ? badge : undefined}
                                     outcomes={outcomes}
+                                    tagline={plan === 'premiere' && !midnight ? copy.tagline : undefined}
                                     preview={plan === 'premiere' ? premierePreview : undefined}
                                     priceSlot={(
                                         <span className="flex flex-col gap-2">
@@ -372,7 +460,7 @@ export default function PlanPicker({
                         >
                             <button
                                 type="button"
-                                aria-expanded={false}
+                                aria-expanded={plan === expanded}
                                 onClick={() => choose(plan)}
                                 className="press -m-1 flex w-[calc(100%+0.5rem)] items-start gap-3 rounded-xl p-1 text-left"
                             >
@@ -381,9 +469,9 @@ export default function PlanPicker({
                                         <span className="font-display text-xl font-bold leading-tight tracking-[-0.02em] text-velvet-ink">{p.name}</span>
                                         <PlanGlyph plan={plan} className={p.icon === 'flame' ? 'text-flame' : 'text-gold-300'} />
                                     </span>
-                                    <span className="mt-0.5 block text-sm leading-snug text-velvet-muted">{p.tagline}</span>
-                                    {HIGHLIGHTS[plan] ? (
-                                        <span className="mt-1.5 block text-sm leading-snug text-velvet-ink/90 text-pretty">{HIGHLIGHTS[plan]}</span>
+                                    <span className="mt-0.5 block text-sm leading-snug text-velvet-muted">{copy.tagline}</span>
+                                    {copy.highlight ? (
+                                        <span className="mt-1.5 block text-sm leading-snug text-velvet-ink/90 text-pretty">{copy.highlight}</span>
                                     ) : null}
                                     {plan === 'group' ? (
                                         <span className="mt-1 block text-sm leading-snug text-velvet-muted tabular-nums">{splitLine(quote)}</span>
@@ -424,12 +512,6 @@ export default function PlanPicker({
             <div className="mt-2 flex flex-col gap-1">
                 <TrustRow tone="velvet" />
                 <PriceToggle tone="velvet" className="self-start" />
-                <ReceiptEmail
-                    contact={contact}
-                    onContactChange={onContactChange}
-                    error={checkout.emailError}
-                    onClearError={checkout.clearEmailError}
-                />
             </div>
             <span className="sr-only" aria-live="polite">{region === 'INTL' ? 'Prices shown in US dollars.' : ''}</span>
         </div>

@@ -209,14 +209,19 @@ const PREMIERE_STEPS = [
     { title: 'Add a secret gift', body: 'A line they scratch to reveal after the candles.' },
 ];
 
-/** Receipt copy per tier. Names are raw here and escaped at render. */
+/**
+ * Receipt copy per tier. Names are raw here and escaped at render. Subjects
+ * never carry user-written text (a recipient name typed into a form): a
+ * subject is the one part of the email a stranger could use to put their own
+ * words in someone else's inbox from our domain.
+ */
 function receiptCopy({ tier, name, fromPlanName }) {
     const forName = name ? possessive(name) : 'your';
     const upgradeLine = fromPlanName ? ` You paid only the difference from ${fromPlanName}.` : '';
     switch (tier) {
         case 'card_premiere':
             return {
-                subject: name ? `Premiere is on for ${possessive(name)} card` : 'Premiere is on for your card',
+                subject: 'Premiere is on for your card',
                 title: 'Premiere is on',
                 preheader: 'Set the 12:00 AM reveal, record your voice note and add a secret gift.',
                 intro: `Premiere is switched on for ${forName} card, on the same link you already shared.${upgradeLine} Three quick steps make it the midnight surprise.`,
@@ -226,7 +231,7 @@ function receiptCopy({ tier, name, fromPlanName }) {
             };
         case 'group_card':
             return {
-                subject: name ? `${possessive(name)} group card is ready to sign` : 'Your group card is ready to sign',
+                subject: 'Your group card is ready to sign',
                 title: 'Your group card is live',
                 preheader: 'Share the contributor link so everyone can sign one card.',
                 intro: `${name ? `${possessive(name)} card` : 'Your card'} is now a group card.${upgradeLine} Share the contributor link with the gang: everyone adds a wish, and every Premiere feature is switched on too.`,
@@ -236,7 +241,7 @@ function receiptCopy({ tier, name, fromPlanName }) {
             };
         case 'universe':
             return {
-                subject: name ? `Your love letter for ${name} is ready` : 'Your Love Letter Universe is ready',
+                subject: 'Your Love Letter Universe is ready',
                 title: 'Your love letter is ready',
                 preheader: 'Your Love Letter Universe and its magic link are ready to share.',
                 intro: 'Your Love Letter Universe is unlocked: the letter, the reasons and promises, the album, the film and the keepsake. Save the magic link below: it opens the letter on any phone, and it is theirs to keep.',
@@ -247,7 +252,7 @@ function receiptCopy({ tier, name, fromPlanName }) {
         case 'card_vip':
         default:
             return {
-                subject: name ? `VIP is on for ${possessive(name)} card` : 'VIP is on for your card',
+                subject: 'VIP is on for your card',
                 title: 'VIP is on',
                 preheader: 'Every look, every song and all your photos are switched on.',
                 intro: `VIP is switched on for ${forName} card, on the same link you already shared.${upgradeLine} Every photo is showing now, and you can change the look or the song any time from the card.`,
@@ -423,27 +428,27 @@ export function renderReminderEmail({
     return { subject, html, text };
 }
 
-/** Recovery copy per tier. Honest: what is saved, what it adds, no timers. */
+/** Recovery copy per tier. Honest: what is saved, what it adds, no timers. Fixed subjects (no user text). */
 function recoveryCopy({ tier, name, fromPlanName }) {
     const upgrade = fromPlanName ? ` (upgrade from ${fromPlanName})` : '';
     switch (tier) {
         case 'card_premiere':
             return {
-                subject: name ? `${possessive(name)} midnight surprise is still waiting` : 'Your Premiere upgrade is still waiting',
+                subject: 'Your Premiere upgrade is still waiting',
                 what: name ? `The Premiere upgrade${upgrade} for ${possessive(name)} card` : `Your Premiere upgrade${upgrade}`,
                 adds: 'Premiere opens the card at 12:00 AM on their birthday, plays your voice note and hides a secret gift for them to scratch.',
                 list: PLANS.premiere.outcomes.slice(0, 3),
             };
         case 'group_card':
             return {
-                subject: name ? `The group card for ${name} is still waiting` : 'Your group card is still waiting',
+                subject: 'Your group card is still waiting',
                 what: name ? `The group card${upgrade} for ${name}` : `Your group card${upgrade}`,
                 adds: 'A group card gives everyone one link to sign, with their wishes on a wall inside the card.',
                 list: PLANS.group.outcomes.slice(0, 3),
             };
         case 'universe':
             return {
-                subject: name ? `Your love letter for ${name} is still waiting` : 'Your Love Letter Universe is still waiting',
+                subject: 'Your Love Letter Universe is still waiting',
                 what: name ? `The Love Letter Universe for ${name}` : 'Your Love Letter Universe',
                 adds: 'It unlocks the letter, the reasons and promises, the album, the film and a magic link that is theirs to keep.',
                 list: [],
@@ -451,7 +456,7 @@ function recoveryCopy({ tier, name, fromPlanName }) {
         case 'card_vip':
         default:
             return {
-                subject: name ? `${possessive(name)} VIP card is still waiting` : 'Your VIP card is still waiting',
+                subject: 'Your VIP card is still waiting',
                 what: name ? `The VIP upgrade${upgrade} for ${possessive(name)} card` : `Your VIP upgrade${upgrade}`,
                 adds: 'VIP switches on every look, every song and all your photos on the same link.',
                 list: PLANS.vip.outcomes.slice(0, 3),
@@ -492,7 +497,7 @@ export function renderRecoveryEmail({
           ${checklist(copy.list.length ? 'What it switches on' : '', copy.list)}
           ${paragraph('This link is tied to your order. If you already completed the payment, you can ignore this email: your card unlocks automatically. One-time payment, no subscription.', { size: 13, color: SUBTLE, top: 18 })}
         `,
-        footer: supportFooter('You are receiving this because you started a checkout on BirthdayGen.', supportUrl),
+        footer: supportFooter('You are receiving this because someone started a BirthdayGen checkout with this email address. It is a one-off message: we send at most one per checkout. If it was not you, ignore it, nothing was charged.', supportUrl),
     });
 
     const text = [

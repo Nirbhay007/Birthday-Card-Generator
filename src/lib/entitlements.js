@@ -9,7 +9,7 @@
  * Legacy rows have plan = null and are derived from the old flags:
  *   isGroup → group, isVip || isVipPro → vip, otherwise free.
  */
-import { PLAN_RANK } from './pricing';
+import { PLAN_RANK } from './planRank';
 
 export const FREE_THEMES = ['fun', 'elegant'];
 export const PICKER_THEMES = ['fun', 'elegant', 'royal', 'neon', 'midnight', 'princess', 'retro', 'sunset', 'holo', 'aurora'];

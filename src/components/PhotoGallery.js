@@ -4,8 +4,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence, useIsPresent, useReducedMotion } from 'framer-motion';
 import { track } from '@/lib/track';
+import { useBackToClose } from '@/hooks/useBackToClose';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useScrollLock } from '@/hooks/useScrollLock';
 
@@ -17,11 +18,15 @@ const getPhotoUrl = (p) => (typeof p === 'string' ? p : (p?.url || ''));
 function Lightbox({ photos, index, onIndex, onClose }) {
     const ref = useRef(null);
     const reduce = useReducedMotion();
+    const isPresent = useIsPresent();
     const [dir, setDir] = useState(0);
     const total = photos.length;
 
     useScrollLock(true);
     useFocusTrap(ref, true, { returnFocus: true });
+    // Back closes the viewer (a recipient from WhatsApp has no page behind it,
+    // so Back would otherwise close the tab).
+    useBackToClose(isPresent, onClose, 'lightbox');
 
     const go = useCallback((delta) => {
         if (total < 2) return;
@@ -126,7 +131,7 @@ function Lightbox({ photos, index, onIndex, onClose }) {
 /**
  * PhotoGallery({ photos, lockedCount, isOwner, isVip, onUnlockVip })
  * Polaroid grid + swipeable lightbox (drag-x paging, dots, prev/next on every
- * breakpoint, Escape, focus trap, scroll lock). The '+N · Unlock all' tile is
+ * breakpoint, Escape, Back, focus trap, scroll lock). The '+N · Unlock all' tile is
  * owner-only: recipients never see a lock.
  * e2e: buttons 'View photo memory N', images 'Birthday memory photo N'.
  */

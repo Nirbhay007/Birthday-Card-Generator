@@ -8,12 +8,12 @@ import AudioPlayer from '@/components/AudioPlayer';
 import Button from '@/components/ui/Button';
 import Skeleton from '@/components/ui/Skeleton';
 import { usePrice } from '@/hooks/usePrice';
-import { loadBuyerContact, verifyPremiumPayment } from '@/lib/payments';
+import { loadBuyerContact, pollOrderStatus, verifyPremiumPayment } from '@/lib/payments';
 import { prefersReducedMotion } from '@/lib/motion';
 import { track } from '@/lib/track';
 import { TRACKS, PREMIUM_TRACKS, getTrackSrc } from '@/lib/music';
 import PremiumExperience from './PremiumExperience';
-import Paywall from './Paywall';
+import Paywall, { PENDING_ORDER_KEY } from './Paywall';
 import StudioBar from './StudioBar';
 import CursorGlow from './CursorGlow';
 import CustomizePanel, { EMPTY_CUSTOM, MAX_REASONS } from './CustomizePanel';
@@ -354,6 +354,9 @@ export default function PremiumPage({
     const [banner, setBanner] = useState(null); // { to, href }
     const [bannerDismissed, setBannerDismissed] = useState(false);
     const [buyerEmail, setBuyerEmail] = useState('');
+    // A paid order whose receipt did not persist: { orderId, pollToken }. The
+    // page keeps asking for the key the webhook mints (see lateKey below).
+    const [lateOrder, setLateOrder] = useState(null);
     // Checkout asked for a missing name: 'to' | 'from' | null.
     const [namesNudge, setNamesNudge] = useState(null);
     const keyChecked = useRef(false);
@@ -607,7 +610,7 @@ export default function PremiumPage({
     const scrollToCustomize = useCallback(() => scrollToId('prm-customize'), [scrollToId]);
 
     const handleUnlocked = useCallback(
-        ({ testMode, unlockKey: key, receiptKept = true, snapshotUrl = null } = {}) => {
+        ({ testMode, unlockKey: key, receiptKept = true, snapshotUrl = null, order = null } = {}) => {
             const norm = normName(effTo);
             const current = buildStudioParams('').toString();
             if (key) {
@@ -648,6 +651,8 @@ export default function PremiumPage({
                 // here, told straight, and given a human to message.
                 setSessionUnlock({ kind: 'no-receipt' });
                 try { sessionStorage.setItem(DEVICE_KEY, `no-receipt:${norm}`); } catch { }
+                // The webhook may still mint the key: keep asking for it.
+                if (order?.orderId && order?.pollToken) setLateOrder(order);
             } else {
                 setSessionUnlock({ kind: 'test' });
             }
@@ -657,6 +662,41 @@ export default function PremiumPage({
         },
         [buildStudioParams, effTo]
     );
+
+    // The key arrived after a session-only unlock (the receipt row failed to
+    // save at verify time, then the webhook minted it): remember it as an owned
+    // key so the link, the edit link and the next visit all work. Poll the
+    // order status for about two minutes (the pending entry also stays in
+    // localStorage for the next visit).
+    const effToRef = useRef(effTo);
+    useEffect(() => {
+        effToRef.current = effTo;
+    });
+    useEffect(() => {
+        if (!lateOrder) return undefined;
+        const ctl = new AbortController();
+        pollOrderStatus(lateOrder.orderId, { token: lateOrder.pollToken, maxAttempts: 40, intervalMs: 3000, signal: ctl.signal })
+            .then((d) => {
+                if (ctl.signal.aborted) return;
+                setLateOrder(null);
+                const key = d?.unlockKey;
+                if (!key || !KEY_RE.test(key)) return;
+                rememberOwnedKey(key);
+                try {
+                    localStorage.removeItem(PENDING_ORDER_KEY);
+                    localStorage.setItem('bgen-paid-v1', '1');
+                } catch { }
+                checkKey(key, effToRef.current).then((r) => {
+                    if (r === 'bad') return;
+                    try { sessionStorage.removeItem(DEVICE_KEY); } catch { }
+                    setSessionKey(key);
+                    setSessionUnlock((u) => (u?.kind === 'no-receipt' ? null : u));
+                    setDeviceReceipt((v) => (v === 'no-receipt' ? null : v));
+                });
+            })
+            .catch(() => { });
+        return () => ctl.abort();
+    }, [lateOrder]);
 
     // Payer-only preview: the universe exactly as the recipient sees it. A
     // history entry makes the BACK button exit the preview, not the site.
@@ -992,7 +1032,7 @@ export default function PremiumPage({
                                 {[
                                     { t: 'Preview it like they will', d: 'Break the seal above. Feel the first ten seconds exactly as they will.' },
                                     { t: 'Make it theirs, then unlock', d: `Names, your words, photos, the look and the sound. ${price('universe').label} once, no account.` },
-                                    { t: 'Send one private link', d: 'It opens the whole universe on any phone, and it never expires. Then wait for their reply.' },
+                                    { t: 'Send one private link', d: 'It opens the whole universe on any phone, and we set no expiry date on it. Then wait for their reply.' },
                                 ].map((s, i) => (
                                     <li key={s.t} className="flex gap-4">
                                         <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full border border-velvet-line font-display text-sm font-semibold tabular-nums text-gold-300" aria-hidden="true">

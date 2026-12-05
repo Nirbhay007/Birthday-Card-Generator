@@ -57,6 +57,9 @@ model BirthdayPage {
   photos           Photo[]
   delivery         CardDelivery?
   groupWishes      GroupWish[]
+
+  // Creation throttle lookups (per-IP, newest first).
+  @@index([ipAddress, createdAt])
 }
 
 model Photo {
@@ -76,8 +79,16 @@ model Photo {
 model SupportEvent {
   id        String   @id @default(cuid())
   event     String // 'modal_open' | 'pay_click' | 'copy_upi'
-  amount    Int? // selected rupee amount (pay_click only)
+  // Money events store MINOR units (paise / cents) with `currency`; the
+  // donation event pay_click keeps whole rupees (read that way by /api/stats).
+  amount    Int?
   path      String? // page path that drove the click, e.g. '/wishes/mom'
+  // Optional join keys (all nullable, none is PII): ISO currency of `amount`,
+  // a random per-tab id, the card id and a short free label (e.g. a plan).
+  currency  String?
+  sessionId String?
+  cardId    String?
+  label     String?
   createdAt DateTime @default(now())
 
   @@index([event, createdAt])
@@ -87,44 +98,48 @@ model SupportEvent {
 // made, marked paid after signature verification. Standalone table —
 // additive migration only, existing data untouched.
 model PremiumOrder {
-  id             String    @id @default(cuid())
-  provider       String    @default("razorpay")
-  orderId        String    @unique // Razorpay order id, e.g. 'order_...'
-  paymentId      String? // Razorpay payment id, filled on success
-  amount         Int // smallest currency unit (paise / cents)
-  currency       String // 'INR' | 'USD'
-  status         String    @default("created") // 'created' | 'paid' | 'failed'
-  createdAt      DateTime  @default(now())
-  paidAt         DateTime?
-  pageId         String? // Linked BirthdayPage id for card VIP upgrades
-  tier           String?   @default("universe") // 'card_vip' | 'card_premiere' | 'group_card' | 'universe'
+  id                String    @id @default(cuid())
+  provider          String    @default("razorpay")
+  orderId           String    @unique // Razorpay order id, e.g. 'order_...'
+  paymentId         String? // Razorpay payment id, filled on success
+  amount            Int // smallest currency unit (paise / cents)
+  currency          String // 'INR' | 'USD'
+  status            String    @default("created") // 'created' | 'paid' | 'failed'
+  createdAt         DateTime  @default(now())
+  paidAt            DateTime?
+  pageId            String? // Linked BirthdayPage id for card VIP upgrades
+  tier              String?   @default("universe") // 'card_vip' | 'card_premiere' | 'group_card' | 'universe'
   // Magic-link token: unlock_<random>. Whoever opens /premium?...&key=<token>
   // is treated as the payer — no accounts needed. Shareable by design
   // (giver pays, recipient opens), unguessable (192-bit random + DB check).
-  unlockToken    String?   @unique
+  unlockToken       String?   @unique
   // Full URL snapshot (e.g. /premium?to=Ahmad&from=...&key=unlock_...) for support recovery.
-  snapshotUrl    String?
+  snapshotUrl       String?
   // Buyer phone/email from Razorpay — for support outreach without checking the dashboard.
-  buyerContact   String?
+  buyerContact      String?
   // Set after a payment-confirmation email is successfully sent. Guards
   // against duplicate receipts when both /verify and the Razorpay webhook
   // confirm the same payment.
-  receiptSentAt  DateTime?
+  receiptSentAt     DateTime?
   // Why a checkout did not complete. Populated by the client (payment.failed /
   // dismissed modal) and the Razorpay webhook. Null means "no failure recorded"
   // — never treat a null on a paid row as a failure.
-  failureCode    String? // Razorpay error.code, or 'DISMISSED' when the modal closed
-  failureReason  String? // Human-readable error.description from Razorpay
-  failureMethod  String? // Attempted instrument, e.g. 'card' | 'upi'
-  failedAt       DateTime?
+  failureCode       String? // Razorpay error.code, or 'DISMISSED' when the modal closed
+  failureReason     String? // Human-readable error.description from Razorpay
+  failureMethod     String? // Attempted instrument, e.g. 'card' | 'upi'
+  failedAt          DateTime?
   // Abandoned-checkout recovery: claimed atomically before the email is sent,
   // so a cron re-run can never send the same nudge twice.
-  recoverySentAt DateTime?
+  recoverySentAt    DateTime?
   // Grant idempotency: set once the paid tier's flags/plan were applied to the
   // card, so /verify and the webhook can never double-grant.
-  grantedAt      DateTime?
+  grantedAt         DateTime?
   // Universe recipient binding: the normalised `to` the magic link is bound to.
-  boundTo        String?
+  boundTo           String?
+  // Set when the recovery sweep looked at this order and permanently ruled it
+  // out (birthday passed, card already has the plan, buyer paid on a later
+  // attempt), so it never sits at the front of the queue again.
+  recoverySkippedAt DateTime?
 
   @@index([status, createdAt])
   @@index([pageId])

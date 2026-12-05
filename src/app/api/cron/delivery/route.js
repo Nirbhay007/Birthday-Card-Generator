@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { runDeliveries } from '@/lib/deliveries';
+import { cronAuthResponse } from '@/lib/secretCompare';
 
 /**
  * GET /api/cron/delivery — scheduled card delivery sweep.
@@ -9,16 +10,8 @@ import { runDeliveries } from '@/lib/deliveries';
  * by CRON_SECRET in production; `?dryRun=1` reports without sending.
  */
 export async function GET(request) {
-    const secret = (process.env.CRON_SECRET || '').trim();
-    const authHeader = request.headers.get('authorization') || '';
-
-    if (!secret && process.env.NODE_ENV === 'production') {
-        console.error('[Delivery] CRON_SECRET is not set; refusing to run in production.');
-        return NextResponse.json({ success: false, error: 'CRON_SECRET is not configured.' }, { status: 503 });
-    }
-    if (secret && authHeader !== `Bearer ${secret}`) {
-        return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-    }
+    const denied = cronAuthResponse(request, 'Delivery');
+    if (denied) return denied;
 
     const { searchParams } = new URL(request.url);
     const dryRun = ['1', 'true'].includes(searchParams.get('dryRun'));

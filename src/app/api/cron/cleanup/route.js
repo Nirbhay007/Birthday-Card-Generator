@@ -1,33 +1,46 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { deleteFilesFromR2, listR2Files, getR2KeyFromUrl } from '@/lib/r2';
+import { deleteFilesFromR2, listR2Page, getR2KeyFromUrl } from '@/lib/r2';
 import { voiceKeyFromUrl } from '@/lib/grants';
+import { cronAuthResponse } from '@/lib/secretCompare';
 
 /**
- * GET /api/cron/cleanup — daily storage purge for FREE cards (04:00 UTC).
+ * GET /api/cron/cleanup — daily storage purge (04:00 UTC).
  *
  * 1. Expired free cards (no reminder, created > 7 days ago, birthday > 7 days
- *    ago or unset): their photos are deleted from R2 and the DB, and a saved
- *    voice note is deleted and voiceUrl cleared. The card row stays.
- * 2. Orphan sweep: photos/ and voice/ uploads older than 7 days that no Photo
- *    row (photos/) or BirthdayPage.voiceUrl (voice/) uses. Seven days, not
- *    one: a Love Letter studio draft made before universe/ existed keeps its
- *    photos under photos/ with no order yet, and a giver often comes back
- *    days later to pay.
- *    music/ and universe/ are never swept: Love Letter Universe media (custom
- *    songs, cover and album photos) is never linked to a Photo row, so the
- *    old sweep deleted things people paid for. Universe photos uploaded
- *    before they had their own prefix sit under photos/; any photos/ key that
- *    a PremiumOrder.snapshotUrl references (`photo`, `photoUrl`, `pics`) is
- *    kept too.
+ *    ago or unset): their Photo rows are deleted, a saved voice note is
+ *    cleared, and then the R2 objects nothing references any more are
+ *    deleted. The card row stays. The free-card condition is re-checked in the
+ *    delete itself, so a card upgraded (or given a reminder) while this run is
+ *    in flight keeps its media.
+ * 2. Orphan sweep: R2 objects that no card or order references.
+ *      photos/, voice/   older than 7 days. Seven days, not one: a Love Letter
+ *                        studio draft made before universe/ existed keeps its
+ *                        photos under photos/ with no order yet, and a giver
+ *                        often comes back days later to pay.
+ *      music/, universe/ older than 90 days. Love Letter Universe media (custom
+ *                        songs, cover and album) lives in /premium links and
+ *                        PremiumOrder.snapshotUrl, never in a Photo row, so the
+ *                        window is long; it exists so /api/upload is not free
+ *                        file hosting.
+ *    An object is kept when its file name appears in ANY Photo.url,
+ *    BirthdayPage.voiceUrl or PremiumOrder.snapshotUrl (any order status: an
+ *    unpaid checkout can still be resumed from its recovery email). Objects
+ *    with no upload date are never deleted.
  *
- * Paid cards (isVip, isVipPro, isGroup, or any plan) are never touched, and
- * an object another card still references is never deleted. A photo URL can
- * only ever delete a photos/ key, a voice URL only a voice/ key.
+ *    Upload keys start with a millisecond timestamp, so a prefix lists oldest
+ *    first and a window of upload times is a contiguous key range. Each run
+ *    sweeps (a) the newest window that just crossed the age line and (b) one
+ *    rotating older slice, so every orphan is caught within days and the whole
+ *    backlog within ~300 days without keeping state or re-scanning the
+ *    referenced majority. `?lookbackDays=N` (1-400) widens window (a) for a
+ *    manual backfill; `?dryRun=1` reports what would go and changes nothing.
+ *
+ * Paid cards (isVip, isVipPro, isGroup, or any plan) are never touched, and an
+ * object another card still references is never deleted. A photo URL can only
+ * ever delete a photos/ key, a voice URL only a voice/ key.
  * Protected by CRON_SECRET; refuses to run in production without one.
  */
-
-// Cloudflare Workers have a 30s CPU time limit on the paid plan.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -38,10 +51,22 @@ const FREE_CARD = {
     plan: null,
 };
 
-function uploadedBefore(file, cutoff) {
-    const uploadedAt = file.lastModified ? new Date(file.lastModified) : new Date(0);
-    return uploadedAt < cutoff;
-}
+const SWEEPS = [
+    { prefix: 'photos/', ageDays: 7 },
+    { prefix: 'voice/', ageDays: 7 },
+    { prefix: 'music/', ageDays: 90 },
+    { prefix: 'universe/', ageDays: 90 },
+];
+
+const DEFAULT_LOOKBACK_DAYS = 3;
+const SLICE_DAYS = 3;
+const SLICE_COUNT = 100;
+const LIST_PAGE = 1000;
+const MAX_PAGES_PER_WINDOW = 15;
+const EXPIRED_BATCH = 200;
+const MAX_EXPIRED_ROUNDS = 30;
+// Wall-clock cap: the rest waits for tomorrow rather than risking a killed run.
+const TIME_BUDGET_MS = 50_000;
 
 // Card photos are stored as free-form URLs, so a card can point at any key.
 // Only keys our upload route mints under photos/ may ever be deleted from a
@@ -61,218 +86,220 @@ function photoKeyFromUrl(url) {
     return PHOTO_KEY.test(key) ? key : null;
 }
 
-/**
- * photos/ keys referenced by Love Letter Universe snapshots (the `photo` /
- * `photoUrl` cover and the `pics` album of every order's /premium link). Any
- * order status: an unpaid checkout can still be resumed from its recovery
- * email, and a paid one is forever.
- */
-async function universePhotoKeys() {
-    const keys = new Set();
-    const rows = await prisma.premiumOrder.findMany({
-        where: { snapshotUrl: { not: null } },
-        select: { snapshotUrl: true },
-    });
-    for (const row of rows) {
-        let params;
-        try {
-            params = new URL(row.snapshotUrl, 'https://birthdaygen.local').searchParams;
-        } catch {
-            continue;
-        }
-        const urls = [params.get('photo'), params.get('photoUrl')];
-        try {
-            const pics = JSON.parse(params.get('pics') || '[]');
-            if (Array.isArray(pics)) urls.push(...pics);
-        } catch { }
-        for (const url of urls) {
-            const key = photoKeyFromUrl(url);
-            if (key) keys.add(key);
-        }
-    }
-    return keys;
+/** Upload date known and older than the cutoff. Unknown dates are never old. */
+function uploadedBefore(file, cutoff) {
+    if (!file.lastModified) return false;
+    const uploadedAt = new Date(file.lastModified);
+    return !Number.isNaN(uploadedAt.getTime()) && uploadedAt < cutoff;
+}
+
+/** `photos/1700000000000-123456789-cake.jpg` → the file name, unique per upload. */
+function nameOfKey(key) {
+    return key.slice(key.lastIndexOf('/') + 1);
 }
 
 /**
- * Keys still referenced by a card OTHER than the expiring ones. A free card
- * can copy another card's public photo or voice URL; expiring it must never
- * delete media a different (possibly paid) card still shows.
+ * Which of these R2 keys is still referenced anywhere. Matches on the unique
+ * file name, so it is indifferent to the host, URL-encoding or query string a
+ * reference was stored with; the only way it can be wrong is to keep too much.
  */
-async function keysStillUsed({ photoKeys, voiceKeys, expiringIds }) {
+async function usedKeys(keys) {
     const used = new Set();
-    const notExpiring = { notIn: expiringIds };
-    for (let i = 0; i < photoKeys.length; i += 100) {
-        const chunk = photoKeys.slice(i, i + 100);
-        const rows = await prisma.photo.findMany({
-            where: { pageId: notExpiring, OR: chunk.map((key) => ({ url: { contains: key } })) },
-            select: { url: true },
+    for (let i = 0; i < keys.length; i += 100) {
+        const chunk = keys.slice(i, i + 100);
+        const names = chunk.map(nameOfKey);
+        const [photoRows, voiceRows, orderRows] = await Promise.all([
+            prisma.photo.findMany({
+                where: { OR: names.map((name) => ({ url: { contains: name } })) },
+                select: { url: true },
+            }),
+            prisma.birthdayPage.findMany({
+                where: { OR: names.map((name) => ({ voiceUrl: { contains: name } })) },
+                select: { voiceUrl: true },
+            }),
+            prisma.premiumOrder.findMany({
+                where: { OR: names.map((name) => ({ snapshotUrl: { contains: name } })) },
+                select: { snapshotUrl: true },
+            }),
+        ]);
+        const texts = [
+            ...photoRows.map((row) => row.url),
+            ...voiceRows.map((row) => row.voiceUrl),
+            ...orderRows.map((row) => row.snapshotUrl),
+        ].filter(Boolean);
+        names.forEach((name, index) => {
+            if (texts.some((text) => text.includes(name))) used.add(chunk[index]);
         });
-        for (const row of rows) {
-            const key = photoKeyFromUrl(row.url);
-            if (key) used.add(key);
-        }
-    }
-    for (let i = 0; i < voiceKeys.length; i += 100) {
-        const chunk = voiceKeys.slice(i, i + 100);
-        const rows = await prisma.birthdayPage.findMany({
-            where: { id: notExpiring, OR: chunk.map((key) => ({ voiceUrl: { contains: key } })) },
-            select: { voiceUrl: true },
-        });
-        for (const row of rows) {
-            const key = voiceKeyFromUrl(row.voiceUrl);
-            if (key) used.add(key);
-        }
     }
     return used;
 }
 
-export async function GET(request) {
-    const secret = (process.env.CRON_SECRET || '').trim();
-    const authHeader = request.headers.get('authorization') || '';
+/** One batch of expired free cards. */
+async function purgeExpiredBatch(pages, { dryRun }) {
+    const photoPages = pages.filter((p) => p.photos.length > 0);
+    const voicePages = pages.filter((p) => p.voiceUrl);
+    const photoKeys = [...new Set(photoPages.flatMap((p) => p.photos.map((ph) => photoKeyFromUrl(ph.url))).filter(Boolean))];
+    const voiceKeys = [...new Set(voicePages.map((p) => voiceKeyFromUrl(p.voiceUrl)).filter(Boolean))];
+    const result = { photoPages: photoPages.length, voiceNotes: 0, blobs: 0 };
 
-    if (!secret && process.env.NODE_ENV === 'production') {
-        console.error('[Cleanup] CRON_SECRET is not set; refusing to run in production.');
-        return NextResponse.json({ success: false, error: 'CRON_SECRET is not configured.' }, { status: 503 });
+    if (dryRun) {
+        result.voiceNotes = voicePages.length;
+        result.blobs = photoKeys.length + voiceKeys.length;
+        return result;
     }
-    if (secret && authHeader !== `Bearer ${secret}`) {
-        return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+
+    // Database first, with the free-card condition re-checked inside the
+    // delete: a card that was upgraded after the read keeps its rows.
+    if (photoPages.length > 0) {
+        await prisma.photo.deleteMany({
+            where: {
+                pageId: { in: photoPages.map((p) => p.id) },
+                page: { reminderEmail: null, ...FREE_CARD },
+            },
+        });
     }
+    if (voicePages.length > 0) {
+        const cleared = await prisma.birthdayPage.updateMany({
+            where: { id: { in: voicePages.map((p) => p.id) }, reminderEmail: null, ...FREE_CARD },
+            data: { voiceUrl: null },
+        });
+        result.voiceNotes = cleared.count;
+    }
+
+    // Then storage, only for keys nothing references any more (another card
+    // that copied the URL, an upgraded card whose rows survived, a universe
+    // order). A voice URL can only delete voice/, a photo URL only photos/.
+    const candidates = [...photoKeys, ...voiceKeys];
+    if (candidates.length > 0) {
+        const used = await usedKeys(candidates);
+        const toDelete = candidates.filter((key) => !used.has(key));
+        if (toDelete.length > 0) {
+            try {
+                result.blobs = await deleteFilesFromR2(toDelete);
+            } catch (r2Err) {
+                console.error('R2 expired media cleanup error:', r2Err?.message || r2Err);
+            }
+        }
+    }
+    return result;
+}
+
+/**
+ * Sweep unreferenced objects uploaded between fromMs and toMs (key order =
+ * upload order). → { scanned, deleted, pages }. Never throws on a missing
+ * list permission: the caller decides how loud to be.
+ */
+async function sweepWindow({ prefix, fromMs, toMs, cutoff, deadline, dryRun }) {
+    const endKey = `${prefix}${toMs}`;
+    const stats = { scanned: 0, deleted: 0, pages: 0 };
+    let cursor = null;
+    let first = true;
+
+    while (stats.pages < MAX_PAGES_PER_WINDOW && Date.now() < deadline) {
+        const page = await listR2Page({
+            prefix,
+            limit: LIST_PAGE,
+            ...(cursor ? { cursor } : first ? { startAfter: `${prefix}${Math.max(0, fromMs)}` } : {}),
+        });
+        first = false;
+        stats.pages += 1;
+
+        const inWindow = page.files.filter((f) => f.key?.startsWith(prefix) && f.key < endKey);
+        stats.scanned += inWindow.length;
+        const candidates = inWindow.filter((f) => uploadedBefore(f, cutoff)).map((f) => f.key);
+        if (candidates.length > 0) {
+            const used = await usedKeys(candidates);
+            const orphans = candidates.filter((key) => !used.has(key));
+            if (orphans.length > 0) {
+                stats.deleted += dryRun ? orphans.length : await deleteFilesFromR2(orphans);
+            }
+        }
+
+        const reachedEnd = page.files.some((f) => f.key >= endKey);
+        if (!page.truncated || !page.cursor || reachedEnd) break;
+        cursor = page.cursor;
+    }
+    return stats;
+}
+
+export async function GET(request) {
+    const denied = cronAuthResponse(request, 'Cleanup');
+    if (denied) return denied;
+
+    const { searchParams } = new URL(request.url);
+    const dryRun = ['1', 'true'].includes(searchParams.get('dryRun'));
+    const lookback = Math.min(400, Math.max(1, parseInt(searchParams.get('lookbackDays') || '', 10) || DEFAULT_LOOKBACK_DAYS));
 
     try {
         const now = Date.now();
+        const deadline = now + TIME_BUDGET_MS;
         const sevenDaysAgo = new Date(now - 7 * DAY_MS);
 
         // 1. Expired free cards that still hold media. Belated cards created
         // recently are protected for at least 7 days from creation. The
-        // BirthdayPage rows stay for marketing/retargeting data.
-        const expiredPages = await prisma.birthdayPage.findMany({
-            where: {
-                reminderEmail: null,
-                ...FREE_CARD,
-                createdAt: { lt: sevenDaysAgo },
-                AND: [
-                    { OR: [{ birthdayDate: { lt: sevenDaysAgo } }, { birthdayDate: null }] },
-                    { OR: [{ photos: { some: {} } }, { voiceUrl: { not: null } }] },
-                ],
-            },
-            select: {
-                id: true,
-                voiceUrl: true,
-                photos: { select: { url: true } },
-            },
-        });
-
-        const photoPages = expiredPages.filter((p) => p.photos.length > 0);
-        const voicePages = expiredPages.filter((p) => p.voiceUrl);
-        const expiredPhotoUrls = photoPages.flatMap((p) => p.photos.map((ph) => ph.url));
-
-        // Early exit — nothing expired today, skip expensive R2 scan
-        if (expiredPages.length === 0) {
-            const keptReminderPages = await prisma.birthdayPage.count({
-                where: { reminderEmail: { not: null }, photos: { some: {} } },
+        // BirthdayPage rows stay for marketing/retargeting data. Worked in
+        // batches so a backlog never loads thousands of cards at once.
+        const totals = { photoPages: 0, voiceNotes: 0, blobs: 0 };
+        const seen = [];
+        for (let round = 0; round < MAX_EXPIRED_ROUNDS && Date.now() < deadline; round++) {
+            const expiredPages = await prisma.birthdayPage.findMany({
+                where: {
+                    reminderEmail: null,
+                    ...FREE_CARD,
+                    createdAt: { lt: sevenDaysAgo },
+                    ...(seen.length ? { id: { notIn: seen } } : {}),
+                    AND: [
+                        { OR: [{ birthdayDate: { lt: sevenDaysAgo } }, { birthdayDate: null }] },
+                        { OR: [{ photos: { some: {} } }, { voiceUrl: { not: null } }] },
+                    ],
+                },
+                orderBy: { createdAt: 'asc' },
+                take: EXPIRED_BATCH,
+                select: {
+                    id: true,
+                    voiceUrl: true,
+                    photos: { select: { url: true } },
+                },
             });
-            return NextResponse.json({
-                success: true,
-                deletedExpiredPhotoPages: 0,
-                deletedExpiredBlobs: 0,
-                deletedExpiredVoiceNotes: 0,
-                deletedOrphanedBlobs: 0,
-                keptReminderPagesWithPhotos: keptReminderPages,
-            });
+            if (expiredPages.length === 0) break;
+            seen.push(...expiredPages.map((p) => p.id));
+
+            const batch = await purgeExpiredBatch(expiredPages, { dryRun });
+            totals.photoPages += batch.photoPages;
+            totals.voiceNotes += batch.voiceNotes;
+            totals.blobs += batch.blobs;
+            if (expiredPages.length < EXPIRED_BATCH) break;
         }
 
-        const expiredPhotoKeys = [...new Set(expiredPhotoUrls.map(photoKeyFromUrl).filter(Boolean))];
-        const expiredVoiceKeys = [...new Set(voicePages.map((p) => voiceKeyFromUrl(p.voiceUrl)).filter(Boolean))];
-        const stillUsed = await keysStillUsed({
-            photoKeys: expiredPhotoKeys,
-            voiceKeys: expiredVoiceKeys,
-            expiringIds: expiredPages.map((p) => p.id),
-        });
-
-        let deletedExpiredBlobs = 0;
-        if (expiredPhotoUrls.length > 0) {
-            const r2Keys = expiredPhotoKeys.filter((key) => !stillUsed.has(key));
-
-            if (r2Keys.length > 0) {
-                try {
-                    await deleteFilesFromR2(r2Keys);
-                } catch (r2Err) {
-                    console.error('R2 expired photo cleanup error:', r2Err?.message || r2Err);
-                }
-            }
-
-            deletedExpiredBlobs = expiredPhotoUrls.length;
-
-            // Delete Photo records from DB (page details remain for retargeting)
-            await prisma.photo.deleteMany({
-                where: { pageId: { in: photoPages.map((p) => p.id) } },
-            });
-        }
-
-        // Expired free voice notes: delete the object (only ever under voice/)
-        // and clear the field, so the card no longer points at it.
-        let deletedExpiredVoiceNotes = 0;
-        if (voicePages.length > 0) {
-            const voiceKeys = expiredVoiceKeys.filter((key) => !stillUsed.has(key));
-            if (voiceKeys.length > 0) {
-                try {
-                    await deleteFilesFromR2(voiceKeys);
-                } catch (r2Err) {
-                    console.error('R2 expired voice cleanup error:', r2Err?.message || r2Err);
-                }
-            }
-            const cleared = await prisma.birthdayPage.updateMany({
-                where: { id: { in: voicePages.map((p) => p.id) }, ...FREE_CARD },
-                data: { voiceUrl: null },
-            });
-            deletedExpiredVoiceNotes = cleared.count;
-        }
-
-        // 2. Orphaned/unlinked uploads, listed per prefix so a large photos/
+        // 2. Orphaned/unlinked uploads, swept per prefix so a large photos/
         // folder can never hide voice/ from the sweep.
+        const orphans = {};
         let deletedOrphanedBlobs = 0;
-        try {
-            const [photoFiles, voiceFiles] = await Promise.all([
-                listR2Files({ prefix: 'photos/', limit: 1000 }),
-                listR2Files({ prefix: 'voice/', limit: 1000 }),
-            ]);
-            const orphanedKeys = [];
-
-            if (photoFiles?.length) {
-                const [allActivePhotos, universeKeys] = await Promise.all([
-                    prisma.photo.findMany({ select: { url: true } }),
-                    universePhotoKeys(),
-                ]);
-                const activeUrls = new Set(allActivePhotos.map((p) => p.url));
-                const activeKeys = new Set(allActivePhotos.map((p) => getR2KeyFromUrl(p.url)).filter(Boolean));
-                for (const key of universeKeys) activeKeys.add(key);
-                for (const f of photoFiles) {
-                    if (!f.key?.startsWith('photos/')) continue;
-                    if (!uploadedBefore(f, sevenDaysAgo)) continue;
-                    if (activeUrls.has(f.url) || activeKeys.has(f.key)) continue;
-                    orphanedKeys.push(f.key);
+        const slice = Math.floor(now / DAY_MS) % SLICE_COUNT;
+        for (const { prefix, ageDays } of SWEEPS) {
+            const cutoffMs = now - ageDays * DAY_MS;
+            const cutoff = new Date(cutoffMs);
+            const recentFrom = cutoffMs - lookback * DAY_MS;
+            const sliceTo = recentFrom - slice * SLICE_DAYS * DAY_MS;
+            const windows = [
+                { fromMs: recentFrom, toMs: cutoffMs },
+                { fromMs: sliceTo - SLICE_DAYS * DAY_MS, toMs: sliceTo },
+            ];
+            const stats = { scanned: 0, deleted: 0, pages: 0 };
+            try {
+                for (const window of windows) {
+                    if (Date.now() >= deadline) break;
+                    const done = await sweepWindow({ prefix, ...window, cutoff, deadline, dryRun });
+                    stats.scanned += done.scanned;
+                    stats.deleted += done.deleted;
+                    stats.pages += done.pages;
                 }
+            } catch (listErr) {
+                console.warn(`Orphaned R2 sweep skipped for ${prefix}:`, listErr?.message || listErr);
+                stats.skipped = true;
             }
-
-            if (voiceFiles?.length) {
-                const voicePagesInUse = await prisma.birthdayPage.findMany({
-                    where: { voiceUrl: { not: null } },
-                    select: { voiceUrl: true },
-                });
-                const voiceKeysInUse = new Set(voicePagesInUse.map((p) => voiceKeyFromUrl(p.voiceUrl)).filter(Boolean));
-                for (const f of voiceFiles) {
-                    if (!f.key?.startsWith('voice/')) continue;
-                    if (!uploadedBefore(f, sevenDaysAgo)) continue;
-                    if (voiceKeysInUse.has(f.key)) continue;
-                    orphanedKeys.push(f.key);
-                }
-            }
-
-            if (orphanedKeys.length > 0) {
-                deletedOrphanedBlobs = await deleteFilesFromR2(orphanedKeys);
-            }
-        } catch (listErr) {
-            console.warn('Orphaned R2 list/cleanup skipped:', listErr?.message || listErr);
+            orphans[prefix] = stats;
+            deletedOrphanedBlobs += stats.deleted;
         }
 
         // Count pages with reminder email whose photos were preserved
@@ -285,11 +312,14 @@ export async function GET(request) {
 
         return NextResponse.json({
             success: true,
-            deletedExpiredPhotoPages: photoPages.length,
-            deletedExpiredBlobs,
-            deletedExpiredVoiceNotes,
+            dryRun,
+            deletedExpiredPhotoPages: totals.photoPages,
+            deletedExpiredBlobs: totals.blobs,
+            deletedExpiredVoiceNotes: totals.voiceNotes,
             deletedOrphanedBlobs,
+            orphans,
             keptReminderPagesWithPhotos: keptReminderPages,
+            durationMs: Date.now() - now,
         });
     } catch (error) {
         console.error('Cleanup error:', error);

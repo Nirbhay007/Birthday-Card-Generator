@@ -113,6 +113,25 @@ function cleanReason(err) {
     return raw || 'Payment failed';
 }
 
+/**
+ * Checkout outcome events (A2). amount is MINOR units with its currency; the
+ * card id joins them to the card. `upgrade_order_failed` (the old catch-all
+ * that mixed four outcomes) keeps firing next to the specific event for one
+ * more release so existing dashboards keep working.
+ */
+function trackCheckout(event, { target, order, cardId, reason, legacy = false } = {}) {
+    const extra = { path: planPath(target) };
+    if (order?.amount > 0) {
+        extra.amount = order.amount;
+        extra.currency = order.currency;
+    }
+    if (cardId) extra.cardId = cardId;
+    const label = String(reason || '').toLowerCase().replace(/[^a-z0-9_:-]+/g, '_').slice(0, 40);
+    if (label) extra.label = label;
+    track(event, extra);
+    if (legacy) track('upgrade_order_failed', { path: planPath(target) });
+}
+
 /* ── Pending orders (localStorage bgen_pending_vip_<id>) ─────────────────── */
 
 function pendingKey(cardId) {
@@ -268,6 +287,8 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         stopWatching();
         latePaidRef.current = null;
         markOwnerPaid(id);
+        // SupportButton shows the donation button only to people who paid.
+        if (!testMode) { try { localStorage.setItem('bgen-paid-v1', '1'); } catch { } }
         try {
             window.dispatchEvent(new CustomEvent('bgen:vip_activated', {
                 detail: { track: music || 'strings', cardId: id, plan: granted },
@@ -311,7 +332,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
             succeed(target, { tier });
             return;
         }
-        track('upgrade_order_failed', { path: planPath(target) });
+        trackCheckout('grant_stuck', { target, order, cardId: latest.current.cardId, legacy: true });
         patch((prev) => ({ ...prev, state: 'stuck', pendingCopy: null, paymentId: paymentId || prev.paymentId }));
         const late = await waitForGrant(order, target, { attempts: 40, runId });
         if (late && runId === runIdRef.current) succeed(target, { tier });
@@ -370,7 +391,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
     }, [handlePaid]);
 
     /** After the Razorpay modal returns a payment: verify, then celebrate. */
-    const verifyAndFinish = useCallback(async (resp, tier, runId, order) => {
+    const verifyAndFinish = useCallback(async (resp, tier, runId, order, contact) => {
         const paymentId = typeof resp?.razorpay_payment_id === 'string' ? resp.razorpay_payment_id.slice(0, 40) : null;
         patch({ state: 'verifying', returnWait: false, paymentId });
         try {
@@ -381,6 +402,9 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
                 signature: resp.razorpay_signature,
                 pageId: latest.current.cardId,
                 tier,
+                // The address typed on THIS checkout: a reopened order was
+                // created with an older one, and the receipt goes to this one.
+                ...(contact && formatBuyerContact(contact) ? { buyerContact: formatBuyerContact(contact) } : {}),
             });
             if (runId !== runIdRef.current) return;
             if (res?.grantFailed) {
@@ -428,6 +452,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
             buyerName: contact.name || latest.current.buyerNameFallback || '',
             buyerEmail: contact.email || '',
             buyerPhone: contact.phone || '',
+            onOpen: () => trackCheckout('checkout_open', { target, order, cardId: id }),
         }).then((resp) => ({ kind: 'resp', resp }), (err) => ({ kind: 'err', err }));
 
         const first = await Promise.race([modal, pollPaid]);
@@ -447,7 +472,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         }
         if (first.kind === 'resp') {
             stopWatching(order.orderId);
-            await verifyAndFinish(first.resp, tier, runId, order);
+            await verifyAndFinish(first.resp, tier, runId, order, contact);
             return;
         }
 
@@ -457,7 +482,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
             // buttons straight back. The order stays watched (a UPI approval
             // can land minutes later and still celebrates), and a retry for
             // this plan reopens this same order instead of making a second.
-            track('upgrade_order_failed', { path: planPath(target) });
+            trackCheckout('checkout_dismiss', { target, order, cardId: id, legacy: true });
             patch({ ...IDLE, tier, notice: DISMISSED_NOTICE });
             watch.claimed = false;
             if (watch.result?.paid) {
@@ -471,7 +496,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         // An explicit decline or a checkout that never loaded: nothing moved.
         // The order stays saved, so Try again reopens it.
         stopWatching(order.orderId);
-        track('upgrade_order_failed', { path: planPath(target) });
+        trackCheckout('payment_failed', { target, order, cardId: id, reason: err?.code, legacy: true });
         patch({ ...IDLE, state: 'failed', tier, error: { reason: cleanReason(err), charged: false } });
         settleLatePaid();
     }, [handlePaid, patch, settleLatePaid, stopWatching, verifyAndFinish, watchOrder]);
@@ -495,7 +520,11 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         try { saveBuyerContact(contact); } catch { }
 
         const quote = upgradeQuote(tier, plan, rgn);
-        track('upgrade_click', { path: planPath(target), amount: quote ? quote.minor / 100 : undefined });
+        track('upgrade_click', {
+            path: planPath(target),
+            ...(quote && quote.minor > 0 ? { amount: quote.minor, currency: quote.currency } : {}),
+            ...(id ? { cardId: id } : {}),
+        });
         if (target === 'group') track('group_card_click', { path: planPath('group') });
 
         const runId = ++runIdRef.current;
@@ -546,7 +575,13 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
                 if (fresh?.plan) latest.current.onPlanSync?.(fresh.plan);
                 return;
             }
-            track('upgrade_order_failed', { path: planPath(target) });
+            trackCheckout('order_failed', {
+                target,
+                order: quote && quote.minor > 0 ? { amount: quote.minor, currency: quote.currency } : null,
+                cardId: id,
+                reason: e?.serverCode,
+                legacy: true,
+            });
             patch({ ...IDLE, state: 'failed', tier, error: { reason: cleanReason(e), charged: false } });
             return;
         }

@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { secretsMatch } from '@/lib/secretCompare';
 
 /**
  * Private growth dashboard (READ-ONLY — zero writes, zero schema changes).
- * Usage: GET /api/stats?token=YOUR_STATS_TOKEN
+ * Usage: GET /api/stats   with   Authorization: Bearer YOUR_STATS_TOKEN
+ * (the deprecated ?token=YOUR_STATS_TOKEN form still works for one release,
+ * but URLs end up in access logs, so prefer the header).
  * Set STATS_TOKEN in .env / Vercel env. Unset token = endpoint disabled (404).
  */
 // The route is dynamic because it reads the request URL, so this revalidate
@@ -12,20 +15,16 @@ import prisma from '@/lib/prisma';
 // stops repeated dashboard loads from re-running the full query set.
 export const revalidate = 300;
 
-function authorized(provided, expected) {
-    if (!expected || !provided) return false;
-    if (provided.length !== expected.length) return false;
-    let diff = 0;
-    for (let i = 0; i < provided.length; i++) {
-        diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
-    }
-    return diff === 0;
+function providedToken(request) {
+    const auth = request.headers.get('authorization') || '';
+    const bearer = /^Bearer\s+(.+)$/i.exec(auth);
+    if (bearer) return bearer[1].trim();
+    return new URL(request.url).searchParams.get('token') || '';
 }
 
 export async function GET(request) {
-    const expected = process.env.STATS_TOKEN;
-    const { searchParams } = new URL(request.url);
-    if (!authorized(searchParams.get('token') || '', expected || '')) {
+    const expected = (process.env.STATS_TOKEN || '').trim();
+    if (!secretsMatch(expected, providedToken(request))) {
         return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
     }
 

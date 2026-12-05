@@ -95,8 +95,9 @@ const EARLY_TAP_SCRIPT = `(function(){var d=document;d.addEventListener('click',
 
 /**
  * GiftGateStatic({ page, sealed })
- * `sealed` renders the Premiere countdown look (no live numbers: the server
- * cannot know the viewer's clock or timezone; the client fills them in).
+ * `sealed` renders the Premiere countdown look (no live numbers and no clock
+ * time: the server cannot know the viewer's clock or timezone; the client
+ * fills them in).
  */
 export default function GiftGateStatic({ page, sealed = false }) {
     const name = page?.recipientName || 'Friend';
@@ -111,7 +112,10 @@ export default function GiftGateStatic({ page, sealed = false }) {
                     <h1 className="bgc-gate-name" style={{ maxWidth: '18ch' }}>
                         {name}, something&rsquo;s waiting for you
                     </h1>
-                    <p className="bgc-gate-from">It opens at midnight</p>
+                    {/* No clock here: the server cannot know the viewer's time zone or
+                        DST, so a promised 'midnight' could be hours off. The live
+                        countdown (RevealCountdown) shows the real time left. */}
+                    <p className="bgc-gate-from">It opens soon</p>
                 </div>
             </section>
         );
