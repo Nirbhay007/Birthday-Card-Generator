@@ -208,6 +208,8 @@ export default function CandleBlower({ onBlow, age, recipientName, sticky = fals
             setCandlesBlown(true);
             haptic('candles');
             celebrate('candles', { el: cakeRef.current });
+            // The celebration sound effects (paid cards) listen for this.
+            try { window.dispatchEvent(new CustomEvent('bgen:moment', { detail: { kind: 'candles' } })); } catch { }
             if (onBlow) onBlow();
         };
         // Let a smooth scroll land first, so the flames go out in view.

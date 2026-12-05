@@ -594,3 +594,182 @@ export function renderDeliveryAssistEmail({
 
     return { subject, html, text };
 }
+
+// ── Growth round: open alert + day-before nudge ──────────────────────────
+
+/** A clock time such as '9:14 PM' in `timeZone` (the creator's own zone). '' for an invalid date. */
+export function formatClock(value, timeZone = 'Asia/Kolkata') {
+    if (!value) return '';
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const options = { hour: 'numeric', minute: '2-digit', hour12: true };
+    let label = '';
+    try {
+        label = new Intl.DateTimeFormat('en-US', { ...options, timeZone }).format(date);
+    } catch {
+        label = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'Asia/Kolkata' }).format(date);
+    }
+    // Newer ICU puts a narrow no-break space before PM; plain text wants a normal one.
+    return label.replace(/[\u202f\u00a0]/g, ' ');
+}
+
+/** A name short enough for a subject line. */
+function subjectName(value, fallback) {
+    const name = String(value || '').replace(/\s+/g, ' ').trim();
+    if (!name) return fallback;
+    const chars = Array.from(name);
+    return chars.length > 40 ? `${chars.slice(0, 40).join('').trim()}…` : name;
+}
+
+/** What every growth email tells the creator about why they got it, and how to stop. */
+function growthFooter({ unsubscribeUrl, supportUrl }) {
+    return `
+          <p style="margin:0 0 8px;">You gave us this email on this card. We send one alert the first time it is opened, and one note the day before the birthday. Nothing else.</p>
+          <p style="margin:0;">${unsubscribeUrl ? `No more emails for this card? <a href="${escapeHtml(unsubscribeUrl)}" style="color:${BRAND_600};text-decoration:underline;">Unsubscribe</a>.` : 'Reply to this email to stop them.'}${supportUrl ? ` · <a href="${escapeHtml(supportUrl)}" style="color:${BRAND_600};text-decoration:none;">Need help?</a>` : ''}</p>
+        `;
+}
+
+/**
+ * "{name} just opened your birthday surprise": sent once, to the creator,
+ * when the first counted recipient view lands (src/lib/openAlert.js).
+ *
+ * `upsell` ({ line, detail } | null) is for cards below Premiere only: one
+ * honest line about adding a voice note on the same link. Premiere cards
+ * pass null and get no pitch.
+ */
+export function renderOpenAlertEmail({
+    recipientName = '',
+    openedAtLabel = '',
+    cardUrl = '',
+    upsell = null,
+    unsubscribeUrl = '',
+    supportUrl = '',
+} = {}) {
+    const name = String(recipientName || '').trim() || 'They';
+    const when = openedAtLabel ? ` at ${openedAtLabel}` : '';
+    const subject = `${subjectName(recipientName, 'They')} just opened your birthday surprise`;
+
+    const html = layout({
+        preheader: `${name} opened it${when}. Your card is live.`,
+        body: `
+          ${eyebrow('Opened')}
+          ${heading(`${name} opened it${when}`)}
+          ${paragraph(`The birthday surprise you made for <strong style="color:${INK};">${escapeHtml(name)}</strong> was just opened. This is the first time, and the only time we will email you about it.`)}
+          ${upsell ? paragraph(`<strong style="color:${INK};">${escapeHtml(upsell.line)}</strong>${upsell.detail ? ` <span>${escapeHtml(upsell.detail)}</span>` : ''}`, { top: 14 }) : ''}
+          <p style="margin:24px 0 0;">${button(cardUrl, 'See your card')}</p>
+        `,
+        footer: growthFooter({ unsubscribeUrl, supportUrl }),
+    });
+
+    const text = [
+        `${name} opened it${when}`,
+        '',
+        `The birthday surprise you made for ${name} was just opened. This is the first time, and the only time we will email you about it.`,
+        upsell ? '' : null,
+        upsell ? `${upsell.line}${upsell.detail ? ` ${upsell.detail}` : ''}` : null,
+        '',
+        `See your card: ${cardUrl}`,
+        '',
+        'You gave us this email on this card. We send one alert the first time it is opened, and one note the day before the birthday. Nothing else.',
+        unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : '',
+        supportUrl ? `Need help? ${supportUrl}` : '',
+    ].filter((line) => line !== null).join('\n').trim();
+
+    return { subject, html, text };
+}
+
+/**
+ * Day-before nudge for a card below Premiere: "{name}'s birthday is tomorrow.
+ * Make it open at exactly 12:00 AM · {price}" (src/lib/reminders.js).
+ *
+ * `priceLabel` is the exact upgradeQuote() figure for this card (already
+ * '+₹50' for a VIP card paying the difference). `outcomes` are the Premiere
+ * lines from pricing.js, so the email never promises more than the plan does.
+ */
+export function renderNudgeEmail({
+    recipientName = '',
+    priceLabel = '',
+    upgradeNote = '',
+    outcomes = [],
+    cardUrl = '',
+    unsubscribeUrl = '',
+    supportUrl = '',
+} = {}) {
+    const name = String(recipientName || '').trim() || 'Someone special';
+    const subject = `${possessive(subjectName(recipientName, 'Their'))} birthday is tomorrow. Make it open at exactly 12:00 AM${priceLabel ? ` · ${priceLabel}` : ''}`;
+
+    const html = layout({
+        band: 'Premiere',
+        preheader: `Right now ${name}'s card opens whenever they tap the link. Premiere holds it until midnight.`,
+        body: `
+          ${eyebrow('Birthday tomorrow')}
+          ${heading(`${possessive(name)} birthday is tomorrow`)}
+          ${paragraph(`Right now the card you made opens whenever ${escapeHtml(name)} taps the link. With Premiere it stays sealed and opens at exactly 12:00 AM, your time, on their birthday.`)}
+          ${checklist('What Premiere adds', outcomes)}
+          ${priceLabel ? paragraph(`<strong style="color:${INK};">${escapeHtml(priceLabel)}</strong>${upgradeNote ? ` · ${escapeHtml(upgradeNote)}` : ''} · one-time, same link.`, { top: 16 }) : ''}
+          <p style="margin:24px 0 0;">${button(cardUrl, 'Open the card')}</p>
+          ${paragraph('Set up on your phone, before midnight tonight. If it is not for you, ignore this: the card works exactly as it is.', { size: 13, color: SUBTLE, top: 16 })}
+        `,
+        footer: growthFooter({ unsubscribeUrl, supportUrl }),
+    });
+
+    const text = [
+        `${possessive(name)} birthday is tomorrow`,
+        '',
+        `Right now the card you made opens whenever ${name} taps the link. With Premiere it stays sealed and opens at exactly 12:00 AM, your time, on their birthday.`,
+        '',
+        'What Premiere adds:',
+        ...outcomes.map((item) => `- ${item}`),
+        '',
+        priceLabel ? `${priceLabel}${upgradeNote ? ` · ${upgradeNote}` : ''} · one-time, same link.` : '',
+        `Open the card: ${cardUrl}`,
+        '',
+        'You gave us this email on this card. We send one alert the first time it is opened, and one note the day before the birthday. Nothing else.',
+        unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : '',
+        supportUrl ? `Need help? ${supportUrl}` : '',
+    ].join('\n').trim();
+
+    return { subject, html, text };
+}
+
+/**
+ * A /teams enquiry, sent to the owner (never to the person who filled the
+ * form). All fields are untrusted form input and are escaped.
+ */
+export function renderTeamsLeadEmail({ name = '', email = '', company = '', teamSize = '', message = '' } = {}) {
+    const who = company || name;
+    const subject = `Teams enquiry: ${subjectName(who, 'new lead')}${teamSize ? ` (${teamSize} people)` : ''}`;
+    const rows = [
+        ['Name', name],
+        ['Work email', email],
+        company ? ['Company', company] : null,
+        teamSize ? ['Team size', teamSize] : null,
+    ].filter(Boolean);
+
+    const html = layout({
+        band: 'Teams',
+        preheader: `${name} (${email}) asked about BirthdayGen for Teams.`,
+        body: `
+          ${eyebrow('BirthdayGen for Teams')}
+          ${heading('New Teams enquiry')}
+          ${detailsTable(rows)}
+          ${message ? `<div style="margin:20px 0 0;padding:14px 16px;border-radius:14px;background:${PAPER};border:1px solid ${LINE};">
+            <p style="margin:0 0 6px;color:${SUBTLE};font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;">Message</p>
+            <p style="margin:0;color:${INK};font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;">${escapeHtml(message)}</p>
+          </div>` : ''}
+          ${paragraph('Reply to this email to answer them directly: the reply goes to the address above.', { size: 13, color: SUBTLE, top: 18 })}
+        `,
+        footer: '<p style="margin:0;">Sent from the /teams form on BirthdayGen.</p>',
+    });
+
+    const text = [
+        'New Teams enquiry',
+        '',
+        ...rows.map(([label, value]) => `${label}: ${value}`),
+        message ? `\nMessage:\n${message}` : '',
+        '',
+        'Reply to this email to answer them directly.',
+    ].join('\n').trim();
+
+    return { subject, html, text };
+}

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import Link from 'next/link';
 import { LayoutGroup, motion, useReducedMotion } from 'framer-motion';
 import { Check, ChevronDown, LifeBuoy, Pause, Play, Receipt, RotateCcw } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -9,10 +8,13 @@ import FlameSpinner from '@/components/ui/FlameSpinner';
 import { PriceToggle } from '@/components/ui/Price';
 import PlanCard, { PlanGlyph } from '@/components/pricing/PlanCard';
 import TrustRow from '@/components/pricing/TrustRow';
+import PayNote from '@/components/pricing/PayNote';
+import InAppHint from '@/components/pricing/InAppHint';
+import PassOffer from '@/components/pass/PassOffer';
 import { usePrice } from '@/hooks/usePrice';
 import { useInView } from '@/hooks/useInView';
 import * as payments from '@/lib/payments';
-import { PLANS, PLAN_RANK, PLAN_TO_TIER, PREMIERE_ENABLED, REFUND_LIVE, REFUND_POLICY, TIER_TO_PLAN, TRUST, formatMoney, planCopy } from '@/lib/pricing';
+import { PLANS, PLAN_RANK, PLAN_TO_TIER, PREMIERE_ENABLED, TIER_TO_PLAN, formatMoney, planCopy } from '@/lib/pricing';
 import { DUR, EASE, SPRING } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { track } from '@/lib/track';
@@ -249,40 +251,6 @@ function ReceiptEmail({ contact, onContactChange, error, onClearError }) {
 }
 
 /**
- * The reassurance line under every pay button: who handles the money, how it
- * pays, where a person answers (and the refund line only once the owner has
- * confirmed the refund policy: REFUND_LIVE). Region-aware: UPI is not promised
- * to a buyer paying in dollars.
- */
-function PayNote({ region }) {
-    const help = supportWhatsAppUrl('Hi! I have a question about upgrading my BirthdayGen card.');
-    const method = region === 'INTL' ? 'Cards accepted' : 'UPI in seconds';
-    return (
-        <p className="mt-2.5 text-center text-sm leading-snug text-velvet-muted">
-            <span>{TRUST.secured} · {method} · </span>
-            {help ? (
-                <a
-                    href={help}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="relative whitespace-nowrap underline decoration-velvet-muted/60 underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-velvet-ink hover:decoration-velvet-ink"
-                >
-                    Help on WhatsApp
-                </a>
-            ) : (
-                <Link
-                    href="/contact"
-                    className="relative whitespace-nowrap underline decoration-velvet-muted/60 underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-velvet-ink hover:decoration-velvet-ink"
-                >
-                    Need help?
-                </Link>
-            )}
-            {REFUND_LIVE ? <span className="mt-1 block">{REFUND_POLICY.line}</span> : null}
-        </p>
-    );
-}
-
-/**
  * PlanPicker({ card, currentPlan, recommended, badge, selected, onSelect, checkout,
  *              contact, onContactChange, ownerVoiceUrl, midnight = true })
  *
@@ -290,6 +258,12 @@ function PayNote({ region }) {
  * its own button (so /Upgrade to VIP/ is always present on a free card); a
  * plan the card already has shows "Included". All buttons are disabled while
  * a checkout is creating / open / verifying / pending.
+ *
+ * The Birthday Pass shows up twice (PassOffer): a holder with cards left gets
+ * "Use my Birthday Pass" at the very top (Premiere here, no payment, through
+ * checkout.redeemPass); everyone else gets a quiet row after the plans that
+ * opens /pass for this card. Buyers who arrived from an in-app browser get
+ * one InAppHint above the buttons (it never blocks paying).
  *
  * The receipt email sits ABOVE the pay buttons (an abandoned card order then
  * still leaves an address to recover it). `midnight` is false when the card's
@@ -381,7 +355,7 @@ export default function PlanPicker({
                 >
                     {planCtaLabel(plan, quote)}
                 </Button>
-                <PayNote region={region} />
+                <PayNote region={region} tone="velvet" />
                 <CheckoutStatus checkout={checkout} tier={tier} onRetry={() => checkout.start(tier)} />
             </div>
         );
@@ -400,6 +374,10 @@ export default function PlanPicker({
 
     return (
         <div ref={rootRef} className="flex flex-col gap-3" data-inview={inView ? 'true' : 'false'}>
+            {/* Tapped in from Instagram or Facebook? Say once, kindly, that the browser pays better. Never blocks a payment. */}
+            {order.length ? <InAppHint context="card" /> : null}
+            {/* A Birthday Pass holder with cards left: Premiere here with no payment. */}
+            <PassOffer card={card} currentPlan={currentPlan} checkout={checkout} placement="top" />
             {/* Before any pay button: an abandoned order still leaves an address to recover it. */}
             {order.length ? (
                 <ReceiptEmail
@@ -508,6 +486,9 @@ export default function PlanPicker({
                     </motion.div>
                 ))}
             </LayoutGroup>
+
+            {/* Everyone else: the pass as a quiet option (or why a spent one cannot be used). */}
+            <PassOffer card={card} currentPlan={currentPlan} checkout={checkout} placement="bottom" />
 
             <div className="mt-2 flex flex-col gap-1">
                 <TrustRow tone="velvet" />

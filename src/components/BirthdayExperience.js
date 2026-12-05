@@ -14,8 +14,10 @@ import ReplyCard, { trackOnce } from '@/components/card/ReplyCard';
 import { useBackToClose } from '@/hooks/useBackToClose';
 import { trackShare } from '@/lib/shareTracking';
 import { track } from '@/lib/track';
-import { getEntitlements } from '@/lib/entitlements';
-import { PLAN_RANK } from '@/lib/pricing';
+import { FREE_THEMES, getEntitlements, resolveActiveMusic, resolveActiveTheme } from '@/lib/entitlements';
+// planRank, not pricing: the recipient bundle must not carry the price catalogue.
+import { PLAN_RANK } from '@/lib/planRank';
+import { getLook } from '@/lib/cardLooks';
 
 // Heavy or conditional pieces load on demand (client-only page section).
 // Everything owner-only (the dock, the creator notice, the upgrade nudge, and
@@ -35,22 +37,23 @@ const PremiereSettingsSheet = dynamic(() => import('@/components/card/PremiereSe
 const OwnerDock = dynamic(() => import('@/components/card/OwnerDock'), { ssr: false });
 const CreatorNotice = dynamic(() => import('@/components/card/OwnerDock').then((m) => m.CreatorNotice), { ssr: false });
 const ProofBanner = dynamic(() => import('@/components/card/OwnerDock').then((m) => m.ProofBanner), { ssr: false });
+// Owner-only and demo-only surfaces: the dress rehearsal, the try-on tray and
+// the demo ribbon. Their own chunks, so recipients never download them.
+const TryOnSheet = dynamic(() => import('@/components/card/TryOnSheet'), { ssr: false });
+const RehearsalRibbon = dynamic(() => import('@/components/card/RehearsalRibbon'), { ssr: false });
+const RehearsalEndCard = dynamic(() => import('@/components/card/RehearsalEndCard'), { ssr: false });
+const RehearsalPlaceholder = dynamic(() => import('@/components/card/RehearsalEndCard').then((m) => m.RehearsalPlaceholder), { ssr: false });
+// Paid-card extras (src/components/card/CelebrationSounds.js, HandwrittenMessage.js),
+// loaded only when the card's plan has them.
+const CelebrationSounds = dynamic(() => import('@/components/card/CelebrationSounds'), { ssr: false });
+const HandwrittenMessage = dynamic(() => import('@/components/card/HandwrittenMessage'), { ssr: false });
 
-// OwnerDock's DOCK_HEIGHT, kept here so the page reserves the dock's room
-// before its chunk arrives (keep the two in step).
+// OwnerDock's stack height before it has measured itself (it reports the real
+// one through onHeight): the page reserves this much room at the bottom.
 const DOCK_HEIGHT = 84;
-
-const KEEPSAKE_PALETTE = {
-    royal: 'gold',
-    neon: 'cyan',
-    midnight: 'cyan',
-    sunset: 'sunset',
-    princess: 'rose',
-    unicorn: 'rose',
-    aurora: 'aurora',
-    holo: 'cyan',
-    retro: 'sunset',
-};
+// RehearsalRibbon's bar. --ribbon-h carries it (the safe area sits on top of it
+// inside the ribbon) so the music chip and the page content clear it.
+const RIBBON_HEIGHT = 40;
 
 // ── URL / ownership flags. This component only ever renders on the client
 // (page.js wraps it in <ClientOnly> behind the static gate), so reading
@@ -137,6 +140,32 @@ function modalQueryOf(q) {
     };
 }
 
+const REHEARSE_PLANS = ['vip', 'premiere', 'group'];
+
+/** ?rehearse=vip|premiere|group → the plan, else null. Only the owner's own device acts on it. */
+function rehearseParam(q) {
+    const v = (q.get('rehearse') || '').trim().toLowerCase();
+    return REHEARSE_PLANS.includes(v) ? v : null;
+}
+
+/** A demo card (<BirthdayExperience demo />): no owner, no params, no writes. */
+const DEMO_FLAGS = {
+    preview: false,
+    viewer: false,
+    owner: false,
+    ownerKey: false,
+    ownerHint: false,
+    created: false,
+    resume: false,
+    modalQuery: { uploadWarning: 0, resume: '', rt: '' },
+    vipQuery: false,
+    freshQuery: false,
+    customize: false,
+    schedule: false,
+    proofDismissed: false,
+    rehearse: null,
+};
+
 function readFlags(pageId, preview, search) {
     const q = query(search);
     const ownerKey = readOwnerKey(pageId);
@@ -162,6 +191,10 @@ function readFlags(pageId, preview, search) {
         customize: q.has('customize'),
         schedule: q.get('schedule') === '1',
         proofDismissed,
+        // The owner's dress rehearsal (?rehearse=premiere). Ignored for everyone
+        // else: a recipient holding the creator's address-bar link sees the
+        // plain card, and the param is stripped from their bar at mount.
+        rehearse: ownerKey && !isViewerParam(q) ? rehearseParam(q) : null,
     };
 }
 
@@ -198,6 +231,16 @@ async function fetchCard(pageId, token) {
 
 function planOf(page) {
     return getEntitlements(page || {}).plan;
+}
+
+/** A recipient moment, for the celebration sounds on paid cards (CelebrationSounds listens). */
+function moment(kind) {
+    try { window.dispatchEvent(new CustomEvent('bgen:moment', { detail: { kind } })); } catch { }
+}
+
+/** A toast from an owner moment, loaded on demand so recipients never carry it. */
+function notify(options) {
+    import('@/components/ui/toast').then(({ toast }) => toast(options)).catch(() => { });
 }
 
 /**
@@ -239,7 +282,7 @@ function nameWords(name) {
     return words;
 }
 
-function RevealHeader({ page, paid, headingRef }) {
+function RevealHeader({ page, paid, headingRef, handwriting = false }) {
     const name = page.recipientName || 'Friend';
     const words = nameWords(name);
     const letterCount = words.reduce((n, w) => n + w.letters.length, 0);
@@ -277,17 +320,28 @@ function RevealHeader({ page, paid, headingRef }) {
             </p>
             {parts.length ? (
                 <div className="bgc-panel bgc-rise mx-auto mt-7 max-w-xl rounded-[28px] px-5 py-6 text-left sm:px-8 sm:text-center" style={{ '--d': `${Math.min(lettersEnd, 520)}ms` }}>
-                    <p className="m-0 text-[1.125rem] leading-[1.7] sm:text-[1.25rem]" style={{ textWrap: 'pretty', whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
-                        {parts.map((s, i) => (
-                            <span
-                                key={i}
-                                className="bgc-sentence"
-                                style={{ animationDelay: `${sentenceStart + Math.min(1200, i * step)}ms` }}
-                            >
-                                {s}
-                            </span>
-                        ))}
-                    </p>
+                    {handwriting ? (
+                        // Paid cards (ent.handwriting): the message writes itself in ink.
+                        <HandwrittenMessage
+                            text={page.message}
+                            recipientName={page.recipientName}
+                            senderName={page.senderName}
+                            theme={page.theme}
+                            className="m-0 text-[1.125rem] leading-[1.7] sm:text-[1.25rem]"
+                        />
+                    ) : (
+                        <p className="m-0 text-[1.125rem] leading-[1.7] sm:text-[1.25rem]" style={{ textWrap: 'pretty', whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
+                            {parts.map((s, i) => (
+                                <span
+                                    key={i}
+                                    className="bgc-sentence"
+                                    style={{ animationDelay: `${sentenceStart + Math.min(1200, i * step)}ms` }}
+                                >
+                                    {s}
+                                </span>
+                            ))}
+                        </p>
+                    )}
                 </div>
             ) : null}
             {page.senderName ? (
@@ -300,44 +354,117 @@ function RevealHeader({ page, paid, headingRef }) {
 }
 
 /**
- * BirthdayExperience({ page, photos, shareSlot, audioSlot, preview })
+ * BirthdayExperience({ page, photos, shareSlot, audioSlot, preview, demo })
  *
  * The recipient's card, from gift to footer, plus every owner-only surface.
  * Order after the reveal: header → voice note → cake → (after the candles)
  * secret gift, film, reply → photos → group wishes → keepsake → hearts →
  * owner proof / delivery → footer. Recipients never see a price, a lock or
  * an upgrade prompt.
+ *
+ * Three ways the card shown differs from the card saved (the REAL one, which
+ * every owner decision, the dock and the upgrade sheet still read):
+ *   - dress rehearsal (?rehearse=vip|premiere|group, or 'Preview it as them'
+ *     in the dock and the upgrade sheet; owner device only): GET
+ *     /api/birthday/[id]/preview returns the card as it would open on that
+ *     plan, and the owner sees the whole recipient experience on it. Nothing
+ *     is written (no views, candles, loves, wishes); only track() events.
+ *     Missing Premiere inputs show a placeholder that opens the setup sheet.
+ *     A gold ribbon says 'Preview · only you can see this'; the end card
+ *     offers 'Switch this on for {name} · <price>'. No timers press on it.
+ *   - try-on (free-plan owners, the dock's Preview menu): the tray repaints
+ *     the card with any look or song, client side, saving nothing until
+ *     'Keep this look'.
+ *   - demo: see below.
+ *
+ * Demo cards (static /demo/[plan] pages):
+ *   <BirthdayExperience demo page={clientPage} photos={photos} />
+ *   page    a buildClientPage-shaped object: id, recipientName, senderName,
+ *           message, age, theme, music, plan, isVip, isGroup, birthdayDate,
+ *           revealAt (set it for Premiere to play the short 3-2-1 seal
+ *           crack; null for none), voiceUrl, secretGift, ent { ... as
+ *           getEntitlements gives }, sealed: false. Rendered exactly as a
+ *           recipient would see it.
+ *   photos  [{ id?, url } | 'url', ...] (shown in full; the gate is yours)
+ *   The caller renders it inside <main className="bgc-main" data-theme={theme}>
+ *   with card-experience.css loaded, as /b/[id] does. Demo mode never fetches,
+ *   writes or counts anything (no views, candles, loves, owner surfaces, no
+ *   edit token read); it shows a 'Demo card · Make one like this' ribbon
+ *   linking to /#create.
  */
-export default function BirthdayExperience({ page, photos, shareSlot, audioSlot, preview = false }) {
-    const [clientVipData, setClientVipData] = useState(null);
-    const activePage = clientVipData?.page || page;
-    const activePhotos = useMemo(() => clientVipData?.photos || photos || [], [clientVipData, photos]);
-    const pageId = activePage.id || page.id;
+export default function BirthdayExperience(props) {
+    // Demo cards skip useSearchParams, so a static /demo page needs no Suspense
+    // boundary for it (and nothing in the URL can change what a demo shows).
+    return props.demo ? <Experience {...props} search="" /> : <LiveExperience {...props} />;
+}
 
+function LiveExperience(props) {
     const searchParams = useSearchParams();
-    const [flags] = useState(() => readFlags(page.id, preview, searchParams?.toString()));
+    return <Experience {...props} search={searchParams?.toString() || ''} />;
+}
+
+function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo = false, search = '' }) {
+    const [clientVipData, setClientVipData] = useState(null);
+    // The real card: what is saved and paid for.
+    const realPage = clientVipData?.page || page;
+    const realPhotos = useMemo(() => {
+        const list = clientVipData?.photos || photos || [];
+        // Demo callers may pass plain URLs.
+        return demo ? list.map((p, i) => (typeof p === 'string' ? { id: `demo-${i}`, url: p } : p)) : list;
+    }, [clientVipData, photos, demo]);
+    const pageId = realPage.id || page.id;
+
+    const [flags] = useState(() => (demo ? DEMO_FLAGS : readFlags(page.id, preview, search)));
     const [isOwner, setIsOwner] = useState(flags.owner);
     const ownerView = isOwner && !flags.viewer;
     const previewMode = flags.preview;
     // A buyer who opened their receipt on another device sees the card as
     // the recipient would, but nothing they do is counted.
     const ownerHint = flags.ownerHint && !isOwner;
-    const recipientView = !isOwner && !previewMode && !flags.viewer && !ownerHint;
+    // Demo cards count nothing: they are never a "recipient view" that writes.
+    const recipientView = !demo && !isOwner && !previewMode && !flags.viewer && !ownerHint;
 
+    // Dress rehearsal: { plan, status: 'loading' | 'ready', data: { page, photos, status } }.
+    // A param for a plan the card already has is ignored (nothing to rehearse).
+    const [rehearsal, setRehearsal] = useState(() => {
+        if (!flags.rehearse || PLAN_RANK[flags.rehearse] <= PLAN_RANK[planOf(page)]) return null;
+        return { plan: flags.rehearse, status: 'loading', data: null };
+    });
+    const rehearsing = ownerView && !!rehearsal;
+    const rehearsalData = rehearsing && rehearsal.status === 'ready' ? rehearsal.data : null;
+    // Try-on: { theme?, music? } painted over the real card, never saved until kept.
+    const [trial, setTrial] = useState(null);
+    const trialVip = !!trial?.theme && !FREE_THEMES.includes(trial.theme);
+
+    // The card shown.
+    const activePage = useMemo(() => {
+        if (rehearsalData) return rehearsalData.page;
+        if (trial) return { ...realPage, theme: trial.theme || realPage.theme, music: trial.music || realPage.music };
+        return realPage;
+    }, [rehearsalData, trial, realPage]);
+    const activePhotos = rehearsalData ? rehearsalData.photos : realPhotos;
+
+    // What the shown card can do vs. what the real card can do. Owner
+    // decisions (customize, scheduling, the dock) read the real one.
     const ent = useMemo(() => ({ ...getEntitlements(activePage), ...(activePage.ent || {}) }), [activePage]);
-    const plan = ent.plan || planOf(activePage);
-    const paid = !!ent.paid;
+    const realEnt = useMemo(() => ({ ...getEntitlements(realPage), ...(realPage.ent || {}) }), [realPage]);
+    const plan = realEnt.plan || planOf(realPage);
+    const paid = !!realEnt.paid;
+    // Dressed as a paid card: the real plan, the rehearsal's, or a VIP look being tried on.
+    const shownPaid = !!ent.paid || trialVip;
 
     // Sealed for this viewer: everyone but the owner (an owner previewing as
     // them included) waits for the server to hand over the unsealed card.
     // The tappable gift never shows before that.
-    const sealedWait = !!activePage.sealed && !ownerView;
+    const sealedWait = !!realPage.sealed && !ownerView;
     // Server clock minus this phone's clock (from the Date header of the
     // unseal fetches), so a phone running fast or slow counts down to the
     // real midnight.
     const [clockOffset, setClockOffset] = useState(0);
 
     const [stage, setStage] = useState(() => {
+        // A demo Premiere card plays the short seal crack when it has a reveal time.
+        if (demo) return page.revealAt && !page.sealed ? 'countdown' : 'gate';
         const ownerHere = flags.owner && !flags.viewer;
         // The owner coming to schedule delivery (PremiereSetup's link,
         // ?schedule=1) goes straight to the scheduler, past the midnight
@@ -357,6 +484,13 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const [copiedNotice, setCopiedNotice] = useState(false);
     const [proofDismissed, setProofDismissed] = useState(flags.proofDismissed);
     const [voiceAudio, setVoiceAudio] = useState(null);
+    // Try-on tray and the audio player's "play what I tapped" counter.
+    const [trayOpen, setTrayOpen] = useState(false);
+    const [trayMounted, setTrayMounted] = useState(false);
+    const [trialBusy, setTrialBusy] = useState(false);
+    const [tryNonce, setTryNonce] = useState(0);
+    // The room the dock (or the try-on tray) takes at the bottom; they report it.
+    const [dockH, setDockH] = useState(DOCK_HEIGHT);
 
     // ?created=1 opens the post-create sheet (prices, share, upgrade) only in
     // the creator's own browser: a link copied from the address bar must
@@ -371,7 +505,12 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     const [premiereMounted, setPremiereMounted] = useState(false);
 
     const ownerViewRef = useRef(ownerView);
-    const entRef = useRef(ent);
+    const entRef = useRef(realEnt);
+    const stageRef = useRef(stage);
+    // The stage to return to when the dress rehearsal ends.
+    const stageBeforeRef = useRef(rehearsal ? { stage } : null);
+    const rehearsingRef = useRef(rehearsing);
+    const endRehearsalRef = useRef(null);
     const blowTrackedRef = useRef(false);
     const candlePostedRef = useRef(false);
     const viewPostedRef = useRef(false);
@@ -388,13 +527,16 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
 
     useEffect(() => {
         ownerViewRef.current = ownerView;
-        entRef.current = ent;
+        entRef.current = realEnt;
+        stageRef.current = stage;
+        rehearsingRef.current = rehearsing;
     });
 
     // Drop the one-shot flags from the address bar (they are in `flags`). Runs
     // before the sheet's useBackToClose below, so the entry it pushes copies
     // the clean URL. replaceState(null) keeps Next's own history state.
     useEffect(() => {
+        if (demo) return;
         try {
             const url = new URL(window.location.href);
             let changed = false;
@@ -404,9 +546,16 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     changed = true;
                 }
             });
+            // ?rehearse stays while this device is rehearsing (Exit strips it).
+            // Anyone else carrying it (a copied link) loses it here.
+            if (!flags.rehearse && url.searchParams.has('rehearse')) {
+                url.searchParams.delete('rehearse');
+                changed = true;
+            }
             if (changed) window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
         } catch { }
-    }, []);
+        // Read-once flags: the mount-time value is the point.
+    }, [demo, flags.rehearse]);
 
     // Live theme synchronization to <main data-theme="...">
     useEffect(() => {
@@ -418,7 +567,14 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
 
     // ── Upgrade hot-swap: optimistic first, then the real data.
     useEffect(() => {
+        if (demo) return undefined;
         const onActivated = (e) => {
+            // The card is now really on the new plan: the rehearsal and any
+            // try-on have nothing left to preview.
+            endRehearsalRef.current?.();
+            setTrial(null);
+            setTrayOpen(false);
+            setTryNonce(0);
             const nextPlan = ['vip', 'premiere', 'group'].includes(e?.detail?.plan) ? e.detail.plan : 'vip';
             // Paying makes this browser the owner only where the card was
             // made (it holds the edit token). A buyer paying from a recovery
@@ -476,7 +632,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         };
         window.addEventListener('bgen:vip_activated', onActivated);
         return () => window.removeEventListener('bgen:vip_activated', onActivated);
-    }, [pageId, page, photos]);
+    }, [demo, pageId, page, photos]);
 
     // ── Owner / upgrade-return refresh. Recipients make NO extra DB fetch:
     // only owners, ?vip / ?fresh returns and a pending order trigger it.
@@ -487,7 +643,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
             pendingJson = localStorage.getItem(`bgen_pending_vip_${pageId}`);
             vipSession = !!sessionStorage.getItem(`bgen_vip_${pageId}`);
         } catch { }
-        const shouldFetch = (flags.owner && !flags.viewer) || flags.vipQuery || flags.freshQuery || !!pendingJson || (vipSession && flags.ownerKey);
+        const shouldFetch = !demo && ((flags.owner && !flags.viewer) || flags.vipQuery || flags.freshQuery || !!pendingJson || (vipSession && flags.ownerKey));
         if (!shouldFetch) return undefined;
         let alive = true;
         const token = readToken(pageId);
@@ -553,7 +709,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
             })
             .catch(() => { if (alive) setOwnerLoading(false); });
         return () => { alive = false; };
-    }, [pageId, flags, page, photos]);
+    }, [demo, pageId, flags, page, photos]);
 
     // A friendly nudge after an upgrade return (?vip=1). The toast and the
     // plan's display name are fetched only for this owner moment, so the
@@ -562,13 +718,13 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     useEffect(() => {
         if (!flags.vipQuery || !paid || !ownerView || vipToastRef.current) return;
         vipToastRef.current = true;
-        const description = ent.customize ? 'Same link, now upgraded. Tap Customize to change the look or song.' : 'Same link, now upgraded.';
+        const description = realEnt.customize ? 'Same link, now upgraded. Tap Customize to change the look or song.' : 'Same link, now upgraded.';
         Promise.all([import('@/components/ui/toast'), import('@/lib/pricing')])
             .then(([{ toast }, { PLANS }]) => {
                 toast({ title: `${PLANS?.[plan]?.name || 'VIP'} is on`, description, tone: 'success' });
             })
             .catch(() => { });
-    }, [flags.vipQuery, paid, ownerView, plan, ent.customize]);
+    }, [flags.vipQuery, paid, ownerView, plan, realEnt.customize]);
 
     // ── Owner surfaces: upgrade sheet, customizer, Premiere settings.
     const openVipModal = useCallback((detail = {}) => {
@@ -613,7 +769,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
 
     // ?customize=1 opens the customizer for paid owners (once the plan is known).
     useEffect(() => {
-        if (!customizeFlagRef.current || !ownerView || !ent.customize) return undefined;
+        if (!customizeFlagRef.current || !ownerView || !realEnt.customize) return undefined;
         // The flag is consumed inside the frame callback, so a StrictMode
         // re-run of this effect (cleanup + run) still opens it once.
         const raf = window.requestAnimationFrame(() => {
@@ -622,17 +778,29 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
             openCustomizer();
         });
         return () => window.cancelAnimationFrame(raf);
-    }, [ownerView, ent.customize, openCustomizer]);
+    }, [ownerView, realEnt.customize, openCustomizer]);
 
     // Closing is one path whoever asked for it: the sheet's own controls
     // (X, Escape, swipe, 'Continue with free card'), an upgrade, or Back (via
     // useBackToClose). `via` is what the funnel records as sheet_close.
+    // The owner block (opened, candles, when the photos come down) is read again
+    // after the sheet: a reminder saved in it keeps the photos, so the dock's
+    // 'photos come down' tip must not outlive that.
+    const refreshOwner = useCallback(() => {
+        const token = readToken(pageId);
+        if (!token || !ownerViewRef.current) return;
+        fetchCard(pageId, token)
+            .then((data) => { if (data?.success && data.owner) setOwnerData({ owner: data.owner }); })
+            .catch(() => { });
+    }, [pageId]);
+
     const closeVipModal = useCallback((via) => {
         if (!vipOpenRef.current) return;
         vipOpenRef.current = false;
         setVipModal((m) => ({ ...m, open: false }));
         track('sheet_close', { label: via, cardId: pageId });
-    }, [pageId]);
+        if (via !== 'rehearse') refreshOwner();
+    }, [pageId, refreshOwner]);
 
     const handleCloseVipModal = (result) => closeVipModal(result?.upgraded ? 'upgraded' : 'close');
 
@@ -642,6 +810,204 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     useBackToClose(sheetShown, () => closeVipModal('back'), 'post-create');
     useBackToClose(ownerView && customizerMounted && customizerOpen, () => setCustomizerOpen(false), 'customizer');
     useBackToClose(ownerView && premiereMounted && premiereOpen, () => setPremiereOpen(false), 'premiere-settings');
+
+
+    const openPremiereSheet = useCallback(() => {
+        setPremiereMounted(true);
+        setPremiereOpen(true);
+    }, []);
+
+    // ── Dress rehearsal (owner only). The shown card becomes the preview
+    // route's card for the chosen plan; the real card, the dock and the upgrade
+    // sheet keep reading the saved one. ?rehearse=<plan> mirrors the state in
+    // the address bar (a refresh keeps it) and Exit strips it.
+    const setRehearseParam = useCallback((value) => {
+        try {
+            const url = new URL(window.location.href);
+            if (value) url.searchParams.set('rehearse', value);
+            else url.searchParams.delete('rehearse');
+            window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        } catch { }
+    }, []);
+
+    const stopVoice = useCallback(() => {
+        window.clearTimeout(voiceTimer.current);
+        try { voiceRef.current?.pause(); } catch { }
+        voiceRef.current = null;
+        setVoiceAudio(null);
+    }, []);
+
+    const endRehearsal = useCallback(() => {
+        if (!rehearsingRef.current) return;
+        rehearsingRef.current = false;
+        setRehearsal(null);
+        setRehearseParam(null);
+        stopVoice();
+        setCandleDone(false);
+        const before = stageBeforeRef.current;
+        stageBeforeRef.current = null;
+        if (before) setStage(before.stage);
+        try { window.scrollTo({ top: 0 }); } catch { }
+    }, [setRehearseParam, stopVoice]);
+
+    useEffect(() => {
+        endRehearsalRef.current = endRehearsal;
+    });
+
+    const startRehearsal = useCallback((target) => {
+        if (!ownerViewRef.current || rehearsingRef.current) return;
+        const next = REHEARSE_PLANS.includes(target) ? target : 'vip';
+        stageBeforeRef.current = { stage: stageRef.current };
+        rehearsingRef.current = true;
+        // A try-on in progress gives way to the rehearsal.
+        setTrayOpen(false);
+        setTrial(null);
+        setTryNonce(0);
+        setRehearseParam(next);
+        setRehearsal({ plan: next, status: 'loading', data: null });
+        try { window.scrollTo({ top: 0 }); } catch { }
+    }, [setRehearseParam]);
+
+    const rehearsalPlan = rehearsal?.plan;
+    const rehearsalStatus = rehearsal?.status;
+    useEffect(() => {
+        if (!ownerView || rehearsalStatus !== 'loading') return undefined;
+        let alive = true;
+        const token = readToken(pageId);
+        const request = token
+            ? fetch(`/api/birthday/${pageId}/preview?plan=${encodeURIComponent(rehearsalPlan)}`, { cache: 'no-store', headers: { 'x-edit-token': token } })
+                .then((r) => (r.ok ? r.json() : null))
+            : Promise.resolve(null);
+        request
+            .catch(() => null)
+            .then((data) => {
+                if (!alive) return;
+                if (!data?.success || !data.page) {
+                    notify({
+                        title: "Couldn't open the preview",
+                        description: 'Open this card on the phone you made it on, then try again.',
+                        tone: 'error',
+                    });
+                    endRehearsalRef.current?.();
+                    return;
+                }
+                stopVoice();
+                setCandleDone(false);
+                setRehearsal((r) => (r && r.status === 'loading'
+                    ? { ...r, status: 'ready', data: { page: data.page, photos: data.photos || [], status: data.status || null } }
+                    : r));
+                // A saved reveal time still ahead plays as a short 3-2-1 crack,
+                // with a skip; otherwise straight to the gift.
+                const sealedAhead = !!data.page.ent?.midnightReveal && revealPending(data.page);
+                setStage(sealedAhead ? 'countdown' : 'gate');
+                // What the dock reads for its tips stays current too.
+                if (data.status) {
+                    setOwnerData((d) => ({
+                        owner: {
+                            ...(d?.owner || {}),
+                            firstViewedAt: data.status.openedAt,
+                            candleBlownAt: data.status.candleBlownAt,
+                            viewCount: data.status.viewCount,
+                            photoExpiresAt: data.status.photoExpiresAt,
+                        },
+                    }));
+                }
+                track('rehearsal_open', { cardId: pageId, label: rehearsalPlan });
+            });
+        return () => { alive = false; };
+    }, [ownerView, rehearsalStatus, rehearsalPlan, pageId, stopVoice]);
+
+    const onRehearsalEnd = useCallback(() => {
+        track('rehearsal_end', { cardId: pageId, label: rehearsalPlan });
+    }, [pageId, rehearsalPlan]);
+
+    const switchOnFromRehearsal = () => {
+        track('rehearsal_cta_click', { cardId: pageId, label: rehearsalPlan });
+        openVipModal({ plan: rehearsalPlan, source: 'rehearsal' });
+    };
+
+    // 'Preview it as them' from the upgrade sheet: close it, then rehearse.
+    const rehearseFromSheet = useCallback((target) => {
+        closeVipModal('rehearse');
+        startRehearsal(target);
+    }, [closeVipModal, startRehearsal]);
+
+    // ── Try-on (free-plan owners): a look or song painted over the real card,
+    // saved only by 'Keep'. Closing the tray puts the card back.
+    const openTray = useCallback(() => {
+        if (!ownerViewRef.current || rehearsingRef.current) return;
+        track('tryon_open', { cardId: pageId, label: 'dock' });
+        setTrayMounted(true);
+        setTrayOpen(true);
+    }, [pageId]);
+
+    const closeTray = useCallback(() => {
+        setTrayOpen(false);
+        setTrial(null);
+        setTryNonce(0);
+    }, []);
+    useBackToClose(ownerView && trayMounted && trayOpen, closeTray, 'try-on');
+
+    const tryOn = useCallback((pick) => {
+        setTrial((prev) => ({ ...(prev || {}), ...pick }));
+        // A song tap also starts that song (AudioPlayer tryNonce).
+        if (pick.music) setTryNonce((n) => n + 1);
+    }, []);
+
+    const resetTrial = useCallback(() => {
+        setTrial(null);
+        setTryNonce(0);
+    }, []);
+
+    // Keep: save the picks with the existing PATCH (a free card may store a VIP
+    // look; it shows the free fallback until paid), then open VIP checkout for
+    // a VIP pick. A free-only pick just saves and shows.
+    const keepTrial = useCallback(async ({ pay }) => {
+        if (!trial || trialBusy) return;
+        const token = readToken(pageId);
+        if (!token) {
+            notify({ title: "Can't save from here", description: 'Open this card on the phone you made it on to keep a look.', tone: 'error' });
+            return;
+        }
+        setTrialBusy(true);
+        track('tryon_keep_click', { cardId: pageId, label: pay ? 'vip' : 'free' });
+        try {
+            const body = {};
+            if (trial.theme) body.theme = trial.theme;
+            if (trial.music) body.music = trial.music;
+            const r = await fetch(`/api/birthday/${pageId}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'x-edit-token': token },
+                body: JSON.stringify(body),
+            });
+            const data = await r.json().catch(() => null);
+            if (!r.ok || !data?.success || !data.page) throw new Error(data?.error || 'Could not save');
+            const saved = data.page;
+            setClientVipData((prev) => {
+                const base = prev?.page || page;
+                const baseEnt = getEntitlements(base);
+                return {
+                    page: {
+                        ...base,
+                        // The saved choice, kept for the upgrade (and the sheet's before/after) ...
+                        originalTheme: saved.theme ?? base.originalTheme,
+                        originalMusic: saved.music ?? base.originalMusic,
+                        // ... and what this free card really shows for it.
+                        theme: resolveActiveTheme({ theme: saved.theme }, baseEnt),
+                        music: resolveActiveMusic({ music: saved.music }, baseEnt),
+                    },
+                    photos: prev?.photos || photos,
+                };
+            });
+            closeTray();
+            if (pay) openVipModal({ plan: 'vip', source: 'tryon' });
+            else notify({ title: 'Saved', description: 'Your card has its new look.', tone: 'success' });
+        } catch (err) {
+            notify({ title: "Couldn't save that", description: err?.message || 'Try again in a moment.', tone: 'error' });
+        } finally {
+            setTrialBusy(false);
+        }
+    }, [trial, trialBusy, pageId, page, photos, closeTray, openVipModal]);
 
     useEffect(() => {
         if (!sheetShown) {
@@ -667,7 +1033,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     // ── Views: one per visit (session + server cookie), never for the
     // creator, previews or ?viewer=1, and not while the midnight lock holds.
     useEffect(() => {
-        if (stage === 'countdown' || activePage.sealed || viewPostedRef.current) return;
+        if (stage === 'countdown' || realPage.sealed || viewPostedRef.current) return;
         if (!recipientView || checkIsOwner(pageId)) return;
         viewPostedRef.current = true;
         try {
@@ -681,7 +1047,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                 body: JSON.stringify({ type: 'view' }),
             }).catch(() => { });
         } catch { }
-    }, [stage, recipientView, pageId, activePage.sealed]);
+    }, [stage, recipientView, pageId, realPage.sealed]);
 
     useEffect(() => {
         if (stage === 'countdown' && recipientView) trackOnce('reveal_gate_view', { path: '/b/[id]#premiere' });
@@ -690,6 +1056,8 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     // ── Opening.
     const handleOpenStart = () => {
         focusHeadingRef.current = true;
+        // Inside the tap (the first gesture), so the sound effects can start.
+        moment('open');
         // Bless the voice note inside the tap (iOS), muted; it starts for
         // real once the reveal has landed.
         const url = activePage.voiceUrl;
@@ -730,6 +1098,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
             import('@/components/PhotoGallery').catch(() => { });
             import('canvas-confetti').catch(() => { });
             if (activePage.voiceUrl) import('@/components/card/VoiceNotePlayer').catch(() => { });
+            if (ent.handwriting) import('@/components/card/HandwrittenMessage').catch(() => { });
         };
         if (typeof window.requestIdleCallback === 'function') {
             const id = window.requestIdleCallback(warm, { timeout: 2500 });
@@ -737,7 +1106,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         }
         const t = window.setTimeout(warm, 1200);
         return () => window.clearTimeout(t);
-    }, [activePage.voiceUrl]);
+    }, [activePage.voiceUrl, ent.handwriting]);
 
     const handleOpened = () => setStage('open');
     const handleCountdownDone = useCallback(() => setStage('gate'), []);
@@ -758,7 +1127,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
     // then again just after the reveal, spread over a few seconds so a
     // midnight crowd does not arrive at once. No retry cap; a phone that
     // froze its timers in the background asks again when it comes back.
-    const sealedRevealAt = activePage.revealAt || page.revealAt || null;
+    const sealedRevealAt = realPage.revealAt || page.revealAt || null;
     useEffect(() => {
         if (!sealedWait) return undefined;
         let alive = true;
@@ -827,7 +1196,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
         // for a card the recipient has not seen yet. A recipient who opened
         // the creator's copied ?created=1 link counts like any other (the
         // owner is told apart by evidence on their device, never by the URL).
-        const counted = recipientView && !activePage.sealed && !checkIsOwner(pageId);
+        const counted = recipientView && !realPage.sealed && !checkIsOwner(pageId);
         if (counted && !candlePostedRef.current) {
             candlePostedRef.current = true;
             try {
@@ -912,50 +1281,66 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
             return { page: { ...base, [field]: value || null, saved }, photos: prev?.photos || photos };
         });
         setOwnerData((d) => ({ owner: { ...(d?.owner || {}), [field]: value || null } }));
+        // The rehearsal shows the saved input at once (a placeholder becomes the real thing).
+        setRehearsal((r) => {
+            if (!r?.data) return r;
+            const rsaved = { ...(r.data.page.saved || {}) };
+            if (field === 'voiceUrl') rsaved.voice = !!value;
+            if (field === 'revealAt') rsaved.reveal = !!value;
+            if (field === 'secretGift') rsaved.secretGift = !!value;
+            return { ...r, data: { ...r.data, page: { ...r.data.page, [field]: value || null, saved: rsaved } } };
+        });
         // Turning the midnight lock off while its countdown is showing drops
         // straight to the gift (the countdown would otherwise fall back to the
         // server's old revealAt).
         if (field === 'revealAt' && !value) setStage((s) => (s === 'countdown' ? 'gate' : s));
     }, [page, photos]);
 
+    // The sheets below read the REAL card (the rehearsal and try-on only paint over it).
     const premiereInitial = useMemo(() => ({
-        voiceUrl: ownerData?.owner?.voiceUrl ?? activePage.voiceUrl ?? null,
-        revealAt: ownerData?.owner?.revealAt ?? activePage.revealAt ?? null,
-        secretGift: ownerData?.owner?.secretGift ?? activePage.secretGift ?? null,
-    }), [ownerData, activePage]);
+        voiceUrl: ownerData?.owner?.voiceUrl ?? realPage.voiceUrl ?? null,
+        revealAt: ownerData?.owner?.revealAt ?? realPage.revealAt ?? null,
+        secretGift: ownerData?.owner?.secretGift ?? realPage.secretGift ?? null,
+    }), [ownerData, realPage]);
 
     const modalCard = useMemo(() => ({
-        ...activePage,
-        photos: activePhotos.map(photoUrl).filter(Boolean),
-        photosCount: activePage.photosCount ?? activePhotos.length,
-        lockedPhotosCount: activePage.lockedPhotosCount || 0,
-        saved: activePage.saved || {
+        ...realPage,
+        photos: realPhotos.map(photoUrl).filter(Boolean),
+        photosCount: realPage.photosCount ?? realPhotos.length,
+        lockedPhotosCount: realPage.lockedPhotosCount || 0,
+        saved: realPage.saved || {
             voice: !!premiereInitial.voiceUrl,
             reveal: !!premiereInitial.revealAt,
             secretGift: !!premiereInitial.secretGift,
         },
-    }), [activePage, activePhotos, premiereInitial]);
+    }), [realPage, realPhotos, premiereInitial]);
 
     // Audio keeps one instance across a hot-swap: clone the server slot with
     // the live track instead of replacing it.
     let renderedAudio = null;
     if (React.isValidElement(audioSlot)) {
-        renderedAudio = React.cloneElement(audioSlot, { track: activePage.music || 'classic', placement: 'top-right' });
+        renderedAudio = React.cloneElement(audioSlot, { track: activePage.music || 'classic', placement: 'top-right', tryNonce });
     } else if (activePage.music && activePage.music !== 'off') {
-        renderedAudio = <AudioPlayer track={activePage.music} placement="top-right" />;
+        renderedAudio = <AudioPlayer track={activePage.music} placement="top-right" tryNonce={tryNonce} />;
     }
 
     const footer = React.isValidElement(shareSlot) ? React.cloneElement(shareSlot, { page: activePage, ent }) : shareSlot;
 
     const name = activePage.recipientName || 'Friend';
-    const hasTopBand = previewMode || (ownerView && showCreatorNotice) || ownerHint;
+    // The owner's own notice and dock give way to the ribbon while rehearsing.
+    const ownerChrome = ownerView && !rehearsing;
+    // While trying looks on, the notice steps aside so the card itself shows.
+    const noticeVisible = ownerChrome && showCreatorNotice && !trayOpen;
+    const hasTopBand = previewMode || noticeVisible || ownerHint;
     const firstPhoto = photoUrl(activePhotos[0]) || null;
     const secretText = activePage.secretGift;
 
     // The visitor is usually the birthday person sending love back to the
     // sender; on a group card it is just as often someone who signed it.
     const sender = (activePage.senderName || '').trim();
-    const lovesNote = ownerView || ownerHint
+    const lovesNote = rehearsing || demo
+        ? (demo ? 'Reactions are off on this demo card.' : 'Reactions are paused in this preview.')
+        : ownerView || ownerHint
         ? 'Your own taps never count. Only their love adds up here.'
         : flags.viewer || previewMode
             ? 'Reactions are paused in this preview.'
@@ -965,13 +1350,33 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     ? `Tap to send ${sender} some love back.`
                     : 'Tap to send some love back.';
 
+    const dockVar = ownerChrome ? dockH : 0;
+    const ribbonShown = rehearsing || demo;
+    // Everything the recipient sees above the first fold clears the ribbon.
+    const topPad = hasTopBand ? '40px' : 'max(72px, calc(env(safe-area-inset-top) + 56px))';
+    const rehearsalLoading = rehearsing && !rehearsalData;
+    const rehearsalPremiere = rehearsing && rehearsal.plan !== 'vip';
+
     return (
-        <div className="relative" style={{ '--dock-h': ownerView ? `${DOCK_HEIGHT}px` : '0px' }}>
-            {paid ? (
+        <div
+            className="relative"
+            style={{
+                '--dock-h': `${dockVar}px`,
+                ...(ribbonShown ? { '--ribbon-h': `${RIBBON_HEIGHT}px` } : null),
+            }}
+        >
+            {shownPaid ? (
                 <Ambience theme={activePage.theme} />
             ) : (
                 <CelebrationBackground theme={activePage.theme} phase={stage === 'open' ? 'open' : 'gate'} />
             )}
+
+            {rehearsing ? (
+                <RehearsalRibbon loading={rehearsalLoading} onExit={endRehearsal} />
+            ) : null}
+            {demo ? (
+                <RehearsalRibbon variant="demo" onLink={() => track('cta_click', { label: 'demo_make_one' })} />
+            ) : null}
 
             {hasTopBand ? (
                 <div className="relative z-10 mx-auto flex w-full max-w-xl flex-col gap-3 px-4" style={{ paddingTop: 'max(60px, calc(env(safe-area-inset-top) + 52px))' }}>
@@ -989,54 +1394,69 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                         </p>
                     ) : null}
 
-                    {ownerView && showCreatorNotice ? (
+                    {noticeVisible ? (
                         <CreatorNotice
                             name={name}
+                            page={realPage}
                             plan={plan}
                             paid={paid}
-                            openReceipt={!!ent.openReceipt}
-                            group={!!ent.groupWall || !!activePage.isGroup}
+                            openReceipt={!!realEnt.openReceipt}
+                            group={!!realEnt.groupWall || !!realPage.isGroup}
                             owner={ownerData?.owner || null}
-                            viewCount={activePage.viewCount || 0}
+                            viewCount={realPage.viewCount || 0}
                             loading={ownerLoading}
                             copied={copiedNotice}
                             onCopy={handleCopyLink}
                             onDismiss={() => setShowCreatorNotice(false)}
+                            onRehearse={startRehearsal}
                         />
                     ) : null}
                 </div>
             ) : null}
 
-            {stage === 'countdown' || (stage === 'gate' && sealedWait) ? (
+            {rehearsalLoading ? (
+                <section className="bgc-gate" role="status" aria-live="polite">
+                    <p className="bgc-muted m-0 text-[17px] font-semibold">Getting your preview ready&hellip;</p>
+                </section>
+            ) : null}
+
+            {!rehearsalLoading && (stage === 'countdown' || (stage === 'gate' && sealedWait)) ? (
                 <RevealCountdown
                     page={activePage}
-                    revealAt={activePage.revealAt || page.revealAt}
-                    isOwner={ownerView}
+                    // A demo card names no date: its reveal time is sample data.
+                    revealAt={demo ? null : (activePage.revealAt || page.revealAt)}
+                    isOwner={ownerView && !rehearsing}
                     ready={!sealedWait}
+                    rehearse={rehearsing || demo}
                     clockOffset={ownerView ? 0 : clockOffset}
                     onDone={handleCountdownDone}
                     onSkip={() => setStage('gate')}
                 />
             ) : null}
 
-            {stage === 'gate' && !sealedWait ? (
-                <GiftGate page={activePage} isOwner={hasTopBand || ownerView} onOpenStart={handleOpenStart} onOpened={handleOpened} />
+            {!rehearsalLoading && stage === 'gate' && !sealedWait ? (
+                <GiftGate page={activePage} isOwner={!rehearsing && !demo && (hasTopBand || ownerView)} onOpenStart={handleOpenStart} onOpened={handleOpened} />
             ) : null}
 
-            {stage === 'open' ? (
+            {!rehearsalLoading && stage === 'open' ? (
                 <div
+                    key={rehearsalData ? 'rehearsal' : 'live'}
                     className="relative z-10 mx-auto w-full px-4"
                     style={{
-                        paddingTop: hasTopBand ? 40 : 'max(72px, calc(env(safe-area-inset-top) + 56px))',
+                        paddingTop: `calc(${topPad} + var(--ribbon-h, 0px))`,
                         paddingBottom: `calc(var(--dock-h, 0px) + env(safe-area-inset-bottom) + 24px)`,
                     }}
                 >
                     <div className="mx-auto w-full max-w-xl">
-                        <RevealHeader page={activePage} paid={paid} headingRef={headingRef} />
+                        <RevealHeader page={activePage} paid={shownPaid} headingRef={headingRef} handwriting={!!ent.handwriting} />
 
                         {activePage.voiceUrl && ent.voiceNote !== false ? (
                             <div className="bgc-rise mt-8" style={{ '--d': '700ms' }}>
                                 <VoiceNotePlayer url={activePage.voiceUrl} sender={activePage.senderName} audio={voiceAudio} quiet={!recipientView} />
+                            </div>
+                        ) : rehearsalPremiere && ent.voiceNote ? (
+                            <div className="bgc-rise mt-8" style={{ '--d': '700ms' }}>
+                                <RehearsalPlaceholder kind="voice" name={name} onSetup={openPremiereSheet} />
                             </div>
                         ) : null}
 
@@ -1048,6 +1468,10 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                             <div className="mt-14">
                                 <SecretGift text={secretText} sender={activePage.senderName} quiet={!recipientView} />
                             </div>
+                        ) : candleDone && rehearsalPremiere && ent.secretGift ? (
+                            <div className="mt-14">
+                                <RehearsalPlaceholder kind="gift" name={name} onSetup={openPremiereSheet} />
+                            </div>
                         ) : null}
 
                         {candleDone && ent.film ? (
@@ -1056,31 +1480,31 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                             </div>
                         ) : null}
 
-                        {candleDone && !ownerView ? (
+                        {candleDone && (!ownerView || rehearsing) ? (
                             <div className="mt-12">
                                 <ReplyCard page={activePage} quiet={!recipientView} noPromo={!!ent.noPromo} />
                             </div>
                         ) : null}
                     </div>
 
-                    {activePhotos.length > 0 || (ownerView && !paid && activePage.lockedPhotosCount > 0) ? (
+                    {activePhotos.length > 0 || (ownerChrome && !shownPaid && activePage.lockedPhotosCount > 0) ? (
                         <section className="bgc-reveal mx-auto mt-16 w-full max-w-3xl" aria-label="Photo Memories">
                             <h2 className="bgc-heading m-0 mb-6 text-center text-[1.75rem] font-bold">Cherished memories</h2>
                             <PhotoGallery
                                 photos={activePhotos}
-                                lockedCount={paid ? 0 : (activePage.lockedPhotosCount || 0)}
-                                isOwner={ownerView}
-                                isVip={paid}
+                                lockedCount={shownPaid ? 0 : (activePage.lockedPhotosCount || 0)}
+                                isOwner={ownerChrome}
+                                isVip={shownPaid}
                             />
                         </section>
                     ) : null}
 
-                    {activePage.isGroup ? (
+                    {activePage.isGroup && !demo ? (
                         <div className="mx-auto mt-16 w-full max-w-2xl">
                             <GroupWishes
                                 pageId={pageId}
                                 recipientName={activePage.recipientName}
-                                isOwner={ownerView}
+                                isOwner={ownerChrome}
                                 isGroup
                                 // Visitors keep 'Add your wish': the card link
                                 // itself is often what the group receives.
@@ -1101,7 +1525,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                                     photoUrl={firstPhoto}
                                     dedication={activePage.message || ''}
                                     occasionLabel="A Birthday Surprise"
-                                    theme={KEEPSAKE_PALETTE[activePage.theme] || 'gold'}
+                                    theme={getLook(activePage.theme).keepsake}
                                     unlocked
                                 />
                             </div>
@@ -1109,13 +1533,13 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     ) : null}
 
                     <div className="bgc-reveal mx-auto mt-16 w-full max-w-xl">
-                        <HeartsBurst count={heartCount} onLove={sendLove} note={lovesNote} />
+                        <HeartsBurst count={heartCount} onLove={() => { moment('love'); sendLove(); }} note={lovesNote} />
                     </div>
 
-                    {showProofBanner ? (
+                    {showProofBanner && !rehearsing ? (
                         <ProofBanner
                             plan={plan}
-                            page={activePage}
+                            page={realPage}
                             name={name}
                             heartCount={heartCount}
                             candleProof={candleProof}
@@ -1125,43 +1549,81 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                         />
                     ) : null}
 
-                    {ownerView ? (
+                    {ownerChrome ? (
                         <div className="mx-auto mt-10 w-full max-w-xl">
                             <DeliveryScheduler
                                 pageId={pageId}
-                                entitled={!!ent.scheduledDelivery}
-                                isVip={!!ent.scheduledDelivery}
+                                entitled={!!realEnt.scheduledDelivery}
+                                isVip={!!realEnt.scheduledDelivery}
                                 plan={plan}
-                                birthdayDate={activePage.birthdayDate || null}
+                                birthdayDate={realPage.birthdayDate || null}
                                 autoOpen={flags.schedule}
                             />
                         </div>
                     ) : null}
 
-                    {/* No scroll reveal on the last block: at the very bottom of a short
-                        page the view() range never completes, which left it at ~94%. */}
-                    <div className="mx-auto mt-16 w-full max-w-xl">{footer}</div>
+                    {rehearsing ? (
+                        // The end of the dress rehearsal. No share row here: the
+                        // preview writes nothing, sharing is for the real card.
+                        <RehearsalEndCard
+                            name={name}
+                            plan={rehearsal.plan}
+                            currentPlan={plan}
+                            birthdayDate={realPage.birthdayDate || null}
+                            saved={activePage.saved}
+                            onSwitchOn={switchOnFromRehearsal}
+                            onSetup={openPremiereSheet}
+                            onExit={endRehearsal}
+                            onShown={onRehearsalEnd}
+                        />
+                    ) : (
+                        /* No scroll reveal on the last block: at the very bottom of a short
+                           page the view() range never completes, which left it at ~94%. */
+                        <div className="mx-auto mt-16 w-full max-w-xl">{footer}</div>
+                    )}
                 </div>
             ) : null}
 
-            {ownerView ? (
+            {ownerChrome && !trayOpen ? (
                 <OwnerDock
-                    page={activePage}
+                    page={realPage}
                     plan={plan}
+                    owner={ownerData?.owner || null}
                     onCustomize={openCustomizer}
-                    onPremiereSettings={() => { setPremiereMounted(true); setPremiereOpen(true); }}
+                    onPremiereSettings={openPremiereSheet}
+                    onRehearse={startRehearsal}
+                    onTryOn={openTray}
+                    onHeight={setDockH}
+                />
+            ) : null}
+
+            {ownerChrome && trayMounted && trayOpen ? (
+                <TryOnSheet
+                    name={name}
+                    shownTheme={realPage.theme}
+                    shownMusic={realPage.music}
+                    trial={trial}
+                    onTry={tryOn}
+                    onReset={resetTrial}
+                    onKeep={keepTrial}
+                    onClose={closeTray}
+                    busy={trialBusy}
+                    onHeight={setDockH}
                 />
             ) : null}
 
             {/* Mounted from page load so it catches the synchronous gift-open gesture. */}
             {renderedAudio}
 
+            {/* The celebration sound effects: paid cards only, one per card. */}
+            {ent.soundscape ? <CelebrationSounds enabled={!!ent.soundscape} theme={activePage.theme} /> : null}
+
             {ownerView && customizerMounted ? (
                 <VipCustomizerModal
                     isOpen={customizerOpen}
                     onClose={() => setCustomizerOpen(false)}
-                    page={activePage}
-                    onUpdated={(updated) => setClientVipData((prev) => ({ page: { ...(prev?.page || activePage), ...updated }, photos: prev?.photos || activePhotos }))}
+                    page={realPage}
+                    onUpdated={(updated) => setClientVipData((prev) => ({ page: { ...(prev?.page || realPage), ...updated }, photos: prev?.photos || realPhotos }))}
                 />
             ) : null}
 
@@ -1169,7 +1631,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                 <PremiereSettingsSheet
                     open={premiereOpen}
                     onClose={() => setPremiereOpen(false)}
-                    page={activePage}
+                    page={realPage}
                     initial={premiereInitial}
                     onSaved={onPremiereSaved}
                 />
@@ -1183,6 +1645,7 @@ export default function BirthdayExperience({ page, photos, shareSlot, audioSlot,
                     initialPlan={vipModal.plan}
                     card={modalCard}
                     query={flags.modalQuery}
+                    onRehearse={ownerView && !rehearsing ? rehearseFromSheet : undefined}
                 />
             ) : null}
         </div>

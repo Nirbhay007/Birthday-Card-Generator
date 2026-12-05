@@ -11,6 +11,8 @@
  * Ladder (see .revamp/pricing.md):
  *   Free ₹0 · VIP ₹49/$1.99 · Premiere ₹99/$3.99 · Group ₹149/$4.99
  *   Love Letter Universe ₹99/$3.99 (its own /premium product)
+ *   Birthday Pass ₹299/$9.99 (its own /pass product: Premiere on up to 25
+ *   cards for a year; delivered as a magic key, no account)
  */
 
 import { PLAN_IDS, PLAN_RANK } from './planRank';
@@ -18,6 +20,11 @@ import { PLAN_IDS, PLAN_RANK } from './planRank';
 // Flip to false to hide Premiere everywhere (QA guardrail: voice/midnight/film
 // must work on iOS Safari and Android Chrome before Premiere is sold).
 export const PREMIERE_ENABLED = true;
+
+// Birthday Pass fair use: one pass raises up to this many cards to Premiere,
+// for this many days after it was paid. Enforced server-side (lib/pass.js).
+export const PASS_CARD_LIMIT = 25;
+export const PASS_DAYS = 365;
 
 export const REGIONS = ['IN', 'INTL'];
 export { PLAN_IDS, PLAN_RANK };
@@ -47,12 +54,22 @@ export const TIERS = {
         grants: null,
         razorpay: { name: 'BirthdayGen Love Letter', description: 'Love Letter Universe · one-time' },
     },
+    // Not a card plan: it grants nothing by itself. The buyer gets a magic key
+    // (`pass_…`) and redeems it on their own cards (POST /api/pass/redeem).
+    pass: {
+        id: 'pass', plan: null, notesProduct: 'birthday-pass', requiresPage: false,
+        prices: { IN: { minor: 29900, currency: 'INR' }, INTL: { minor: 999, currency: 'USD' } },
+        grants: null,
+        razorpay: { name: 'BirthdayGen Birthday Pass', description: 'Premiere on every card for a year · one-time' },
+    },
 };
 
 export const CARD_TIER_IDS = ['card_vip', 'card_premiere', 'group_card'];
-export const TIER_IDS = [...CARD_TIER_IDS, 'universe'];
+// Every tier the order route sells. CARD_TIER_IDS stays the three card plans
+// (the ones with a plan and grants); 'universe' and 'pass' are standalone.
+export const TIER_IDS = [...CARD_TIER_IDS, 'universe', 'pass'];
 export const PLAN_TO_TIER = { vip: 'card_vip', premiere: 'card_premiere', group: 'group_card' };
-export const TIER_TO_PLAN = { card_vip: 'vip', card_premiere: 'premiere', group_card: 'group', universe: null };
+export const TIER_TO_PLAN = { card_vip: 'vip', card_premiere: 'premiere', group_card: 'group', universe: null, pass: null };
 
 const hasOwn = (obj, key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key);
 const normRegion = (region) => (region === 'INTL' ? 'INTL' : 'IN');
@@ -83,7 +100,7 @@ export function midnightAvailable(birthdayDate, now = new Date()) {
     return isFutureBirthday(birthdayDate, now);
 }
 
-/** True for 'card_vip' | 'card_premiere' | 'group_card' | 'universe'. */
+/** True for 'card_vip' | 'card_premiere' | 'group_card' | 'universe' | 'pass'. */
 export function isTierId(id) {
     return hasOwn(TIERS, id);
 }
@@ -166,7 +183,7 @@ export function serverAmount(tierId, region, currentPlan = 'free') {
     return { amount: q.minor, currency: q.currency, included: q.included };
 }
 
-/** Card flags a paid tier grants, or null (universe / unknown). */
+/** Card flags a paid tier grants, or null (universe / pass / unknown). */
 export function grantsFor(tierId) {
     return isTierId(tierId) ? TIERS[tierId].grants : null;
 }
@@ -179,7 +196,7 @@ export function higherPlan(a, b) {
 }
 
 export const COUNTS = {
-    looks: 10, vipLooks: 8, freeLooks: 2,
+    looks: 16, vipLooks: 14, freeLooks: 2,
     songs: 12, extraSongs: 11,
     freePhotos: 3, maxPhotos: 12,
     voiceSeconds: 60, secretGiftChars: 140,
@@ -241,12 +258,15 @@ export const PLANS = {
         flames: 3,
         includesPrevious: null,
         icon: 'flame',
+        // Five lines (PlanCard shows five). The looks line counts the festival
+        // and kids looks; the sounds and the handwritten letter are VIP perks
+        // (entitlements soundscape / handwriting).
         outcomes: [
-            'All 10 looks, from Royal Gold to Cosmic Galaxy',
-            '12 songs to choose from',
-            'All 12 photos, kept forever',
-            'A keepsake image they can save',
-            'No BirthdayGen promos on their card',
+            `All ${COUNTS.looks} looks, with festival and kids looks`,
+            `${COUNTS.songs} songs, plus party sounds when the candles go out`,
+            `All ${COUNTS.maxPhotos} photos, kept forever`,
+            'Your message handwritten in ink on parchment',
+            'A keepsake image they can save, with no BirthdayGen promos',
         ],
         ctaLabel: 'Upgrade to VIP',
     },
@@ -291,6 +311,24 @@ export const PLANS = {
             'One-time, and the magic link is theirs to keep',
         ],
         ctaLabel: 'Write a love letter',
+    },
+    // The Birthday Pass is not a card plan (no PLAN_RANK entry, never a card's
+    // `plan`); it lives here so PlanCard and the pricing ladder can draw it.
+    pass: {
+        id: 'pass',
+        name: 'Birthday Pass',
+        tagline: 'Premiere on every card, for a year',
+        flames: 0,
+        includesPrevious: null,
+        icon: 'ticket',
+        outcomes: [
+            `Premiere on every card you make for a year, up to ${PASS_CARD_LIMIT} cards`,
+            'Your voice, a film, a secret gift and a midnight opening on each one',
+            'Upgrade any of them to Group by paying just the difference',
+            'A calendar file of their birthdays for your phone, with a reminder 3 days before',
+            'One payment, one private link. No account, no subscription',
+        ],
+        ctaLabel: 'Get the Birthday Pass',
     },
 };
 
@@ -342,6 +380,8 @@ export const FEATURE_MATRIX = [
     { id: 'photosKept', label: 'Photos kept', free: '7 days after birthday', vip: 'Forever', premiere: 'Forever', group: 'Forever', isNew: false },
     { id: 'keepsake', label: 'Keepsake image', free: false, vip: true, premiere: true, group: true, isNew: false },
     { id: 'customize', label: 'Change look and song anytime', free: false, vip: true, premiere: true, group: true, isNew: false },
+    { id: 'soundscape', label: 'Party sounds when the candles go out', free: false, vip: true, premiere: true, group: true, isNew: true },
+    { id: 'handwriting', label: 'Message handwritten in ink', free: false, vip: true, premiere: true, group: true, isNew: true },
     { id: 'noPromo', label: 'No BirthdayGen promos on their card', free: false, vip: true, premiere: true, group: true, isNew: true },
     { id: 'midnight', label: 'Opens at 12:00 AM with countdown', free: false, vip: false, premiere: true, group: true, isNew: true },
     { id: 'voice', label: 'Your voice note', free: false, vip: false, premiere: true, group: true, isNew: true },

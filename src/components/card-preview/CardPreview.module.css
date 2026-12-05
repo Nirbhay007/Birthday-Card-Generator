@@ -26,12 +26,13 @@
     user-select: none;
 }
 
-.tile { --u: 1.32px; --frame-r: 14px; width: 132px; }
-.sm { --u: 1.8px; --frame-r: 16px; width: 180px; }
-.md { --u: 2.4px; --frame-r: 20px; width: 240px; }
-.lg { --u: 3.6px; --frame-r: 26px; width: min(360px, 100%); }
+.tile { --u: 1.32px; --frame-r: 14px; --deco-k: 0.34; width: 132px; }
+.sm { --u: 1.8px; --frame-r: 16px; --deco-k: 0.46; width: 180px; }
+.md { --u: 2.4px; --frame-r: 20px; --deco-k: 0.62; width: 240px; }
+.lg { --u: 3.6px; --frame-r: 26px; --deco-k: 0.92; width: min(360px, 100%); }
 .phone {
     --u: 2.8px;
+    --deco-k: 0.72;
     --frame-r: 36px;
     width: 300px;
     padding: 10px;
@@ -82,7 +83,12 @@
     container-type: inline-size;
     border-radius: var(--frame-r);
     background-color: var(--bg-primary, #fff0f5);
-    background-image: radial-gradient(130% 75% at 50% -12%, var(--bg-secondary, #ffe4e1), transparent 72%);
+    /* --look-deco (themes.css section 3: festival and kids looks) sits under
+       the soft top glow; looks without one fall back to `none`. */
+    background-image: var(--look-deco, none), radial-gradient(130% 75% at 50% -12%, var(--bg-secondary, #ffe4e1), transparent 72%);
+    background-size: var(--look-deco-size, auto), auto;
+    background-position: var(--look-deco-pos, 0 0), 0 0;
+    background-repeat: var(--look-deco-repeat, repeat), no-repeat;
     box-shadow: inset 0 0 0 1px rgba(28, 25, 23, 0.06);
 }
 .lg .frame { aspect-ratio: 3 / 5; }
@@ -116,7 +122,10 @@
 .giftLayer {
     z-index: 2;
     background-color: var(--bg-primary, #fff0f5);
-    background-image: radial-gradient(130% 75% at 50% -12%, var(--bg-secondary, #ffe4e1), transparent 72%);
+    background-image: var(--look-deco, none), radial-gradient(130% 75% at 50% -12%, var(--bg-secondary, #ffe4e1), transparent 72%);
+    background-size: var(--look-deco-size, auto), auto;
+    background-position: var(--look-deco-pos, 0 0), 0 0;
+    background-repeat: var(--look-deco-repeat, repeat), no-repeat;
 }
 
 .head {
@@ -257,7 +266,7 @@
     top: 18%;
     bottom: 0;
     width: 7%;
-    background: var(--ribbon-color, rgba(255, 255, 255, 0.92));
+    background: var(--ribbon-color, var(--gift-ribbon, rgba(255, 255, 255, 0.92)));
 }
 .ribbonHalf::before {
     content: '';
@@ -265,7 +274,7 @@
     bottom: 100%;
     width: calc(var(--u) * 11);
     height: calc(var(--u) * 8);
-    border: calc(var(--u) * 1.8) solid var(--ribbon-color, rgba(255, 255, 255, 0.92));
+    border: calc(var(--u) * 1.8) solid var(--ribbon-color, var(--gift-ribbon, rgba(255, 255, 255, 0.92)));
     border-radius: 50%;
 }
 .ribbonLeft { right: 50%; }

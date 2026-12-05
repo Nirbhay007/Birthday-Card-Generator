@@ -11,6 +11,8 @@ const LAST_MODIFIED_CORE = new Date('2026-12-01');
 const LAST_MODIFIED_CONTENT = new Date('2026-12-01');
 const LAST_MODIFIED_PREMIUM = new Date('2026-12-01');
 const LAST_MODIFIED_LEGAL = new Date('2026-12-01');
+// 2026-12-06: the growth round added /pass and /teams.
+const LAST_MODIFIED_GROWTH = new Date('2026-12-06');
 
 // Policy and help pages (Razorpay live mode and buyers need these).
 const LEGAL_PATHS = ['/privacy', '/terms', '/refund-policy', '/contact'];
@@ -76,6 +78,23 @@ export default async function sitemap() {
     },
   ];
 
+  // Birthday Pass and BirthdayGen for Teams. The /demo cards are noindex, so
+  // they are deliberately not listed.
+  const growthRoutes = [
+    {
+      url: `${baseUrl}/pass`,
+      lastModified: LAST_MODIFIED_GROWTH,
+      changeFrequency: 'monthly',
+      priority: 0.7,
+    },
+    {
+      url: `${baseUrl}/teams`,
+      lastModified: LAST_MODIFIED_GROWTH,
+      changeFrequency: 'monthly',
+      priority: 0.7,
+    },
+  ];
+
   const legalRoutes = LEGAL_PATHS.map((path) => ({
     url: `${baseUrl}${path}`,
     lastModified: LAST_MODIFIED_LEGAL,
@@ -83,5 +102,5 @@ export default async function sitemap() {
     priority: 0.3,
   }));
 
-  return [...routes, ...wishesCategoryRoutes, ...ageRoutes, ...premiumRoutes, ...legalRoutes];
+  return [...routes, ...wishesCategoryRoutes, ...ageRoutes, ...premiumRoutes, ...growthRoutes, ...legalRoutes];
 }

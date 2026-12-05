@@ -12,6 +12,7 @@ import {
 import { PLAN_RANK, PLAN_TO_TIER, TIER_TO_PLAN, upgradeQuote, isTierId } from '@/lib/pricing';
 import { getPlan } from '@/lib/entitlements';
 import { clearPlanIntent } from '@/lib/prefill';
+import { redeemOnCard } from '@/lib/passClient';
 import { track } from '@/lib/track';
 import { isValidEmail } from '@/lib/utils';
 import { toast } from '@/components/ui/toast';
@@ -33,6 +34,12 @@ import { toast } from '@/components/ui/toast';
  * decline, a reload) reopens the same unpaid order instead of creating a
  * second one, so a late UPI approval and a retry can never both be charged.
  * Every order this sheet opened keeps being watched until it settles.
+ *
+ * A Birthday Pass holder activates Premiere with redeemPass(key): no order,
+ * no payment. It runs through the same success path as a paid upgrade (the
+ * 'bgen:vip_activated' event, the celebration), so the sheet needs no second
+ * code path. It is NOT a tier: start('pass') is refused here (the pass is
+ * bought on /pass, see components/pass/usePassCheckout).
  *
  * Storage contracts kept: localStorage bgen_pending_vip_<id> (UPI recovery;
  * the top level is the latest order { orderId, pollToken, tier, time } and
@@ -231,7 +238,7 @@ const IDLE = { state: 'idle', tier: null, error: null, notice: null, pendingCopy
  * useCardCheckout({ cardId, currentPlan, region, originalMusic, buyerNameFallback, getContact, onSuccess, onPlanSync })
  *
  * → { state, tier, error, notice, pendingCopy, returnWait, granted, paymentId, emailError, busy, locked,
- *     start(tierId), resume(resumeInfo), dismissError() }
+ *     start(tierId), resume(resumeInfo), redeemPass(passKey), dismissError() }
  *
  * getContact() returns the buyer's own receipt details { name, email, phone }
  * (never the recipient's name: Razorpay only ever sees the buyer).
@@ -279,7 +286,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         map.clear();
     }, []);
 
-    const succeed = useCallback((plan, { testMode = false, tier = null } = {}) => {
+    const succeed = useCallback((plan, { testMode = false, tier = null, via = null } = {}) => {
         if (stateRef.current === 'success') return;
         const { cardId: id, originalMusic: music, onSuccess: done } = latest.current;
         const granted = PLAN_RANK[plan] > 0 ? plan : TIER_TO_PLAN[tier] || 'vip';
@@ -295,7 +302,8 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
             }));
         } catch { }
         clearPlanIntent();
-        track('upgrade_success', { path: planPath(granted) });
+        // via 'pass': switched on by a Birthday Pass, no money moved here (revenue is the pass order).
+        track('upgrade_success', { path: planPath(granted), ...(via ? { label: via } : {}) });
         if (granted === 'group') track('group_card_success', { path: planPath('group') });
         patch({ ...IDLE, state: 'success', tier: tier || PLAN_TO_TIER[granted], granted, testMode });
         done?.(granted, { testMode });
@@ -507,7 +515,8 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
     }, []);
 
     const start = useCallback(async (tier) => {
-        if (!isTierId(tier) || LOCKED_STATES.includes(stateRef.current)) return;
+        // A card tier only: the Love Letter and the Birthday Pass have no card plan to switch on here.
+        if (!isTierId(tier) || !TIER_TO_PLAN[tier] || LOCKED_STATES.includes(stateRef.current)) return;
         const { cardId: id, currentPlan: plan, region: rgn } = latest.current;
         const target = TIER_TO_PLAN[tier];
 
@@ -589,6 +598,34 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         await runCheckout({ order, keyId: order.keyId, tier, contact, orderRegion: rgn, runId });
     }, [handlePaid, patch, readContact, runCheckout, succeed]);
 
+    /**
+     * Switch Premiere on for this card with a Birthday Pass key (this browser's
+     * edit token proves the card is the buyer's). While it runs every plan
+     * button is locked, like a payment. → the redeem result:
+     *   { ok: true, plan, remaining, already } (already = the card had it: nothing used, no celebration)
+     *   { ok: false, error, retry? }            (see lib/passClient.redeemFailureCopy; 'busy' when another checkout is running)
+     */
+    const redeemPass = useCallback(async (key) => {
+        if (LOCKED_STATES.includes(stateRef.current)) return { ok: false, error: 'busy' };
+        const id = latest.current.cardId;
+        const runId = ++runIdRef.current;
+        patch({ ...IDLE, state: 'verifying', tier: 'card_premiere' });
+        const res = await redeemOnCard({ key, cardId: id });
+        if (runId !== runIdRef.current) return res;
+        if (!res.ok) {
+            patch({ ...IDLE });
+            return res;
+        }
+        if (res.already) {
+            // The card already had Premiere or Group (the sheet was out of date): sync it, no celebration.
+            patch({ ...IDLE });
+            latest.current.onPlanSync?.(res.plan);
+            return res;
+        }
+        succeed(PLAN_RANK[res.plan] > 0 ? res.plan : 'premiere', { tier: 'card_premiere', via: 'pass' });
+        return res;
+    }, [patch, succeed]);
+
     /** Reopen the exact unpaid order from a recovery link (same Razorpay amount). */
     const resume = useCallback(async (info) => {
         if (!info?.orderId || !info?.keyId || !info?.pollToken) return;
@@ -663,6 +700,7 @@ export function useCardCheckout({ cardId, currentPlan = 'free', region = 'IN', o
         locked: LOCKED_STATES.includes(status.state),
         start,
         resume,
+        redeemPass,
         dismissError,
         clearEmailError: () => setEmailError(''),
     };

@@ -51,6 +51,10 @@ export default function RefundPolicyPage() {
                 If you are not happy with a VIP, Premiere or Group card upgrade, or with a Love Letter Universe, ask for a
                 refund within {DAYS} days of paying and you get the full amount back. You do not need to give a reason.
             </p>
+            <p>
+                The same applies to a Birthday Pass. Once it is refunded, the pass stops working for new cards; cards it
+                already raised to Premiere keep it.
+            </p>
 
             <h2 id="how-to-ask">How to ask</h2>
             <ol>

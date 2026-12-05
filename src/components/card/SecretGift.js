@@ -102,6 +102,8 @@ export default function SecretGift({ text, sender, quiet = false }) {
         setRevealed(true);
         haptic('success');
         celebrate('secret', { el: cardRef.current });
+        // The celebration sound effects (paid cards) listen for this.
+        try { window.dispatchEvent(new CustomEvent('bgen:moment', { detail: { kind: 'gift' } })); } catch { }
         if (!quietRef.current) track('secret_gift_reveal', { path: '/b/[id]#premiere' });
     };
 

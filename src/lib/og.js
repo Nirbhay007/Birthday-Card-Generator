@@ -38,6 +38,13 @@ export const THEME_BG = {
     sunset: ['#1f0b24', '#32113a', '#fff5eb', '#ff9052'],
     holo: ['#0b1026', '#131a3d', '#e0f2fe', '#7dd3fc'],
     aurora: ['#f2f8ff', '#dbeafe', '#0c4a3e', '#047857'],
+    // Growth looks (festival + kids), same mirroring rule as above.
+    newyear: ['#0a0a14', '#1c1a2e', '#fff8e7', '#f0d68c'],
+    christmas: ['#0f2a1d', '#1b4a32', '#fff7ec', '#ffd98e'],
+    diwali: ['#2a0a12', '#5b1020', '#fff4de', '#ffcb5c'],
+    dino: ['#ecfccb', '#d9f99d', '#1a2e05', '#b8380b'],
+    space: ['#050a1f', '#1e1b4b', '#f4f6ff', '#ffae6b'],
+    superhero: ['#1e3a8a', '#2f55c8', '#ffffff', '#fde047'],
 };
 
 // Paid plans that may ask for the gold-framed preview (optional `plan` param).

@@ -140,6 +140,7 @@ const EVENTS = new Set([
     // Owner try-before-you-buy
     'rehearsal_open',
     'rehearsal_cta_click',
+    'rehearsal_end',
     'tryon_open',
     'tryon_keep_click',
     'film_teaser_play',

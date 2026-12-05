@@ -8,9 +8,23 @@
  * No emoji in titles (DESIGN.md: no emoji in chrome).
  */
 
-export const CHANGELOG_VERSION = '2026-12-01-premiere';
+export const CHANGELOG_VERSION = '2026-12-06-pass';
 
 export const CHANGELOG = [
+  {
+    date: 'Dec 2026',
+    title: 'Try it before you pay, six new looks and the Birthday Pass',
+    items: [
+      'Preview your own card exactly as they will see it with Premiere or VIP, before you pay. Only you can see the preview',
+      'Try any look and song live on your card, then keep the one you like',
+      'Six new VIP looks: New Year Sparkle, Christmas Eve, Diwali Lights, Dino Party, Space Explorer and Superhero',
+      'VIP cards now celebrate out loud: party poppers and cheering when the candles go out, made right in the browser',
+      'Your message writes itself in ink on paid cards, with a one-tap switch to plain text',
+      'New: the Birthday Pass. Premiere on every card you make for a year, bought once, no account',
+      'Leave your email and we tell you the moment they open your card, plus a note the day before their birthday',
+      'BirthdayGen for Teams: one card the whole office signs',
+    ],
+  },
   {
     date: 'Dec 2026',
     title: 'Premiere, and a calmer, faster BirthdayGen',

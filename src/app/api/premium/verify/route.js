@@ -4,7 +4,15 @@ import prisma from '@/lib/prisma';
 import { parseBuyerEmail, sendReceiptForOrder } from '@/lib/email';
 import { afterResponse, queueAlert } from '@/lib/alerts';
 import { CARD_TIER_IDS, grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
-import { applyOrderGrant, applyTestGrant, checkDuplicateUniversePayment, recordPaidEvent } from '@/lib/grants';
+import {
+    applyOrderGrant,
+    applyTestGrant,
+    checkDuplicatePassPayment,
+    checkDuplicateUniversePayment,
+    mintUnlockToken,
+    recordPaidEvent,
+} from '@/lib/grants';
+import { mintTestPass } from '@/lib/pass';
 import { safeEqual } from '@/lib/premiumTokens';
 import {
     TEST_KEYS_ON_PRODUCTION_ERROR,
@@ -53,6 +61,10 @@ function warmAfterGrant(request, grant) {
  *   4. applyOrderGrant(): plan only goes up, once per order (grantedAt).
  *   5. premium_paid is recorded once, on the transition to paid (minor
  *      units + currency + tier + card).
+ *   A Birthday Pass ('pass') takes the same path with no card: its key is
+ *   `pass_<48 hex>` (mintUnlockToken('pass')), a pageId from the client is
+ *   ignored, nothing is granted on any card here (lib/pass.js redeems it per
+ *   card), and the receipt email carries the pass link.
  *   The body may carry buyerContact: with a valid signature it replaces the
  *   order's receipt address (a reopened order keeps the address typed when
  *   it was created) until the receipt has been claimed.
@@ -74,9 +86,12 @@ function warmAfterGrant(request, grant) {
  *   database failure answers 503 { success:false, retry:true } (the client
  *   keeps the key and says "try again"), never "this link is not valid".
  *
- * provider 'test' { pageId?, tier? } — simulated purchase. Only outside
- *   production, or with ALLOW_TEST_PAYMENTS=1. 403 otherwise.
+ * provider 'test' { pageId?, tier?, region?, buyerContact? } — simulated purchase. Only
+ *   outside production, or with ALLOW_TEST_PAYMENTS=1. 403 otherwise.
  *   → { success, testMode:true, isVip, pageId, tier, plan }
+ *   tier 'pass' instead mints a paid TEST pass (provider 'test' on the row,
+ *   no revenue event, no receipt) and returns its unlockKey, so the /pass
+ *   flow can be exercised without Razorpay keys.
  */
 
 function bad(msg, status = 400) {
@@ -86,10 +101,6 @@ function bad(msg, status = 400) {
 /** A transient server failure: the client must not treat it as a "no". */
 function retryLater(msg) {
     return NextResponse.json({ success: false, retry: true, error: msg }, { status: 503 });
-}
-
-function mintUnlockToken() {
-    return `unlock_${crypto.randomBytes(24).toString('hex')}`;
 }
 
 /**
@@ -165,7 +176,7 @@ async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pa
                     currency: recovered.currency,
                     status: 'paid',
                     paidAt: now,
-                    unlockToken: mintUnlockToken(),
+                    unlockToken: mintUnlockToken(tier || 'universe'),
                     pageId: pageId || null,
                     tier: tier || 'universe',
                     ...(boundTo ? { boundTo } : {}),
@@ -185,7 +196,7 @@ async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pa
                 paymentId,
                 status: 'paid',
                 paidAt: now,
-                unlockToken: existing.unlockToken || mintUnlockToken(),
+                unlockToken: existing.unlockToken || mintUnlockToken(tier || 'universe'),
                 ...snap,
             },
         });
@@ -213,7 +224,7 @@ async function markOrderPaid({ orderId, paymentId, existing, recovered, tier, pa
         }
         await prisma.premiumOrder.updateMany({
             where: { orderId, status: 'paid', unlockToken: null },
-            data: { unlockToken: mintUnlockToken() },
+            data: { unlockToken: mintUnlockToken(tier || 'universe') },
         });
     }
 
@@ -271,7 +282,8 @@ async function verifyRazorpay(body, request) {
             }
             recovered = {
                 tier: noteTier,
-                pageId: cleanPageId(rz.notes?.pageId),
+                // A pass is the buyer's, never bound to a card.
+                pageId: noteTier === 'pass' ? null : cleanPageId(rz.notes?.pageId),
                 boundTo: noteTier === 'universe' ? normalizeBoundTo(rz.notes?.boundTo) : null,
                 amount: minor,
                 currency: rz.currency,
@@ -295,12 +307,14 @@ async function verifyRazorpay(body, request) {
 
     // 3. Which card. The row (or Razorpay notes) is authoritative; a client
     //    pageId is used only when neither has one and nothing was granted yet.
-    const boundPageId = cleanPageId(existing?.pageId) || recovered?.pageId || null;
+    //    A Birthday Pass never has a card: whatever the client sends is dropped.
+    const isPass = tier === 'pass';
+    const boundPageId = isPass ? null : cleanPageId(existing?.pageId) || recovered?.pageId || null;
     let effectivePageId = boundPageId;
     if (boundPageId && clientPageId && clientPageId !== boundPageId) {
         console.warn(`Verify: ignoring client pageId ${clientPageId} for order ${oid.slice(0, 40)} (bound to ${boundPageId}).`);
     }
-    if (!boundPageId && clientPageId && (existing || recovered) && !existing?.grantedAt) {
+    if (!isPass && !boundPageId && clientPageId && (existing || recovered) && !existing?.grantedAt) {
         effectivePageId = clientPageId;
     }
 
@@ -338,7 +352,7 @@ async function verifyRazorpay(body, request) {
                 currency = marked.row.currency;
                 // The stored binding is final (a racing replay may have bound
                 // first): grant only the card the row points at.
-                const storedPageId = cleanPageId(marked.row.pageId);
+                const storedPageId = isPass ? null : cleanPageId(marked.row.pageId);
                 if (storedPageId && storedPageId !== effectivePageId) {
                     console.warn(`Verify: order ${oid.slice(0, 40)} is bound to ${storedPageId}; ignoring ${effectivePageId || 'no page'}.`);
                     effectivePageId = storedPageId;
@@ -361,6 +375,7 @@ async function verifyRazorpay(body, request) {
     if (transitioned) {
         await recordPaidEvent({ orderId: oid, tier, amount, currency, pageId: effectivePageId });
         if (tier === 'universe') afterResponse(() => checkDuplicateUniversePayment(oid));
+        if (isPass) afterResponse(() => checkDuplicatePassPayment(oid));
     }
 
     // 7. The address typed on THIS checkout (a reopened order keeps the one it
@@ -487,6 +502,24 @@ async function verifyTest(body, request) {
         return bad('Test mode is disabled.', 403);
     }
     const testTier = isTierId(body?.tier) ? body.tier : 'card_vip';
+    if (testTier === 'pass') {
+        // A simulated Birthday Pass: a paid TEST order and its key, so the
+        // /pass page can be walked through without Razorpay keys.
+        const test = await mintTestPass({
+            region: body?.region === 'INTL' ? 'INTL' : 'IN',
+            buyerContact: cleanBuyerContact(body?.buyerContact),
+        });
+        if (!test) return retryLater('Could not create the test pass.');
+        return NextResponse.json({
+            success: true,
+            testMode: true,
+            isVip: false,
+            pageId: null,
+            tier: 'pass',
+            plan: null,
+            unlockKey: test.unlockKey,
+        });
+    }
     const testPageId = cleanPageId(body?.pageId);
     let grant = null;
     if (testPageId) {

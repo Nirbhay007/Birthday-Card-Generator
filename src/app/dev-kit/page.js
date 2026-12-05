@@ -23,6 +23,7 @@ import CountUp from '@/components/ui/CountUp';
 import PageTransition from '@/components/ui/PageTransition';
 import VoiceRecorder from '@/components/ui/VoiceRecorder';
 import CardPreview from '@/components/card-preview/CardPreview';
+import LooksKit from './LooksKit';
 import PlanCard from '@/components/pricing/PlanCard';
 import PlanFeatureMatrix from '@/components/pricing/PlanFeatureMatrix';
 import TrustRow from '@/components/pricing/TrustRow';
@@ -411,6 +412,8 @@ export default function DevKitPage() {
                         </div>
                     </div>
                 </Section>
+
+                <LooksKit />
 
                 <Section id="plans" title="PlanCard" velvet note="Every plan in the velvet tone; Premiere emphasised.">
                     <div ref={plansRef} className="grid grid-cols-1 gap-4 md:grid-cols-12" data-inview={plansInView ? 'true' : 'false'}>

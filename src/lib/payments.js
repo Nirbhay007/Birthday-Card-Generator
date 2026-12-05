@@ -143,8 +143,11 @@ export function preloadRazorpay() {
  * signature. Client never decides the amount.
  *
  * @param {'IN'|'INTL'} region
- * @param {{ tier?: 'card_vip'|'card_premiere'|'group_card'|'universe', pageId?: string|null,
+ * @param {{ tier?: 'card_vip'|'card_premiere'|'group_card'|'universe'|'pass', pageId?: string|null,
  *           snapshotUrl?: string|null, buyerContact?: string|null, boundTo?: string|null }} opts
+ *   tier 'pass' (Birthday Pass): no pageId or snapshot; buyerContact must hold
+ *   an email (the pass link is emailed), else the server answers
+ *   serverCode 'email_required'.
  * @returns {Promise<{success, orderId, amount, currency, keyId, pollToken, tier, fromPlan}>}
  * @throws {Error} with `code === 'TEST_MODE'` when server keys are missing,
  *                 or `code === 'ALREADY_INCLUDED'` when the card already has this plan or higher.

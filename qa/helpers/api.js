@@ -148,6 +148,75 @@ async function deletePremiumOrders(db, orderIds) {
   await db.premiumOrder.deleteMany({ where: { orderId: { in: list } } });
 }
 
+/**
+ * A PAID Birthday Pass seeded straight into the QA database (no Razorpay):
+ * the same row the webhook or verify route writes (tier 'pass', status
+ * 'paid', unlockToken `pass_<48 hex>`). Overrides win, e.g.
+ * { paidAt } for an expired pass or { status: 'refunded' }. → { orderId, key }
+ */
+async function seedPass(db, overrides = {}) {
+  const key = `pass_${crypto.randomBytes(24).toString('hex')}`;
+  const orderId = `qa_pass_${uniqueSuffix()}`;
+
+  await db.premiumOrder.create({
+    data: {
+      orderId,
+      provider: 'test',
+      amount: 29900,
+      currency: 'INR',
+      status: 'paid',
+      paidAt: new Date(),
+      unlockToken: key,
+      tier: 'pass',
+      // Nothing to send: marks the receipt as handled so no sweep tries.
+      receiptSentAt: new Date(),
+      ...overrides,
+    },
+  });
+
+  return { orderId, key };
+}
+
+/** Mark cards as already redeemed on a seeded pass (one PassRedemption row each). */
+async function seedPassRedemptions(db, orderId, pageIds) {
+  for (const pageId of pageIds) {
+    await db.passRedemption.create({ data: { orderId, pageId } });
+  }
+}
+
+/** Remove seeded passes, their redemptions and the pass_redeem events the API wrote. */
+async function deletePasses(db, orderIds, pageIds = []) {
+  const orders = [...new Set(orderIds)].filter(Boolean);
+  const cards = [...new Set(pageIds)].filter(Boolean);
+  if (orders.length === 0 && cards.length === 0) return;
+
+  await db.passRedemption.deleteMany({
+    where: { OR: [{ orderId: { in: orders } }, { pageId: { in: cards } }] },
+  });
+  if (cards.length > 0) {
+    await db.supportEvent.deleteMany({ where: { event: 'pass_redeem', cardId: { in: cards } } });
+  }
+  if (orders.length > 0) {
+    await db.premiumOrder.deleteMany({ where: { orderId: { in: orders } } });
+  }
+}
+
+/**
+ * POST /api/pass/redeem like the browser does. → { status, body, purge }
+ * `purge` is the x-bgen-purge-card header (set only when the card changed).
+ */
+async function redeemPassApi(request, ip, { key, cardId, editToken }) {
+  const res = await request.post('/api/pass/redeem', {
+    headers: { 'x-forwarded-for': ip, ...(editToken ? { 'x-edit-token': editToken } : {}) },
+    data: { key, cardId },
+  });
+  return {
+    status: res.status(),
+    body: await res.json().catch(() => ({})),
+    purge: res.headers()['x-bgen-purge-card'] || null,
+  };
+}
+
 module.exports = {
   PHOTO_URL,
   cardPayload,
@@ -162,4 +231,8 @@ module.exports = {
   testGrant,
   uploadVoice,
   TINY_WEBM,
+  seedPass,
+  seedPassRedemptions,
+  deletePasses,
+  redeemPassApi,
 };

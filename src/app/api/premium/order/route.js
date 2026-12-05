@@ -21,7 +21,7 @@ import {
 
 /**
  * POST /api/premium/order
- *   { region: 'IN'|'INTL', tier: 'card_vip'|'card_premiere'|'group_card'|'universe',
+ *   { region: 'IN'|'INTL', tier: 'card_vip'|'card_premiere'|'group_card'|'universe'|'pass',
  *     pageId?, snapshotUrl?, buyerContact?, boundTo? }
  *
  * Creates a Razorpay order server-side. The amount is decided HERE, from
@@ -34,6 +34,11 @@ import {
  * bind the key too. snapshotUrl is kept only for the universe and only as a
  * /premium link on this site.
  *
+ * The Birthday Pass ('pass') is a standalone product like the universe: no
+ * card, no recipient, so pageId / snapshotUrl / boundTo are ignored for it.
+ * Its key is the product, and the receipt email is how the buyer gets the link
+ * on every device, so a valid buyer email is required for it.
+ *
  * 200 { success, orderId, amount, currency, keyId, pollToken, tier, fromPlan }
  *     amount is the charged minor units (the difference for an upgrade)
  * 400 { success:false, code:'already_included', error }   card already has this plan or higher
@@ -41,6 +46,7 @@ import {
  * 400 { success:false, code:'unavailable', error }         Premiere while PREMIERE_ENABLED is false
  * 400 { success:false, code:'unknown_tier', error }        a tier id we do not sell
  * 400 { success:false, code:'name_required', error }       universe without a recipient name
+ * 400 { success:false, code:'email_required', error }      pass without a valid buyer email
  * 400 { success:false, code:'invalid_snapshot', error }    universe snapshotUrl that is not a /premium link here
  * 400 { success:false, code:'snapshot_too_long', error }   snapshotUrl over SNAPSHOT_MAX (32000)
  * 429 { success:false, code:'too_many_orders', error }     10+ orders in 24h for one buyer email
@@ -107,7 +113,8 @@ export async function POST(request) {
             );
         }
         const tier = isTierId(rawTier) ? rawTier : 'universe';
-        const pageId = cleanPageId(body?.pageId);
+        // A pass belongs to the buyer, not to a card: never bind one to a page.
+        const pageId = tier === 'pass' ? null : cleanPageId(body?.pageId);
         const rawSnapshot = tier === 'universe' && typeof body?.snapshotUrl === 'string' && body.snapshotUrl.trim()
             ? body.snapshotUrl.trim()
             : null;
@@ -143,6 +150,15 @@ export async function POST(request) {
         }
         const buyerContact = cleanBuyerContact(body?.buyerContact);
         const cardTier = !!TIERS[tier].plan;
+
+        // The pass link travels by email (and a pass has no card to find it
+        // from): without an address a lost tab would mean a lost pass.
+        if (tier === 'pass' && !parseBuyerEmail(buyerContact || '')) {
+            return NextResponse.json(
+                { success: false, code: 'email_required', error: 'Add your email first. We send your pass link there, so it works on any phone.' },
+                { status: 400 }
+            );
+        }
 
         // QA guardrail (pricing.js): with Premiere switched off nothing sells it.
         if (tier === 'card_premiere' && !PREMIERE_ENABLED) {

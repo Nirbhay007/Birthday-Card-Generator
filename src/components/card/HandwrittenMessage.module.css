@@ -1,0 +1,175 @@
+/*
+ * HandwrittenMessage: a letter that writes itself in ink on paper.
+ *
+ * Colours come from --hw-paper / --hw-ink / --hw-edge, which the component
+ * sets per look from src/lib/cardLooks.js (letter: { paper, ink, edge },
+ * ink on paper checked at 10:1 or better). Type, chips and buttons borrow the
+ * card's own [data-theme] variables.
+ *
+ * The write-on is a two-layer mask on .body, driven by the component with
+ * --hw-done (px of finished lines) and --hw-cur (px written on the current
+ * line). Nothing else animates, and once the letter is done the mask is gone.
+ */
+
+.root {
+    --hw-fs: clamp(1.55rem, 1.2rem + 1.7vw, 1.95rem);
+    --hw-lh: calc(var(--hw-fs) * 1.5);
+    --hw-pad: calc(var(--hw-lh) * 0.12); /* keep in step with PAD_RATIO in the component */
+    --hw-rule: rgba(120, 120, 140, 0.16);
+    --hw-edge-soft: rgba(120, 120, 140, 0.3);
+    position: relative;
+    width: 100%;
+    max-width: 38rem;
+    margin-inline: auto;
+    text-align: left;
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+    .root {
+        --hw-rule: color-mix(in srgb, var(--hw-ink) 13%, transparent);
+        --hw-edge-soft: color-mix(in srgb, var(--hw-edge) 45%, transparent);
+    }
+}
+
+/* ── Paper ─────────────────────────────────────────────────────────────── */
+.paper {
+    position: relative;
+    box-sizing: border-box;
+    padding: var(--hw-lh) clamp(1.1rem, 5vw, 2.1rem) calc(var(--hw-lh) * 0.8);
+    border-radius: 8px 8px 12px 12px;
+    color: var(--hw-ink);
+    background-color: var(--hw-paper);
+    /* Light from the top-left, an aged corner, and ruled lines. The rules sit
+       a fifth of a line above each line box's bottom so the handwriting
+       rests on them. */
+    background-image:
+        radial-gradient(120% 90% at 0% 0%, rgba(255, 255, 255, 0.3), transparent 55%),
+        radial-gradient(90% 70% at 100% 100%, rgba(110, 80, 30, 0.1), transparent 62%),
+        repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--hw-lh) - 1px), var(--hw-rule) calc(var(--hw-lh) - 1px), var(--hw-rule) var(--hw-lh));
+    background-position: 0 0, 0 0, 0 calc(var(--hw-lh) * -0.2);
+    border-top: 3px solid var(--hw-edge);
+    box-shadow:
+        inset 0 0 0 1px var(--hw-edge-soft),
+        0 14px 30px -14px rgba(0, 0, 0, 0.5),
+        0 2px 6px rgba(0, 0, 0, 0.14);
+}
+/* A strip of tape holding the letter. */
+.paper::before {
+    content: '';
+    position: absolute;
+    top: -13px;
+    left: 50%;
+    width: 84px;
+    height: 22px;
+    border-radius: 2px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.32));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+    transform: translateX(-50%) rotate(-2deg);
+    pointer-events: none;
+}
+
+/* ── Text ──────────────────────────────────────────────────────────────── */
+.stage { position: relative; }
+.body {
+    position: relative;
+    font-family: var(--font-caveat), var(--font-kalam), 'Segoe Print', 'Bradley Hand', cursive;
+    font-size: var(--hw-fs);
+    font-weight: 500;
+    line-height: var(--hw-lh);
+    letter-spacing: 0.005em;
+    color: var(--hw-ink);
+    /* Newlines the sender typed are kept; long words wrap inside themselves. */
+    overflow-wrap: anywhere;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+.salut,
+.sign {
+    display: block;
+    margin: 0;
+}
+.salut { margin-bottom: 0; }
+.sign { margin-top: var(--hw-lh); text-align: right; }
+.text {
+    margin: 0;
+    white-space: pre-wrap;
+}
+
+/* Mid-animation: everything is masked away until the component says how much
+   is written. Layer 1 = finished lines, layer 2 = the current line (its last
+   18px fades, like ink still wet). */
+.pending {
+    -webkit-mask-image: linear-gradient(#000, #000), linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+    mask-image: linear-gradient(#000, #000), linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-size: 100% var(--hw-done, 0px), var(--hw-cur, 0px) calc(var(--hw-lh) + var(--hw-pad) * 2);
+    mask-size: 100% var(--hw-done, 0px), var(--hw-cur, 0px) calc(var(--hw-lh) + var(--hw-pad) * 2);
+    -webkit-mask-position: 0 0, 0 calc(var(--hw-done, 0px));
+    mask-position: 0 0, 0 calc(var(--hw-done, 0px));
+}
+
+/* The pen nib rides the leading edge of the ink. */
+.nib {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 22px;
+    height: 28px;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: 0 0;
+    filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.3));
+}
+.nibOn { opacity: 1; }
+
+/* "Read as text": the same words in the card's own body type on plain paper. */
+.plain .body {
+    font-family: var(--font-body, var(--font-geist)), ui-sans-serif, system-ui, sans-serif;
+    font-size: 1.125rem;
+    font-weight: 400;
+    line-height: 1.7;
+}
+.plain .paper {
+    background-image:
+        radial-gradient(120% 90% at 0% 0%, rgba(255, 255, 255, 0.3), transparent 55%),
+        radial-gradient(90% 70% at 100% 100%, rgba(110, 80, 30, 0.1), transparent 62%);
+    background-position: 0 0, 0 0;
+}
+
+/* ── Toggle ────────────────────────────────────────────────────────────── */
+.actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 10px;
+}
+.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline, rgba(120, 120, 140, 0.3));
+    background: var(--chip-bg, rgba(120, 120, 140, 0.1));
+    color: var(--text-primary, inherit);
+    font-family: var(--font-body, var(--font-geist)), ui-sans-serif, system-ui, sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 160ms ease, scale 90ms ease;
+}
+.toggle:active { scale: 0.97; }
+.toggle:focus-visible {
+    outline: 2px solid var(--accent-color, #f2c14e);
+    outline-offset: 3px;
+}
+@media (hover: hover) and (pointer: fine) {
+    .toggle:hover { background: var(--hairline, rgba(120, 120, 140, 0.2)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toggle { transition: none; }
+}

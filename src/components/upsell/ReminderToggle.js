@@ -59,7 +59,12 @@ const FIELD = 'h-[52px] w-full rounded-xl border border-velvet-line bg-velvet-3 
 /**
  * ReminderToggle({ cardId, birthdayDate, saved = null })
  *
- * One switch, OFF by default: "Remind me before next year's birthday".
+ * One switch, OFF by default: "Email me about this card". Turning it on is a
+ * promise of exactly three kinds of email, each only about this card, and the
+ * copy says so: a note when they open it (once), a day-before note while the
+ * card can still be made to open at midnight (once, only below Premiere), and
+ * a reminder the week before next year's birthday. Unsubscribe covers all
+ * three (reminderOptOutAt).
  * `saved` ({ email, phone? }) is a reminder the card already has (from the
  * owner GET): the switch starts ON with it, so turning it off really opts out.
  * Turning it on reveals the email (prefilled from this browser's receipt
@@ -124,12 +129,13 @@ export default function ReminderToggle({ cardId, birthdayDate = null, saved = nu
             if (!res.ok || !data.success) throw new Error(data.error || 'Could not save your reminder.');
             savedRef.current = enable ? signature : null;
             track(enable ? 'reminder_optin' : 'reminder_optout', { path: '/b/[id]' });
+            if (enable) track('open_alert_optin', { path: '/b/[id]', cardId });
             if (enable) {
                 try { saveBuyerContact({ ...loadBuyerContact(), email: cleanEmail }); } catch { }
             }
             setStatus({
                 phase: 'saved',
-                message: enable ? `Saved. One email to ${cleanEmail} the week before.` : 'Reminder turned off.',
+                message: enable ? `Saved. We'll email ${cleanEmail} about this card.` : 'Emails for this card are turned off.',
             });
         } catch (err) {
             setStatus({ phase: 'error', message: err?.message || 'Could not save your reminder.' });
@@ -182,17 +188,17 @@ export default function ReminderToggle({ cardId, birthdayDate = null, saved = nu
     const emailInvalid = on && email.trim() && !isValidEmail(email.trim());
 
     return (
-        <section aria-label="Yearly reminder" className="rounded-2xl border border-velvet-line bg-velvet-2 px-4 py-2">
+        <section aria-label="Emails about this card" className="rounded-2xl border border-velvet-line bg-velvet-2 px-4 py-2">
             <Switch
                 checked={on}
                 onChange={toggle}
                 label={(
                     <span className="flex items-start gap-2">
                         <Bell size={16} strokeWidth={1.75} aria-hidden="true" className="mt-[3px] shrink-0 text-velvet-muted" />
-                        Remind me before next year&apos;s birthday
+                        Email me about this card
                     </span>
                 )}
-                description="One email the week before. Their photos stay saved too. Unsubscribe anytime."
+                description="When they open it (once). The day before their birthday, if it is not Premiere yet. A week before next year's. Their photos stay saved too. Unsubscribe anytime."
             />
             {on ? (
                 <div className="flex flex-col gap-3 pb-3 pt-1">

@@ -1,4 +1,4 @@
-import { Inter, Playfair_Display, Lato, Fredoka, Quicksand, Press_Start_2P, VT323, Bricolage_Grotesque, Geist } from "next/font/google";
+import { Inter, Playfair_Display, Lato, Fredoka, Quicksand, Press_Start_2P, VT323, Bricolage_Grotesque, Geist, Cinzel, Rozha_One, Baloo_2, Bangers, Exo_2, Caveat, Kalam } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import "./themes.css";
@@ -23,6 +23,19 @@ const fredoka = Fredoka({ subsets: ["latin"], variable: "--font-fredoka", displa
 const quicksand = Quicksand({ subsets: ["latin"], variable: "--font-quicksand", display: "swap", preload: false });
 const pressStart = Press_Start_2P({ weight: "400", subsets: ["latin"], variable: "--font-press-start", display: "swap", preload: false });
 const vt323 = VT323({ weight: "400", subsets: ["latin"], variable: "--font-vt323", display: "swap", preload: false });
+// Growth looks (themes.css section 3) and the handwritten letter. Same
+// contract: CSS variables only, preload: false, and each @font-face carries a
+// unicode-range, so the browser fetches a face only when a card actually
+// draws text in it. Baloo 2, Rozha One and Kalam include Devanagari, so Hindi
+// names and messages stay in the look's own type; Caveat (Latin handwriting)
+// falls through to Kalam for Devanagari glyphs in HandwrittenMessage.
+const cinzel = Cinzel({ subsets: ["latin"], variable: "--font-cinzel", display: "swap", preload: false });
+const rozha = Rozha_One({ weight: "400", subsets: ["latin", "devanagari"], variable: "--font-rozha", display: "swap", preload: false });
+const baloo = Baloo_2({ subsets: ["latin", "devanagari"], variable: "--font-baloo", display: "swap", preload: false });
+const bangers = Bangers({ weight: "400", subsets: ["latin"], variable: "--font-bangers", display: "swap", preload: false });
+const exo2 = Exo_2({ subsets: ["latin"], variable: "--font-exo2", display: "swap", preload: false });
+const caveat = Caveat({ subsets: ["latin"], variable: "--font-caveat", display: "swap", preload: false });
+const kalam = Kalam({ weight: ["400", "700"], subsets: ["latin", "devanagari"], variable: "--font-kalam", display: "swap", preload: false });
 
 // Device tier, set before first paint: 'low' on <=4 cores, <=4GB memory or
 // Data Saver. Drives html[data-tier="low"] hooks (no backdrop blur, half the
@@ -145,7 +158,7 @@ export default function RootLayout({ children }) {
       // globals.css smooth-scrolls in-page anchors; this tells Next to jump
       // (not glide) to the top on route changes, e.g. create → /b/<id>.
       data-scroll-behavior="smooth"
-      className={`${geist.variable} ${bricolage.variable} ${inter.variable} ${playfair.variable} ${lato.variable} ${fredoka.variable} ${quicksand.variable} ${pressStart.variable} ${vt323.variable}`}
+      className={`${geist.variable} ${bricolage.variable} ${inter.variable} ${playfair.variable} ${lato.variable} ${fredoka.variable} ${quicksand.variable} ${pressStart.variable} ${vt323.variable} ${cinzel.variable} ${rozha.variable} ${baloo.variable} ${bangers.variable} ${exo2.variable} ${caveat.variable} ${kalam.variable}`}
       suppressHydrationWarning
     >
       <head>

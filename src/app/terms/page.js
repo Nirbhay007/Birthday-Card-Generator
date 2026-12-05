@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import LegalLayout, { legalMetadata } from '@/components/site/LegalLayout';
-import { REFUND_LIVE, REFUND_POLICY } from '@/lib/pricing';
+import { PASS_CARD_LIMIT, PASS_DAYS, REFUND_LIVE, REFUND_POLICY } from '@/lib/pricing';
 
 export const metadata = legalMetadata({
     title: 'Terms of Service',
@@ -48,6 +48,11 @@ export default function TermsPage() {
                 </li>
                 <li>
                     <strong>Love Letter Universe.</strong> One purchase unlocks one love letter at its own link.
+                </li>
+                <li>
+                    <strong>Birthday Pass.</strong> One payment, valid for {PASS_DAYS} days from the day you pay. Use it to
+                    raise up to {PASS_CARD_LIMIT} of your cards to Premiere, through the link we email you. It does not renew.
+                    Cards you raised keep Premiere after the pass ends.
                 </li>
                 <li>
                     <strong>Prices</strong> are shown in Indian rupees, or US dollars outside India, before you pay.

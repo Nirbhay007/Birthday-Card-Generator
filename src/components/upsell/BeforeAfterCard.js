@@ -7,22 +7,17 @@ import CardPreview from '@/components/card-preview/CardPreview';
 import Segmented from '@/components/ui/Segmented';
 import { useInView } from '@/hooks/useInView';
 import { FREE_THEMES } from '@/lib/entitlements';
+import { CARD_LOOKS } from '@/lib/cardLooks';
 import { COUNTS, PLANS } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { trackOnce, planPath } from './useCardCheckout';
 
-/** Display names for every look id (the create flow's names). */
+/**
+ * Display names for every look id: the shared catalogue (src/lib/cardLooks.js)
+ * plus the two legacy ids that old cards can still carry.
+ */
 export const LOOK_NAMES = {
-    fun: 'Fun & Colorful',
-    elegant: 'Classic Ivory',
-    royal: 'Royal Gold',
-    neon: 'Cyber Neon',
-    midnight: 'Cosmic Galaxy',
-    princess: 'Fairy Princess',
-    retro: 'Retro Arcade',
-    sunset: 'Sunset Luxe',
-    holo: 'Holographic Dream',
-    aurora: 'Arctic Aurora',
+    ...Object.fromEntries(CARD_LOOKS.map((l) => [l.id, l.name])),
     unicorn: 'Unicorn Kids',
     minimal: 'Minimal',
 };

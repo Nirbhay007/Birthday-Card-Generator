@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect } from 'react';
-import { Check, Copy, Crown, Eye, Flame, Palette, Share2, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Crown, Eye, Flame, Palette, PlayCircle, Share2, SlidersHorizontal, X } from 'lucide-react';
 import OpenReceipt from '@/components/card/OpenReceipt';
+import OwnerNudge, { useOwnerNudge } from '@/components/card/OwnerNudge';
+import PartnerGiftCard from '@/components/card/PartnerGiftCard';
 import { Price } from '@/components/ui/Price';
 import { toast } from '@/components/ui/toast';
 import { usePrice } from '@/hooks/usePrice';
-import { midnightAvailable, recommendPlan, PLAN_TO_TIER, PLANS, PREMIERE_ENABLED } from '@/lib/pricing';
+import { midnightAvailable, recommendPlan, PLAN_RANK, PLAN_TO_TIER, PLANS, PREMIERE_ENABLED } from '@/lib/pricing';
 import { FREE_THEMES, FREE_TRACKS } from '@/lib/entitlements';
 import { getPlanIntent } from '@/lib/prefill';
 import { trackShare } from '@/lib/shareTracking';
@@ -38,7 +40,7 @@ function cardUrl(id) {
     return `${window.location.origin}/b/${id}`;
 }
 
-function DockIcon({ icon: Icon, label, onClick, href, ariaLabel, iconStyle }) {
+function DockIcon({ icon: Icon, label, onClick, href, ariaLabel, iconStyle, menu = null }) {
     const cls = 'bgc-btn bgc-focus flex h-14 min-w-[56px] flex-1 basis-0 flex-col gap-0.5 rounded-2xl px-1 text-xs font-semibold';
     const inner = (
         <>
@@ -54,7 +56,13 @@ function DockIcon({ icon: Icon, label, onClick, href, ariaLabel, iconStyle }) {
         );
     }
     return (
-        <button type="button" onClick={onClick} className={cls} aria-label={ariaLabel}>
+        <button
+            type="button"
+            onClick={onClick}
+            className={cls}
+            aria-label={ariaLabel}
+            {...(menu ? { 'aria-haspopup': 'menu', 'aria-expanded': menu.open } : null)}
+        >
             {inner}
         </button>
     );
@@ -72,6 +80,23 @@ const FREE_CTA = {
     group: { full: 'Make it a group card', short: 'Group card' },
 };
 
+/**
+ * The plan a free card's upgrade button names, and its button copy. The dock
+ * AND the creator notice both read it, so they can never disagree (a Partner
+ * card used to say VIP in one and Premiere in the other).
+ */
+export function upgradeTarget(page, plan = 'free') {
+    const recommended = recommendFor(page, plan);
+    const target = FREE_CTA[recommended] ? recommended : 'vip';
+    return { target, cta: FREE_CTA[target], tier: PLAN_TO_TIER[target] || 'card_vip' };
+}
+
+/** The dress rehearsal's plan for a free or VIP card: the one we recommend (never below what it has). */
+export function rehearsalPlan(page, plan = 'free') {
+    const recommended = recommendFor(page, plan);
+    return PLAN_RANK[recommended] > PLAN_RANK[plan] ? recommended : (PREMIERE_ENABLED ? 'premiere' : 'vip');
+}
+
 const CTA_CLS = 'bgc-btn bgc-btn-gold bgc-focus h-12 min-w-0 shrink whitespace-nowrap px-2.5 text-sm min-[360px]:px-3.5';
 
 function CtaLabel({ full, short, price }) {
@@ -86,16 +111,66 @@ function CtaLabel({ full, short, price }) {
 }
 
 /**
- * OwnerDock({ page, plan, onCustomize, onPremiereSettings })
- * Owners only (never under ?viewer=1). A bottom-centre pill bar with the
- * safe area: Share, Preview as them, then by plan:
+ * OwnerDock({ page, plan, owner, onCustomize, onPremiereSettings, onRehearse, onTryOn, onHeight })
+ * Owners only (never under ?viewer=1, never during the dress rehearsal). A
+ * bottom-centre pill bar with the safe area: Share, Preview, then by plan:
  *   free     → '<recommended plan> · <its price>' (opens that plan)
  *   vip      → 'Customize' + 'Go Premiere · +<VIP→Premiere difference>'
  *   premiere/group → 'Customize' + 'Premiere settings'
+ * Preview, on free and VIP cards, is a small menu:
+ *   'Preview it as {name} will see it' (the dress rehearsal on the plan we
+ *   recommend: onRehearse(plan)), 'Try looks and songs' (free cards only:
+ *   onTryOn), and 'See it as it is now' (?viewer=1). On Premiere and Group
+ *   cards Preview stays the plain link: they already have everything.
+ * Above the bar, at most one dismissible nudge (OwnerNudge.js), or the
+ * partner gift card when it has something to say.
+ * `owner` is the owner block of GET /api/birthday/[id] (null until loaded).
+ * `onHeight(px)` reports the stack's height so the page reserves its room.
  */
-export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiereSettings }) {
+export default function OwnerDock({ page, plan = 'free', owner = null, onCustomize, onPremiereSettings, onRehearse, onTryOn, onHeight }) {
     const id = page?.id;
+    const name = page?.recipientName || 'them';
     const { price, upgrade } = usePrice();
+    const [menuOpen, setMenuOpen] = useState(false);
+    const stackRef = useRef(null);
+    const navRef = useRef(null);
+    const heightRef = useRef(onHeight);
+    const { nudge, dismiss } = useOwnerNudge({ page, plan, owner });
+    const canRehearse = PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere;
+    const rehearse = canRehearse ? rehearsalPlan(page, plan) : null;
+
+    useEffect(() => {
+        heightRef.current = onHeight;
+    });
+
+    // The room the stack takes (nudge + bar + the 10px under it), for --dock-h.
+    useEffect(() => {
+        const el = stackRef.current;
+        if (!el) return undefined;
+        const report = () => heightRef.current?.(Math.ceil(el.getBoundingClientRect().height) + 10);
+        report();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const ro = new ResizeObserver(report);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+
+    // The Preview menu closes on Escape and on a tap outside the bar.
+    useEffect(() => {
+        if (!menuOpen) return undefined;
+        const onKey = (e) => {
+            if (e.key === 'Escape') setMenuOpen(false);
+        };
+        const onDown = (e) => {
+            if (navRef.current && !navRef.current.contains(e.target)) setMenuOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        window.addEventListener('pointerdown', onDown);
+        return () => {
+            window.removeEventListener('keydown', onKey);
+            window.removeEventListener('pointerdown', onDown);
+        };
+    }, [menuOpen]);
 
     const share = async () => {
         const url = cardUrl(id);
@@ -118,10 +193,7 @@ export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiere
 
     let actions = null;
     if (plan === 'free') {
-        const recommended = recommendFor(page, 'free');
-        const target = FREE_CTA[recommended] ? recommended : 'vip';
-        const cta = FREE_CTA[target];
-        const tier = PLAN_TO_TIER[target] || 'card_vip';
+        const { target, cta, tier } = upgradeTarget(page, 'free');
         actions = (
             <button
                 type="button"
@@ -165,19 +237,84 @@ export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiere
         );
     }
 
+    const closeThen = (fn) => () => {
+        setMenuOpen(false);
+        fn?.();
+    };
+
     return (
         <div
             className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-2 sm:px-3"
             style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}
         >
-            <nav
-                aria-label="Creator tools"
-                className="bgc-solid pointer-events-auto flex w-full max-w-[460px] items-center gap-0.5 rounded-[26px] p-1.5 shadow-lift"
-            >
-                <DockIcon icon={Share2} label="Share" onClick={share} ariaLabel="Share card link" />
-                <DockIcon icon={Eye} label="Preview" href={`/b/${id}?viewer=1`} ariaLabel="Preview as them" />
-                {actions}
-            </nav>
+            <div ref={stackRef} className="flex w-full max-w-[460px] flex-col items-center gap-2">
+                {nudge ? (
+                    <OwnerNudge
+                        nudge={nudge}
+                        name={page?.recipientName || 'They'}
+                        voiceSaved={!!owner?.voiceUrl || !!page?.saved?.voice}
+                        onAddVoice={onPremiereSettings}
+                        onHearIt={() => onRehearse?.('premiere')}
+                        onKeepPhotos={() => openUpgrade('vip', 'nudge')}
+                        onDismiss={() => dismiss(nudge.key)}
+                    />
+                ) : (
+                    <PartnerGiftCard page={page} placement="owner_dock" />
+                )}
+                <nav
+                    ref={navRef}
+                    aria-label="Creator tools"
+                    className="bgc-solid pointer-events-auto relative flex w-full items-center gap-0.5 rounded-[26px] p-1.5 shadow-lift"
+                >
+                    {menuOpen && canRehearse ? (
+                        <div role="menu" aria-label="Preview options" className="bgc-solid absolute inset-x-0 bottom-full mb-2 flex flex-col gap-0.5 rounded-3xl p-1.5 shadow-lift">
+                            <button type="button" role="menuitem" onClick={closeThen(() => onRehearse?.(rehearse))} className="bgc-focus flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 text-left">
+                                <PlayCircle size={22} strokeWidth={1.75} className="shrink-0" style={{ color: '#C8962B' }} aria-hidden="true" />
+                                <span className="min-w-0">
+                                    <span className="block text-sm font-semibold leading-snug">Preview it as {name} will see it</span>
+                                    <span className="bgc-muted block text-xs leading-snug">With {PLANS[rehearse]?.name}, only you see it</span>
+                                </span>
+                            </button>
+                            {plan === 'free' ? (
+                                <button type="button" role="menuitem" onClick={closeThen(onTryOn)} className="bgc-focus flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 text-left">
+                                    <Palette size={22} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+                                    <span className="min-w-0">
+                                        <span className="block text-sm font-semibold leading-snug">Try looks and songs</span>
+                                        <span className="bgc-muted block text-xs leading-snug">On this card, nothing is saved</span>
+                                    </span>
+                                </button>
+                            ) : null}
+                            <a
+                                role="menuitem"
+                                href={`/b/${id}?viewer=1`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => setMenuOpen(false)}
+                                className="bgc-focus flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 text-left"
+                            >
+                                <Eye size={22} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+                                <span className="min-w-0">
+                                    <span className="block text-sm font-semibold leading-snug">See it as it is now</span>
+                                    <span className="bgc-muted block text-xs leading-snug">Exactly what {name} gets today</span>
+                                </span>
+                            </a>
+                        </div>
+                    ) : null}
+                    <DockIcon icon={Share2} label="Share" onClick={share} ariaLabel="Share card link" />
+                    {canRehearse ? (
+                        <DockIcon
+                            icon={Eye}
+                            label="Preview"
+                            onClick={() => setMenuOpen((o) => !o)}
+                            ariaLabel="Preview options"
+                            menu={{ open: menuOpen }}
+                        />
+                    ) : (
+                        <DockIcon icon={Eye} label="Preview" href={`/b/${id}?viewer=1`} ariaLabel="Preview as them" />
+                    )}
+                    {actions}
+                </nav>
+            </div>
         </div>
     );
 }
@@ -187,9 +324,15 @@ export default function OwnerDock({ page, plan = 'free', onCustomize, onPremiere
  * (open receipt, Copy Link, and the free plan's upgrade button). It lives here,
  * not in BirthdayExperience, so the pricing it names (Price, plan names, the
  * dock's recommender) ships in the same lazy owner chunk as the dock.
+ * `page` feeds the recommender: the upgrade button names the SAME plan as the
+ * dock (upgradeTarget). `onRehearse(plan)` adds 'Preview it as {name} will see
+ * it' on free and VIP cards.
  */
-export function CreatorNotice({ name, plan = 'free', paid = false, openReceipt = false, group = false, owner = null, viewCount = 0, loading = false, copied = false, onCopy, onDismiss }) {
+export function CreatorNotice({ name, page = null, plan = 'free', paid = false, openReceipt = false, group = false, owner = null, viewCount = 0, loading = false, copied = false, onCopy, onDismiss, onRehearse }) {
     const planName = PLANS?.[plan]?.name || 'VIP';
+    const free = plan === 'free';
+    const canRehearse = !!onRehearse && PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere;
+    const upgrade = free ? upgradeTarget(page, 'free') : null;
     return (
         <section role="region" aria-label="Creator view notice" className="bgc-solid rounded-[20px] px-4 py-3.5 shadow-lift">
             <div className="flex items-start justify-between gap-3">
@@ -227,15 +370,25 @@ export function CreatorNotice({ name, plan = 'free', paid = false, openReceipt =
                     {copied ? <Check size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" /> : <Copy size={16} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />}
                     <span className="min-w-0 truncate">{copied ? 'Link Copied!' : `Copy Link for ${name}`}</span>
                 </button>
-                {plan === 'free' ? (
+                {upgrade ? (
                     // Outline, not a gold fill: the dock carries the one
                     // filled upgrade button on screen.
-                    <button type="button" onClick={() => openUpgrade('vip', 'notice')} className="bgc-btn bgc-btn-ghost h-11 px-4 text-sm" style={{ borderColor: '#C8962B' }}>
+                    <button type="button" onClick={() => openUpgrade(upgrade.target, 'notice')} className="bgc-btn bgc-btn-ghost h-11 px-4 text-sm" style={{ borderColor: '#C8962B' }}>
                         <Crown size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
-                        <span>Upgrade to VIP · <Price tier="card_vip" /></span>
+                        <span>{upgrade.cta.full} · <Price tier={upgrade.tier} /></span>
                     </button>
                 ) : null}
             </div>
+            {canRehearse ? (
+                <button
+                    type="button"
+                    onClick={() => onRehearse(rehearsalPlan(page, plan))}
+                    className="bgc-muted mt-1 inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold underline decoration-1 underline-offset-4"
+                >
+                    <PlayCircle size={16} strokeWidth={1.75} style={{ color: '#C8962B' }} aria-hidden="true" />
+                    Preview it as {name} will see it
+                </button>
+            ) : null}
         </section>
     );
 }

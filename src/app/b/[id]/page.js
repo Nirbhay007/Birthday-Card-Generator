@@ -9,6 +9,7 @@ import CardFooter from '@/components/card/CardFooter';
 import { getBreadcrumbSchema, getGreetingCardSchema, serializeJsonLd } from '@/lib/seo';
 import { buildOgPath, THEME_BG } from '@/lib/og';
 import { buildClientPage, getEntitlements, resolveActiveTheme } from '@/lib/entitlements';
+import { getLook } from '@/lib/cardLooks';
 // The card experience styles (.bgc-*): only routes that render a card load them.
 import '@/components/card/card-experience.css';
 
@@ -66,21 +67,10 @@ function isStillSealed(revealAt) {
 
 // The colour at the top of each card (.bgc-main: --bg-primary under a
 // --bg-secondary glow, see themes.css), so the Android address bar blends
-// into the page instead of sitting on it as a band.
-const THEME_CHROME = {
-    elegant: '#f6f3eb',
-    fun: '#ffe8e7',
-    royal: '#1a0b31',
-    neon: '#0c0e21',
-    midnight: '#0d1230',
-    princess: '#ffe8f0',
-    retro: '#181926',
-    sunset: '#2c0f33',
-    unicorn: '#ffe8f0',
-    minimal: '#fbfbfb',
-    holo: '#111736',
-    aurora: '#e2eefe',
-};
+// into the page instead of sitting on it as a band. Every look's colour is in
+// src/lib/cardLooks.js (getLook(id).chrome); the legacy ids map to their
+// successor there, except 'minimal', which kept its own near-white.
+const LEGACY_CHROME = { minimal: '#fbfbfb' };
 
 // The browser chrome (Android address bar) takes the card's own background.
 export async function generateViewport({ params }) {
@@ -88,7 +78,7 @@ export async function generateViewport({ params }) {
     const page = await getBirthdayPage(id);
     if (!page) return {};
     const theme = resolveActiveTheme(page, getEntitlements(page));
-    return { themeColor: THEME_CHROME[theme] || (THEME_BG[theme] || THEME_BG.fun)[0] };
+    return { themeColor: LEGACY_CHROME[theme] || getLook(theme).chrome || (THEME_BG[theme] || THEME_BG.fun)[0] };
 }
 
 export async function generateMetadata({ params }) {

@@ -12,6 +12,9 @@
  *  - Monetization: paid orders by tier × currency, and the plan-ladder
  *    funnels (pricing room, post-create plan picker, photo cap, /premium
  *    paywall, Premiere engagement, recipient reply vs remix)
+ *  - Birthday Pass: pass_view → pass_click → checkout → pass_success, passes
+ *    paid and cards switched on with them, and how often the in-app browser
+ *    rescue hint was shown and used
  *
  * Money units: PremiumOrder.amount and every SupportEvent row that carries a
  * `currency` hold MINOR units (paise / cents). SupportEvent rows written
@@ -215,6 +218,7 @@ async function run() {
                 COUNT(CASE WHEN "tier" = 'card_vip' THEN 1 END)::int AS vip_intent,
                 COUNT(CASE WHEN "tier" = 'card_premiere' THEN 1 END)::int AS premiere_intent,
                 COUNT(CASE WHEN "tier" = 'group_card' THEN 1 END)::int AS group_intent,
+                COUNT(CASE WHEN "tier" = 'pass' THEN 1 END)::int AS pass_intent,
                 COALESCE(SUM(CASE WHEN "status" = 'paid' AND "currency" = 'INR' THEN "amount" ELSE 0 END), 0)::bigint AS inr_revenue_paise,
                 COALESCE(SUM(CASE WHEN "status" = 'paid' AND "currency" = 'USD' THEN "amount" ELSE 0 END), 0)::bigint AS usd_revenue_cents
             FROM "PremiumOrder"
@@ -267,7 +271,7 @@ async function run() {
                 'Shares (events)': shares.shares,
                 'Shares / New Card': shareRate,
                 'Prem Intent': prem.intent_orders,
-                'Intent V/P/G/U': `${prem.vip_intent || 0}/${prem.premiere_intent || 0}/${prem.group_intent || 0}/${prem.universe_intent || 0}`,
+                'Intent V/P/G/U/Pass': `${prem.vip_intent || 0}/${prem.premiere_intent || 0}/${prem.group_intent || 0}/${prem.universe_intent || 0}/${prem.pass_intent || 0}`,
                 'Prem Paid': `${prem.paid_orders} (${convPct})`,
                 Revenue: inrRevenue,
                 'Revenue USD': usdRevenue,
@@ -456,7 +460,7 @@ async function run() {
             SELECT "event", COUNT(DISTINCT "sessionId")::int AS sessions
             FROM "SupportEvent"
             WHERE "sessionId" IS NOT NULL
-              AND "event" IN ('plan_view', 'plan_select', 'upgrade_click', 'checkout_start', 'checkout_open', 'checkout_dismiss', 'payment_failed', 'order_failed', 'grant_stuck', 'upgrade_success', 'premium_unlock')
+              AND "event" IN ('plan_view', 'plan_select', 'upgrade_click', 'checkout_start', 'checkout_open', 'checkout_dismiss', 'payment_failed', 'order_failed', 'grant_stuck', 'upgrade_success', 'premium_unlock', 'pass_view', 'pass_click', 'pass_success')
               AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
             GROUP BY 1
         `;
@@ -495,6 +499,34 @@ async function run() {
             GROUP BY 1, 2
             ORDER BY minor DESC, events DESC
         `;
+
+        // Birthday Pass. The pass page's own checkout events carry path '/pass'
+        // (its failure labels are decline codes, so the path marks them, not the
+        // label); view events say where they were seen in `label`
+        // (page | holder | sheet | sheet_use | activation); the in-app rescue
+        // labels are '<app>' (hint shown) and '<app>:open|copy' (tapped).
+        const passEventRows = await prisma.$queryRaw`
+            SELECT
+                "event",
+                COALESCE("label", '') AS label,
+                COUNT(*)::int AS count,
+                COUNT(DISTINCT "sessionId")::int AS sessions
+            FROM "SupportEvent"
+            WHERE ("event" IN ('pass_view', 'pass_click', 'pass_success', 'inapp_hint_shown', 'inapp_open_browser_click')
+                   OR ("path" = '/pass' AND "event" IN ('checkout_open', 'checkout_dismiss', 'payment_failed', 'order_failed', 'grant_stuck', 'checkout_return_wait')))
+              AND ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+            GROUP BY 1, 2
+            ORDER BY 1, count DESC
+        `;
+        // Cards a pass switched on (the table is authoritative; null if it is not migrated yet).
+        const passRedeemRows = await prisma.$queryRaw`
+            SELECT
+                COUNT(*)::int AS redemptions,
+                COUNT(DISTINCT "orderId")::int AS passes_used,
+                COUNT(DISTINCT "pageId")::int AS cards
+            FROM "PassRedemption"
+            WHERE ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata' >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - (${DAYS}::text || ' days')::interval
+        `.catch(() => null);
 
         const paidOrders = paidByTier.map((r) => ({
             tier: r.tier,
@@ -551,6 +583,22 @@ async function run() {
             paidOrders: ordersByTier[tier] || 0,
             paidEvents: eventsByTier[tier] || 0,
         }));
+        const passTotals = {};
+        for (const r of passEventRows) passTotals[r.event] = (passTotals[r.event] || 0) + r.count;
+        const pass = {
+            funnel: funnel(passTotals, ['pass_view', 'pass_click', 'checkout_open', 'pass_success']),
+            viewsBySurface: passEventRows.filter((r) => r.event === 'pass_view').map((r) => ({ surface: r.label || 'unknown', count: r.count, sessions: r.sessions })),
+            checkoutOutcomes: passEventRows
+                .filter((r) => ['checkout_dismiss', 'payment_failed', 'order_failed', 'grant_stuck', 'checkout_return_wait'].includes(r.event))
+                .map((r) => ({ event: r.event, reason: r.label || null, count: r.count, sessions: r.sessions })),
+            paid: paidOrders.filter((r) => r.tier === 'pass'),
+            redeemed: passRedeemRows && passRedeemRows[0]
+                ? { cards: passRedeemRows[0].redemptions, passesUsed: passRedeemRows[0].passes_used }
+                : null,
+            inAppRescue: passEventRows
+                .filter((r) => r.event === 'inapp_hint_shown' || r.event === 'inapp_open_browser_click')
+                .map((r) => ({ event: r.event, app: r.label || 'unknown', count: r.count, sessions: r.sessions })),
+        };
         const engagementBase = eventCounts.reveal_gate_view || 0;
         const premiereEngagement = ['reveal_gate_view', 'voice_note_play', 'film_open', 'secret_gift_reveal'].map((event) => {
             const count = eventCounts[event] || 0;
@@ -580,6 +628,7 @@ async function run() {
             checkoutSessions,
             paidEvents,
             paidReconciliation,
+            pass,
             premiereEngagement,
             recipientCtas: {
                 reply: replies,
@@ -775,6 +824,25 @@ async function run() {
             console.log('   Paid orders vs premium_paid events');
             console.table(paidReconciliation.map((r) => ({ Tier: r.tier, 'Paid orders': r.paidOrders, 'Paid events': r.paidEvents })));
         }
+        console.log('   Birthday Pass: pass_view → pass_click → checkout → pass_success');
+        console.table(
+            pass.funnel.map((r) => ({ Step: r.step, Count: r.count, 'vs First': pct(r.pctOfFirst), 'vs Previous': pct(r.pctOfPrevious) }))
+        );
+        if (pass.viewsBySurface.length > 0) {
+            console.table(pass.viewsBySurface.map((r) => ({ 'Seen on': r.surface, Count: r.count, Sessions: r.sessions })));
+        }
+        if (pass.checkoutOutcomes.length > 0) {
+            console.table(pass.checkoutOutcomes.map((r) => ({ Event: r.event, Reason: r.reason || '—', Count: r.count, Sessions: r.sessions })));
+        }
+        console.log(
+            `   ↳ ${pass.paid.reduce((n, r) => n + r.paidOrders, 0)} passes paid${pass.paid.length ? ` (${pass.paid.map((r) => `${r.label}`).join(' + ')})` : ''}` +
+            (pass.redeemed ? ` · ${pass.redeemed.cards} cards switched on across ${pass.redeemed.passesUsed} passes.` : ' · card redemptions not available (PassRedemption not migrated).')
+        );
+        if (pass.inAppRescue.length > 0) {
+            console.log('   In-app browser rescue (hint shown / "Open in browser" or "Copy link" tapped, by app)');
+            console.table(pass.inAppRescue.map((r) => ({ Event: r.event, App: r.app, Count: r.count, Sessions: r.sessions })));
+        }
+        console.log('');
         console.log('   Premiere engagement (recipients)');
         console.table(
             premiereEngagement.map((r) => ({ Event: r.event, Count: r.count, 'vs Reveal gate': pct(r.pctOfRevealGate) }))

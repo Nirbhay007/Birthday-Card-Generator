@@ -22,6 +22,7 @@ import { supportWhatsAppUrl } from '@/lib/supportContact';
 import { Resend } from 'resend';
 import prisma from '@/lib/prisma';
 import { renderReceiptEmail, renderRecoveryEmail } from '@/lib/emailTemplates';
+import { renderPassEmail } from '@/lib/passEmail';
 import { isBirthdayRelevant } from '@/lib/cardDates';
 import { pollTokenFor } from '@/lib/premiumTokens';
 import { isValidEmail } from '@/lib/utils';
@@ -284,6 +285,12 @@ export async function sendReceiptForOrder(orderId) {
     const email = parseBuyerEmail(order.buyerContact);
     if (!email) return { sent: false, reason: 'no_email' };
 
+    // A Birthday Pass receipt IS the pass link. A paid pass whose key is not
+    // persisted yet (it is minted in the same write that marks it paid, so
+    // this is a race at worst) must not consume the one-shot claim: a later
+    // trigger sends it once the key exists.
+    if (order.tier === 'pass' && !order.unlockToken) return { sent: false, reason: 'no_key' };
+
     const claimAt = new Date();
     try {
         const claim = await prisma.premiumOrder.updateMany({
@@ -322,10 +329,21 @@ export async function sendReceiptForOrder(orderId) {
     // birthday person.
     const tier = isTierId(order.tier) ? order.tier : 'universe';
     const isCard = !!TIERS[tier].plan;
+    const isPass = tier === 'pass';
     const cardBase = order.pageId ? `${siteUrl()}/b/${encodeURIComponent(order.pageId)}` : '';
     const ownerCardUrl = cardBase ? `${cardBase}?owner=1` : '';
-    const universeLink = isCard ? '' : magicLinkForOrder(order);
-    const { subject, html, text } = renderReceiptEmail({
+    const universeLink = isCard || isPass ? '' : magicLinkForOrder(order);
+    // The Birthday Pass has its own receipt (the pass link), rendered by
+    // lib/passEmail.js. Claim, retry, release and idempotency stay below.
+    const { subject, html, text } = isPass ? renderPassEmail({
+        amount: order.amount,
+        currency: order.currency,
+        orderId: order.orderId,
+        paymentId: order.paymentId || '',
+        paidAt: order.paidAt,
+        passLink: `${siteUrl()}/pass?key=${encodeURIComponent(order.unlockToken)}`,
+        supportUrl: supportUrl(),
+    }) : renderReceiptEmail({
         tier,
         recipientName,
         amount: order.amount,
@@ -346,7 +364,7 @@ export async function sendReceiptForOrder(orderId) {
 
     // The idempotency key makes the retry below (and a re-claim after a lost
     // response) safe: Resend answers the first send instead of emailing twice.
-    const idempotencyKey = `receipt:${orderId}`;
+    const idempotencyKey = isPass ? `pass-receipt:${orderId}` : `receipt:${orderId}`;
     let result = await sendEmail({
         to: email,
         subject,
@@ -481,6 +499,13 @@ export async function sendRecoveryForOrder(orderId) {
     if (order.status !== 'created' && order.status !== 'failed') return { sent: false, reason: 'not_open' };
     if (order.recoverySentAt) return { sent: false, reason: 'already_sent' };
     if (order.tier === 'card_premiere' && !PREMIERE_ENABLED) return { sent: false, reason: 'unavailable' };
+    // The Birthday Pass has no resume link or recovery copy yet (a pass order
+    // has no card or recipient, and its resume URL would land on /premium).
+    // Skipped for good rather than nudged with the wrong email.
+    if (order.tier === 'pass') {
+        await markRecoverySkipped(orderId);
+        return { sent: false, reason: 'unsupported_tier' };
+    }
 
     const email = parseBuyerEmail(order.buyerContact);
     if (!email) return { sent: false, reason: 'no_email' };

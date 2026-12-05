@@ -2,10 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Check, Copy, Crown, Link2, Palette, Sparkles } from 'lucide-react';
+import { Check, Copy, Crown, Link2, Palette, Sparkles, Ticket } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import CardPreview from '@/components/card-preview/CardPreview';
-import { COUNTS, PLANS, midnightAvailable } from '@/lib/pricing';
+import PassPrice from '@/components/pass/PassPrice';
+import { readPassUse } from '@/lib/passClient';
+import { COUNTS, PASS_CARD_LIMIT, PLANS, midnightAvailable } from '@/lib/pricing';
+import { track } from '@/lib/track';
 import { EASE, SPRING, celebrate, haptic } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { LOOK_NAMES, PlanOverlay, pickedVipLook } from './BeforeAfterCard';
@@ -46,6 +49,35 @@ function GroupLink({ cardId, origin }) {
 }
 
 /**
+ * One quiet line for someone who just paid for a single card: a Birthday Pass
+ * covers the next ones. Opens in a new tab so the Premiere setup below is never
+ * lost. Not shown for a card the pass itself paid for, or in test mode.
+ */
+function PassNudge() {
+    useEffect(() => {
+        track('pass_view', { path: '/b/[id]', label: 'activation' });
+    }, []);
+    return (
+        <p className="mx-auto flex max-w-[34ch] items-start gap-2 text-center text-sm leading-snug text-velvet-muted text-pretty">
+            <Ticket size={16} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0 text-gold-300" />
+            <span>
+                Making cards for more people? The{' '}
+                <a
+                    href="/pass"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => track('cta_click', { label: 'pass_activation', path: '/b/[id]' })}
+                    className="relative font-semibold text-velvet-ink underline decoration-velvet-muted/60 underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:decoration-velvet-ink"
+                >
+                    Birthday Pass
+                </a>{' '}
+                covers up to {PASS_CARD_LIMIT} cards for <PassPrice className="font-semibold text-velvet-ink" />.
+            </span>
+        </p>
+    );
+}
+
+/**
  * ActivationCelebration({ card, plan, theme, testMode, receiptEmail, origin, onCustomize, onViewCard, share, children })
  *
  * "Lights up": their free preview cross-fades into the paid card, one 900ms
@@ -55,6 +87,11 @@ function GroupLink({ cardId, origin }) {
  * send), then 'Change look & song'; Premiere and Group → `children`
  * (PremiereSetup) first, Group also gets the contributor link, then `share`.
  * 'View card' is a quiet text button at the end, so sending stays the lead.
+ *
+ * A card a Birthday Pass switched on (lib/passClient readPassUse: set by the
+ * redeem a moment ago) says so and drops the receipt line (no receipt: no
+ * payment happened here). Other VIP and Premiere buyers get one quiet line
+ * about the pass.
  */
 export default function ActivationCelebration({
     card,
@@ -74,6 +111,8 @@ export default function ActivationCelebration({
     const premiere = plan === 'premiere' || plan === 'group';
     // Today's or a past birthday has no midnight left: never call it a midnight surprise.
     const midnight = midnightAvailable(card.birthdayDate);
+    // Cards left on the pass that just paid for this card, or null (a paid upgrade). Only Premiere is ever a pass.
+    const [passLeft] = useState(() => (plan === 'premiere' ? readPassUse(card.id) : null));
 
     useEffect(() => {
         haptic('success');
@@ -175,6 +214,8 @@ export default function ActivationCelebration({
                 </p>
                 {testMode ? (
                     <p className="text-sm text-velvet-muted">Test mode: no money moved.</p>
+                ) : passLeft !== null ? (
+                    <p className="text-sm text-velvet-muted">Covered by your Birthday Pass. {passLeft} of {PASS_CARD_LIMIT} cards left.</p>
                 ) : receiptEmail ? (
                     <p className="text-sm text-velvet-muted">Your receipt is on its way to {receiptEmail}.</p>
                 ) : null}
@@ -203,6 +244,7 @@ export default function ActivationCelebration({
                 {plan === 'group' ? <GroupLink cardId={card.id} origin={origin} /> : null}
                 {premiere ? children : null}
                 {plan !== 'vip' && share ? <div className="pt-4">{share}</div> : null}
+                {!testMode && passLeft === null && (plan === 'vip' || plan === 'premiere') ? <PassNudge /> : null}
                 <button
                     type="button"
                     onClick={onViewCard}

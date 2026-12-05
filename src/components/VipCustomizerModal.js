@@ -9,22 +9,20 @@ import CardPreview from '@/components/card-preview/CardPreview';
 import { FREE_TRACKS, VIP_TRACKS, PRO_TRACKS, playAudioPreview, stopAllAudioPreviews } from '@/lib/music';
 import { COUNTS } from '@/lib/pricing';
 import { getPlan } from '@/lib/entitlements';
+import { CARD_LOOKS, LOOK_GROUPS, lookName as nameOfLook } from '@/lib/cardLooks';
 import { haptic } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
-// VIP looks first (the reason they paid), then the two free looks.
+// VIP looks first (the reason they paid), grouped as in the picker: the
+// signature looks in a hand-picked order, then Festival and Kids, and the two
+// free looks last. Names and groups come from src/lib/cardLooks.js.
+const SIGNATURE_ORDER = ['royal', 'midnight', 'aurora', 'sunset', 'neon', 'princess', 'holo', 'retro'];
 const LOOKS = [
-    { id: 'royal', name: 'Royal Gold', vip: true },
-    { id: 'midnight', name: 'Cosmic Galaxy', vip: true },
-    { id: 'aurora', name: 'Arctic Aurora', vip: true },
-    { id: 'sunset', name: 'Sunset Luxe', vip: true },
-    { id: 'neon', name: 'Cyber Neon', vip: true },
-    { id: 'princess', name: 'Fairy Princess', vip: true },
-    { id: 'holo', name: 'Holographic Dream', vip: true },
-    { id: 'retro', name: 'Retro Arcade', vip: true },
-    { id: 'fun', name: 'Fun & Colorful', vip: false },
-    { id: 'elegant', name: 'Classic Ivory', vip: false },
-];
+    ...SIGNATURE_ORDER.map((id) => CARD_LOOKS.find((l) => l.id === id)),
+    ...CARD_LOOKS.filter((l) => l.group === 'festival' || l.group === 'kids'),
+    ...CARD_LOOKS.filter((l) => !l.vip),
+].map(({ id, name, group, vip }) => ({ id, name, group, vip }));
+const GROUP_LABEL = Object.fromEntries(LOOK_GROUPS.map((g) => [g.id, g.label]));
 
 const TRACKS = [
     ...VIP_TRACKS,
@@ -86,7 +84,7 @@ function CustomizerBody({ page, photos, theme, setTheme, music, setMusic, previe
         return () => cancelAnimationFrame(rafRef.current);
     }, []);
 
-    const lookName = LOOKS.find((l) => l.id === theme)?.name || 'Royal Gold';
+    const currentName = LOOKS.some((l) => l.id === theme) ? nameOfLook(theme) : 'Royal Gold';
 
     return (
         <div className="flex flex-col gap-6 pb-2">
@@ -108,7 +106,7 @@ function CustomizerBody({ page, photos, theme, setTheme, music, setMusic, previe
                         Customize VIP Look &amp; Sound
                     </h2>
                     <p className="mt-1.5 text-sm leading-snug text-velvet-muted text-pretty" aria-live="polite">
-                        {lookName} on {page.recipientName ? `${page.recipientName}'s` : 'their'} card. Same link, it updates instantly.
+                        {currentName} on {page.recipientName ? `${page.recipientName}'s` : 'their'} card. Same link, it updates instantly.
                     </p>
                 </div>
             </header>
@@ -128,8 +126,9 @@ function CustomizerBody({ page, photos, theme, setTheme, music, setMusic, previe
                     role="group"
                     aria-label="Looks"
                 >
-                    {LOOKS.map((look) => {
+                    {LOOKS.map((look, index) => {
                         const on = theme === look.id;
+                        const startsGroup = index === 0 || LOOKS[index - 1].group !== look.group;
                         return (
                             <button
                                 key={look.id}
@@ -142,6 +141,10 @@ function CustomizerBody({ page, photos, theme, setTheme, music, setMusic, previe
                                 }}
                                 className="press snap-item flex w-[132px] flex-col items-center gap-2 rounded-[18px] text-center"
                             >
+                                {/* Group label on the first tile of a group; the others keep an empty line so names share a baseline. */}
+                                <span aria-hidden="true" className="block h-4 w-full truncate px-1 text-left text-xs font-semibold uppercase leading-4 tracking-[0.12em] text-velvet-muted">
+                                    {startsGroup ? GROUP_LABEL[look.group] : null}
+                                </span>
                                 <span className={cn('relative block rounded-[16px] p-[3px] transition-colors duration-160 ease-std', on ? 'bg-gold-400' : 'bg-transparent')}>
                                     <CardPreview theme={look.id} variant="paid" size="tile" name={page.recipientName} className="!w-[126px]" />
                                     {on ? (

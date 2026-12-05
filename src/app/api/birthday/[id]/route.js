@@ -8,6 +8,7 @@ import { cleanPhotoUrls } from '@/lib/photoUrls';
 import { isValidEmail, sanitizeText } from '@/lib/utils';
 import { VALID_THEMES, buildClientPage, getPlan } from '@/lib/entitlements';
 import { cleanRevealAt, cleanSecretGift, cleanVoiceUrl } from '@/lib/grants';
+import { photoTakedownAt } from '@/lib/cardDates';
 
 const VALID_TRACKS = ['classic', 'rock', 'off', 'musicbox', 'strings', 'party', 'piano', 'retro', 'acoustic', 'reggae', 'techno', 'beats', 'waltz', 'lullaby', 'fanfare', 'chamber', 'marching'];
 
@@ -292,6 +293,10 @@ export async function GET(request, { params }) {
                 candleBlownAt: page.candleBlownAt ? page.candleBlownAt.toISOString() : null,
                 viewCount: page.viewCount,
                 loves: page.loves,
+                // When the cleanup cron will really take this free card's
+                // photos down (null: never, or no photos). Drives the dock's
+                // "Photos come down on …" nudge.
+                photoExpiresAt: page.photos.length > 0 ? (photoTakedownAt(page)?.toISOString() || null) : null,
                 voiceUrl: page.voiceUrl || null,
                 revealAt: page.revealAt ? page.revealAt.toISOString() : null,
                 secretGift: page.secretGift || null,

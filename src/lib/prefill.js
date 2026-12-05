@@ -16,7 +16,8 @@ export const PLAN_INTENT_KEY = 'bgen-intent-plan'; // sessionStorage 'vip' | 'pr
 export const CREATE_STARTED_KEY = 'bgen-create-started'; // sessionStorage '1'
 
 const INTENT_PLANS = ['vip', 'premiere', 'group'];
-const SOURCES = ['hero', 'tryon', 'pricing', 'showcase', 'remix', 'hub', 'sticky'];
+// 'reply': the recipient's "Make {sender} a surprise back" (ReplyCard).
+const SOURCES = ['hero', 'tryon', 'pricing', 'showcase', 'remix', 'hub', 'sticky', 'reply'];
 const TEXT_FIELDS = { recipientName: 80, senderName: 80, relationship: 40, theme: 32 };
 
 function storage() {
@@ -67,6 +68,7 @@ export function readPrefill() {
  * Merge `partial` into the stored prefill, store it, dispatch PREFILL_EVENT
  * with the merged object and, when partial.plan is set, record the plan intent.
  * partial: { recipientName?, senderName?, relationship?, theme?, plan?, source? }
+ * (senderName is applied by CreateForm only for source 'remix' | 'reply')
  * A null value clears that key. Returns the merged object.
  */
 export function writePrefill(partial) {

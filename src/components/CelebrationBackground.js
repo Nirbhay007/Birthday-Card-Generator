@@ -14,6 +14,14 @@ const THEME_BALLOONS = {
     elegant: ['🎈', '✨', '🎈', '⭐'],
     holo: ['🎈', '💎', '✨', '🔮'],
     aurora: ['🎈', '✨', '🍀', '💫'],
+    // Growth looks. Only emoji that have shipped since Android 7 / iOS 10
+    // (no diya or lotus: older phones draw an empty box), and nothing scary.
+    newyear: ['🎆', '✨', '🎇', '🎉', '⭐', '🎈'],
+    christmas: ['🎄', '❄️', '⭐', '🎁', '🔔', '🎈'],
+    diwali: ['🎆', '✨', '🧡', '🎇', '🌟', '🎈'],
+    dino: ['🦖', '🎈', '🦕', '🥚', '🌴', '🎉'],
+    space: ['🚀', '⭐', '🌙', '🛸', '🌟', '🎈'],
+    superhero: ['💥', '⭐', '⚡', '🎈', '🌟', '💫'],
 };
 
 /**

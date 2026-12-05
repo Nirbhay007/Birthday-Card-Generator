@@ -42,6 +42,14 @@ const VARIANTS = {
             { color: [5, 150, 105], alpha: 0.09, width: 40, speed: 0.13, y: 0.66, amp: 30 },
         ],
     },
+    // Growth looks (themes.css section 3). Festival: fireworks, snow, diyas.
+    // Kids: bubbles and comic pops. All gentle: nothing here is dark or scary.
+    newyear: { dust: ['#E8C766', '#FFF1C2', '#FFFFFF'], fireworks: ['#E8C766', '#FFF1C2', '#E9A9A0', '#8FD3F4', '#FFFFFF'] },
+    christmas: { snow: true, bokeh: ['#FFD98E', '#FF6B6B', '#86EFAC'] },
+    diwali: { embers: ['#FFB020', '#FFCB5C', '#F97316', '#FFF4DE'], diyas: true },
+    dino: { bubbles: ['#84CC16', '#F97316', '#FACC15', '#38BDF8'] },
+    space: { stars: true, shooting: true, sparkles: ['#FB923C', '#FFFFFF', '#FDE68A'] },
+    superhero: { pops: ['#FACC15', '#F87171', '#FFFFFF'] },
     gold: { dust: GOLD_ON_LIGHT },
 };
 
@@ -70,16 +78,20 @@ function sprite(color, size, soft = 0.55) {
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
+// Sprites are tiny and few (one per colour/size), so one cache serves every
+// variant and the fireworks drawn outside build().
+const spriteCache = new Map();
+function getSprite(color, size, soft) {
+    const key = `${color}|${size}|${soft}`;
+    if (!spriteCache.has(key)) spriteCache.set(key, sprite(color, size, soft));
+    return spriteCache.get(key);
+}
+
 function build(variant, w, h) {
     const area = w * h;
     const scale = Math.max(0.55, Math.min(1.4, area / (1280 * 800)));
     const parts = [];
-    const sprites = {};
-    const spriteFor = (color, size, soft) => {
-        const key = `${color}|${size}|${soft}`;
-        if (!sprites[key]) sprites[key] = sprite(color, size, soft);
-        return sprites[key];
-    };
+    const spriteFor = getSprite;
 
     if (variant.dust) {
         const n = Math.round(46 * scale);
@@ -113,6 +125,22 @@ function build(variant, w, h) {
             parts.push({ kind: 'dot', x: rnd(0, w), y: rnd(0, h), vx: rnd(-5, 5), vy: rnd(-9, -3), r: size / 2, img: spriteFor(pick(variant.bokeh), 128, 0.9), a: rnd(0.1, 0.26), tw: rnd(0.2, 0.5), ph: rnd(0, 6.28) });
         }
     }
+    if (variant.snow) {
+        const n = Math.round(54 * scale);
+        for (let i = 0; i < n; i += 1) parts.push({ kind: 'dot', x: rnd(0, w), y: rnd(0, h), vx: rnd(-5, 5), vy: rnd(18, 46), sway: rnd(8, 22), r: rnd(1, 3.1), img: spriteFor('#FFFFFF', 16, 0.6), a: rnd(0.35, 0.85), ph: rnd(0, 6.28) });
+    }
+    if (variant.embers) {
+        const n = Math.round(34 * scale);
+        for (let i = 0; i < n; i += 1) parts.push({ kind: 'dot', x: rnd(0, w), y: rnd(0, h), vx: rnd(-5, 5), vy: rnd(-34, -12), sway: rnd(6, 14), r: rnd(1.2, 3), img: spriteFor(pick(variant.embers), 32, 0.5), a: rnd(0.4, 1), tw: rnd(2.5, 6), ph: rnd(0, 6.28) });
+    }
+    if (variant.bubbles) {
+        const n = Math.round(15 * scale);
+        for (let i = 0; i < n; i += 1) parts.push({ kind: 'bubble', x: rnd(0, w), y: rnd(0, h), vx: rnd(-3, 3), vy: rnd(-24, -10), sway: rnd(6, 14), r: rnd(8, 22), color: pick(variant.bubbles), a: rnd(0.35, 0.6), ph: rnd(0, 6.28) });
+    }
+    if (variant.pops) {
+        const n = Math.max(4, Math.round(8 * scale));
+        for (let i = 0; i < n; i += 1) parts.push({ kind: 'pop', x: rnd(w * 0.05, w * 0.95), y: rnd(h * 0.08, h * 0.9), r: rnd(14, 34), color: pick(variant.pops), rot: rnd(0, 1), life: rnd(0, 1), rate: rnd(0.35, 0.6) });
+    }
     if (variant.pixels) {
         const n = Math.round(34 * scale);
         for (let i = 0; i < n; i += 1) parts.push({ kind: 'pixel', x: rnd(0, w), y: rnd(0, h), vx: 0, vy: rnd(-18, -6), r: Math.round(rnd(2, 5)), color: pick(variant.pixels), a: rnd(0.4, 0.9), tw: rnd(1, 3), ph: rnd(0, 6.28) });
@@ -130,12 +158,30 @@ function drawSparkle(ctx, x, y, r) {
     ctx.fill();
 }
 
+// A comic "POW" burst: `spikes` points alternating between r and 0.55 r.
+function drawBurst(ctx, x, y, r, rot, spikes = 12) {
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i += 1) {
+        const a = rot + (i / (spikes * 2)) * Math.PI * 2;
+        const rad = i % 2 ? r * 0.55 : r;
+        const px = x + Math.cos(a) * rad;
+        const py = y + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+}
+
 /**
  * Ambience({ theme })
  * Mounted for paid cards only. Variants by theme: royal gold dust with an
  * amethyst ribbon, neon spark streaks over scanlines, a two-layer midnight
  * starfield with shooting stars, princess sparkles and petals, sunset bokeh,
  * retro pixel motes, holo/aurora ribbons, and soft gold dust otherwise.
+ * Growth looks: New Year fireworks bursts over champagne dust, Christmas
+ * snowfall with warm bokeh, Diwali rising embers over a row of flickering
+ * diyas, Dino bubbles, Space stars with orange sparkles and shooting stars,
+ * Superhero comic bursts that pop in and out.
  */
 export default function Ambience({ theme = 'royal' }) {
     const canvasRef = useRef(null);
@@ -161,6 +207,8 @@ export default function Ambience({ theme = 'royal' }) {
         let running = false;
         let nextShot = rnd(7, 11);
         let shot = null;
+        let bursts = [];
+        let nextBurst = rnd(0.5, 1.2);
 
         const size = () => {
             const nw = window.innerWidth;
@@ -200,6 +248,95 @@ export default function Ambience({ theme = 'royal' }) {
             }
         };
 
+        // Fireworks: a radial burst whose points slow with drag, fall with a
+        // little gravity and fade. Two at most, one every 1.6 to 3 s.
+        const spawnBurst = (age = 0) => {
+            const n = 24 + Math.floor(rnd(0, 10));
+            const a = pick(variant.fireworks);
+            const b = pick(variant.fireworks);
+            const speed = rnd(90, 150);
+            const ps = [];
+            for (let i = 0; i < n; i += 1) {
+                const ang = (i / n) * Math.PI * 2 + rnd(-0.08, 0.08);
+                const v = speed * rnd(0.55, 1);
+                ps.push({ vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, c: i % 3 === 0 ? b : a });
+            }
+            bursts.push({ x: rnd(w * 0.15, w * 0.85), y: rnd(h * 0.1, h * 0.45), age, dur: rnd(1.5, 2), ps });
+        };
+        const drawBursts = (dt) => {
+            if (dt > 0) {
+                nextBurst -= dt;
+                if (nextBurst <= 0 && bursts.length < 2) {
+                    spawnBurst();
+                    nextBurst = rnd(1.6, 3);
+                }
+            }
+            const DRAG = 2.2;
+            for (const bst of bursts) {
+                bst.age += dt;
+                const k = bst.age / bst.dur;
+                if (k >= 1) continue;
+                const fade = (1 - k) ** 1.3;
+                if (bst.age < 0.14) {
+                    ctx.globalAlpha = 0.3 * (1 - bst.age / 0.14);
+                    ctx.drawImage(getSprite('#FFFFFF', 64, 0.6), bst.x - 70, bst.y - 70, 140, 140);
+                }
+                for (const q of bst.ps) {
+                    for (let tail = 0; tail < 2; tail += 1) {
+                        const tt = Math.max(0, bst.age - tail * 0.07);
+                        const travel = (1 - Math.exp(-DRAG * tt)) / DRAG;
+                        const px = bst.x + q.vx * travel;
+                        const py = bst.y + q.vy * travel + 0.5 * 55 * tt * tt;
+                        const d = (tail ? 6 : 11) * (1 - 0.35 * k);
+                        ctx.globalAlpha = fade * (tail ? 0.45 : 1);
+                        ctx.drawImage(getSprite(q.c, 32, 0.5), px - d / 2, py - d / 2, d, d);
+                    }
+                }
+            }
+            ctx.globalAlpha = 1;
+            bursts = bursts.filter((bst) => bst.age < bst.dur);
+        };
+
+        // Diyas: a row of small clay lamps along the bottom edge, flames
+        // flickering out of phase. Drawn only when the screen is tall enough
+        // not to crowd the card.
+        const drawDiyas = (t) => {
+            if (h < 380) return;
+            const count = Math.max(3, Math.floor(w / 112));
+            const gap = w / count;
+            const y = h - 22;
+            const glow = getSprite('#FFB020', 64, 0.9);
+            for (let i = 0; i < count; i += 1) {
+                const x = gap * (i + 0.5);
+                const flick = 0.86 + 0.14 * Math.sin(t * 7.3 + i * 1.7) + 0.05 * Math.sin(t * 13.1 + i);
+                ctx.globalAlpha = 0.5 * flick;
+                ctx.drawImage(glow, x - 46, y - 70, 92, 92);
+                ctx.globalAlpha = 0.85;
+                ctx.fillStyle = '#7C2D12';
+                ctx.beginPath();
+                ctx.ellipse(x, y, 14, 6.5, 0, 0, Math.PI);
+                ctx.fill();
+                ctx.fillStyle = '#B45309';
+                ctx.beginPath();
+                ctx.ellipse(x, y, 14, 2.6, 0, 0, Math.PI * 2);
+                ctx.fill();
+                const fh = 13 * flick;
+                ctx.fillStyle = '#FFB020';
+                ctx.beginPath();
+                ctx.moveTo(x, y - 3 - fh);
+                ctx.quadraticCurveTo(x + 5.5, y - 3, x, y);
+                ctx.quadraticCurveTo(x - 5.5, y - 3, x, y - 3 - fh);
+                ctx.fill();
+                ctx.fillStyle = '#FFF4DE';
+                ctx.beginPath();
+                ctx.moveTo(x, y - 2 - fh * 0.55);
+                ctx.quadraticCurveTo(x + 2.4, y - 2, x, y);
+                ctx.quadraticCurveTo(x - 2.4, y - 2, x, y - 2 - fh * 0.55);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+        };
+
         const step = (dt, t) => {
             ctx.clearRect(0, 0, w, h);
             drawRibbons(t);
@@ -224,8 +361,33 @@ export default function Ambience({ theme = 'royal' }) {
                     ctx.stroke();
                     continue;
                 }
+                if (p.kind === 'pop') {
+                    p.life += dt * p.rate;
+                    if (p.life > 1) {
+                        p.life = 0;
+                        p.x = rnd(w * 0.05, w * 0.95);
+                        p.y = rnd(h * 0.08, h * 0.9);
+                        p.r = rnd(14, 34);
+                        p.color = pick(variant.pops);
+                        p.rot = rnd(0, 1);
+                    }
+                    const k = p.life;
+                    // Pops in with a small overshoot, holds, then fades.
+                    const grow = k < 0.22 ? (k / 0.22) * 1.12 : Math.max(1, 1.12 - (k - 0.22) * 0.5);
+                    const alpha = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4;
+                    ctx.globalAlpha = 0.2 * alpha;
+                    ctx.fillStyle = p.color;
+                    drawBurst(ctx, p.x, p.y, p.r * grow, p.rot);
+                    ctx.fill();
+                    ctx.globalAlpha = 0.35 * alpha;
+                    ctx.strokeStyle = p.color;
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                    continue;
+                }
                 p.x += p.vx * dt;
                 p.y += p.vy * dt;
+                if (p.sway) p.x += Math.sin(t * 0.8 + p.ph) * p.sway * dt;
                 if (p.y < -20) { p.y = h + 20; p.x = rnd(0, w); }
                 if (p.y > h + 24) { p.y = -20; p.x = rnd(0, w); }
                 if (p.x < -24) p.x = w + 20;
@@ -235,6 +397,17 @@ export default function Ambience({ theme = 'royal' }) {
                 if (p.kind === 'dot') {
                     const d = p.r * 2 * (p.img.width > 64 ? 1 : 3.2);
                     ctx.drawImage(p.img, p.x - d / 2, p.y - d / 2, d, d);
+                } else if (p.kind === 'bubble') {
+                    ctx.strokeStyle = p.color;
+                    ctx.lineWidth = 1.6;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.globalAlpha = p.a * 0.8;
+                    ctx.beginPath();
+                    ctx.arc(p.x - p.r * 0.38, p.y - p.r * 0.38, p.r * 0.18, 0, Math.PI * 2);
+                    ctx.fill();
                 } else if (p.kind === 'pixel') {
                     ctx.fillStyle = p.color;
                     ctx.globalAlpha = p.a * (Math.sin(t * p.tw + p.ph) > -0.2 ? 1 : 0.15);
@@ -256,6 +429,8 @@ export default function Ambience({ theme = 'royal' }) {
                 }
             }
             ctx.globalAlpha = 1;
+            if (variant.fireworks) drawBursts(dt);
+            if (variant.diyas) drawDiyas(t);
 
             if (variant.shooting) {
                 if (!shot && t > nextShot) {
@@ -305,7 +480,9 @@ export default function Ambience({ theme = 'royal' }) {
         };
 
         size();
-        // Reduced motion: one still frame, mid-twinkle.
+        // Reduced motion: one still frame, mid-twinkle (fireworks: one burst
+        // caught mid-air).
+        if (reduced && variant.fireworks) spawnBurst(0.6);
         step(0, 2.4);
         start();
 

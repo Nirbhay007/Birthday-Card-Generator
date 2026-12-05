@@ -1,4 +1,4 @@
-import { Check, Heart, Users } from 'lucide-react';
+import { Check, Heart, Ticket, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PLANS } from '@/lib/pricing';
 
@@ -38,11 +38,12 @@ const TONES = {
     },
 };
 
-/** The plan glyph: Free = 1 flame, VIP = 3, Premiere = 5; Group = Users; Universe = Heart. */
+/** The plan glyph: Free = 1 flame, VIP = 3, Premiere = 5; Group = Users; Universe = Heart; Birthday Pass = Ticket. */
 export function PlanGlyph({ plan, className }) {
     const p = PLANS[plan] || PLANS.free;
     if (p.icon === 'users') return <Users size={20} strokeWidth={1.75} aria-hidden="true" className={className} />;
     if (p.icon === 'heart') return <Heart size={20} strokeWidth={1.75} aria-hidden="true" className={className} />;
+    if (p.icon === 'ticket') return <Ticket size={20} strokeWidth={1.75} aria-hidden="true" className={className} />;
     return (
         <span className={cn('inline-flex items-end gap-[3px]', className)} aria-hidden="true">
             {Array.from({ length: Math.max(1, p.flames) }, (_, i) => (
@@ -55,7 +56,7 @@ export function PlanGlyph({ plan, className }) {
 }
 
 /**
- * PlanCard({ plan: 'free'|'vip'|'premiere'|'group'|'universe', tone = 'velvet'|'paper'|'sheet',
+ * PlanCard({ plan: 'free'|'vip'|'premiere'|'group'|'universe'|'pass', tone = 'velvet'|'paper'|'sheet',
  *            emphasis = false, badge, priceSlot, cta, preview, compact = false,
  *            headingLevel = 3, footnote, className, outcomes, tagline })
  *

@@ -54,6 +54,12 @@ model BirthdayPage {
   secretGift       String? // Premiere: ≤140 chars, revealed by scratch card
   firstViewedAt    DateTime? // first counted non-owner view
   candleBlownAt    DateTime? // first non-owner candle blow
+  // Growth round. Set when the "they opened it" email went to the creator
+  // (claimed atomically, so it is sent at most once per card).
+  openAlertSentAt  DateTime?
+  // Year of the birthday for which the day-before nudge went out (like
+  // reminderSentFor): one nudge per birthday, never per cron run.
+  nudgeSentFor     Int?
   photos           Photo[]
   delivery         CardDelivery?
   groupWishes      GroupWish[]
@@ -205,4 +211,17 @@ model ShareEvent {
 
   @@index([createdAt])
   @@index([pageId, channel, sessionId, createdAt])
+}
+
+// Birthday Pass: one paid PremiumOrder (tier 'pass') can raise up to 25
+// cards to Premiere for a year. One row per card redeemed with that pass.
+// The unique pair makes a double-tap or retry redeem a card only once.
+model PassRedemption {
+  id        String   @id @default(cuid())
+  orderId   String // PremiumOrder.orderId of the paid pass
+  pageId    String // BirthdayPage.id raised to Premiere
+  createdAt DateTime @default(now())
+
+  @@unique([orderId, pageId])
+  @@index([orderId])
 }

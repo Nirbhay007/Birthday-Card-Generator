@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma';
 import { mergeBuyerContacts, sendReceiptForOrder } from '@/lib/email';
 import { afterResponse, queueAlert } from '@/lib/alerts';
 import { grantsFor, isTierId, tierFromNotesProduct } from '@/lib/pricing';
-import { applyOrderGrant, checkDuplicateUniversePayment, recordPaidEvent } from '@/lib/grants';
+import { applyOrderGrant, checkDuplicatePassPayment, checkDuplicateUniversePayment, mintUnlockToken, recordPaidEvent } from '@/lib/grants';
 import { safeEqual } from '@/lib/premiumTokens';
 import { resolveWebhookSecret, testKeysOnProductionSite } from '@/lib/razorpayKeys';
 import { boundToFromSnapshot, cleanPageId, inferFromPlan, normalizeBoundTo } from '@/lib/razorpayOrders';
@@ -27,6 +27,12 @@ import { boundToFromSnapshot, cleanPageId, inferFromPlan, normalizeBoundTo } fro
  * the browser may be gone (UPI app switch), and this is the only path left.
  * Every handler is idempotent (conditional writes, grantedAt), so retries are
  * safe.
+ *
+ * Birthday Pass ('pass') orders take the same path: the row is marked paid and
+ * gets its `pass_<48 hex>` key (mintUnlockToken('pass')); no card is touched
+ * (any notes.pageId is ignored) and the receipt email carries the pass link.
+ * A full refund of the paying payment marks it 'refunded': the key stops
+ * redeeming at once, cards it already raised keep Premiere.
  *
  * payment.captured: marks the order paid (the row's amount is Razorpay's
  * payment.amount when the row has to be created), then applyOrderGrant() on
@@ -60,10 +66,6 @@ function oneLine(value, max) {
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, max);
-}
-
-function mintUnlockToken() {
-    return `unlock_${crypto.randomBytes(24).toString('hex')}`;
 }
 
 async function onCaptured(payment) {
@@ -123,7 +125,8 @@ async function onCaptured(payment) {
 
     const notePageId = cleanPageId(payment?.notes?.pageId);
     const effectiveTier = isTierId(existing?.tier) ? existing.tier : noteTier || 'universe';
-    const targetPageId = cleanPageId(existing?.pageId) || notePageId || null;
+    // A Birthday Pass is the buyer's, never bound to a card.
+    const targetPageId = effectiveTier === 'pass' ? null : cleanPageId(existing?.pageId) || notePageId || null;
     // The recipient a universe key is bound to: what the row already has, else
     // the order notes, else the `to` of the snapshot the order was made for.
     const boundTo = effectiveTier === 'universe'
@@ -144,7 +147,7 @@ async function onCaptured(payment) {
                     paymentId,
                     status: 'paid',
                     paidAt: now,
-                    unlockToken: existing.unlockToken || mintUnlockToken(),
+                    unlockToken: existing.unlockToken || mintUnlockToken(effectiveTier),
                     ...(buyerContact ? { buyerContact } : {}),
                     ...(targetPageId && !existing.pageId ? { pageId: targetPageId } : {}),
                     ...(bindBoundTo ? { boundTo: bindBoundTo } : {}),
@@ -167,7 +170,7 @@ async function onCaptured(payment) {
             }
             await prisma.premiumOrder.updateMany({
                 where: { orderId, status: 'paid', unlockToken: null },
-                data: { unlockToken: mintUnlockToken() },
+                data: { unlockToken: mintUnlockToken(effectiveTier) },
             });
         }
     } else {
@@ -182,7 +185,7 @@ async function onCaptured(payment) {
                     currency: paymentCurrency,
                     status: 'paid',
                     paidAt: now,
-                    unlockToken: mintUnlockToken(),
+                    unlockToken: mintUnlockToken(effectiveTier),
                     tier: effectiveTier,
                     ...(boundTo ? { boundTo } : {}),
                     ...(targetPageId ? { pageId: targetPageId } : {}),
@@ -205,6 +208,7 @@ async function onCaptured(payment) {
             pageId: targetPageId,
         });
         if (effectiveTier === 'universe') afterResponse(() => checkDuplicateUniversePayment(orderId));
+        if (effectiveTier === 'pass') afterResponse(() => checkDuplicatePassPayment(orderId));
     }
 
     // Receipt after the HTTP response; idempotent with /verify.
@@ -314,6 +318,11 @@ async function onRefunded(payload) {
     let what;
     if (tier === 'universe') {
         what = 'The Love Letter magic link no longer opens.';
+    } else if (tier === 'pass') {
+        // Redemption only accepts 'paid' passes, so the key stops working now.
+        // Cards it already raised keep Premiere (a plan is never lowered
+        // automatically): lower them by hand if the refund should undo that.
+        what = 'The Birthday Pass key no longer redeems. Cards it already raised to Premiere keep that plan (lower them by hand if the refund should undo it).';
     } else {
         // Name the plan it was an upgrade FROM: a VIP→Premiere refund goes back
         // to VIP, not to free.

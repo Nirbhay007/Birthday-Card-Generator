@@ -11,7 +11,10 @@ import { cn } from '@/lib/utils';
 import { track } from '@/lib/track';
 import { DUR, EASE } from '@/lib/motion';
 import { scrollToCreate, writePrefill } from '@/lib/prefill';
+import { LOOK_GROUPS } from '@/lib/cardLooks';
 import { LookBadge } from './ThemesRail';
+
+const GROUP_LABEL = Object.fromEntries(LOOK_GROUPS.map((g) => [g.id, g.label]));
 
 /**
  * ThemeTryOnSheet({ open, index, looks, name, typedName, onIndex, onClose })
@@ -123,7 +126,7 @@ export default function ThemeTryOnSheet({ open, index = 0, looks, name, typedNam
                     <LookBadge free={look.free} />
                 </div>
                 <p className="mt-1 text-sm text-subtle tabular-nums">
-                    Look {index + 1} of {count}
+                    {GROUP_LABEL[look.group] ? `${GROUP_LABEL[look.group]} · ` : ''}Look {index + 1} of {count}
                 </p>
 
                 <div className="relative mt-3 flex min-h-0 flex-1 items-center justify-center">

@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { getClientIp } from '@/lib/clientIp';
 import { ipBucket, rateLimit } from '@/lib/rateLimit';
 import prisma from '@/lib/prisma';
+import { queueOpenAlert } from '@/lib/openAlert';
 
 /**
  * Viral-loop counters: views, loves, shares — with anti-spam layers:
@@ -17,7 +18,9 @@ import prisma from '@/lib/prisma';
  *
  * Open receipt (Premiere, owner-only via GET /api/birthday/[id]):
  *   - the first counted view (not a duplicate, not a preview) stamps
- *     firstViewedAt once;
+ *     firstViewedAt once, and (free, every plan) queues the "they opened it"
+ *     email to the creator when one is on file (src/lib/openAlert.js: claimed
+ *     once per card, sent after this response);
  *   - type 'candle' stamps candleBlownAt once, deduped per browser with the
  *     cookie bgen-c-<id> → { success, duplicate }.
  */
@@ -76,6 +79,7 @@ export async function GET(request, { params }) {
         if (!id || typeof id !== 'string' || id.length > 64) {
             return NextResponse.json({ success: false }, { status: 400 });
         }
+        if (id.startsWith('demo-')) return NextResponse.json({ success: true, viewCount: 0, loves: 0, shares: 0 });
         const page = await prisma.birthdayPage.findUnique({ where: { id }, select: COUNTS });
         if (!page) return NextResponse.json({ success: false }, { status: 404 });
         return NextResponse.json({ success: true, ...page });
@@ -91,6 +95,9 @@ export async function POST(request, { params }) {
         if (!id || typeof id !== 'string' || id.length > 64) {
             return NextResponse.json({ success: false }, { status: 400 });
         }
+        // Demo cards (/demo/*, ids "demo-…") have no row: nothing to count, and
+        // no error noise in the logs. Real ids are cuids and never start so.
+        if (id.startsWith('demo-')) return NextResponse.json({ success: true, demo: true });
         const body = await request.json().catch(() => ({}));
         const { type } = body;
 
@@ -211,12 +218,18 @@ export async function POST(request, { params }) {
         // and never before a midnight reveal (see the candle note above).
         if (type === 'view') {
             const now = new Date();
-            await prisma.birthdayPage
+            const stamped = await prisma.birthdayPage
                 .updateMany({
                     where: { id, firstViewedAt: null, OR: [{ revealAt: null }, { revealAt: { lte: now } }] },
                     data: { firstViewedAt: now },
                 })
-                .catch((err) => console.error('firstViewedAt stamp failed:', err?.message || err));
+                .catch((err) => {
+                    console.error('firstViewedAt stamp failed:', err?.message || err);
+                    return null;
+                });
+            // Only the request that actually stamped the first view alerts the
+            // creator; the alert itself re-checks email, opt-out and claim.
+            if (stamped?.count === 1) queueOpenAlert(id, now);
         }
 
         const res = NextResponse.json({ success: true, ...page });

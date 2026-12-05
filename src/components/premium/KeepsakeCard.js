@@ -50,6 +50,12 @@ const THEME_COLORS = {
     rose: { a: '#3b0a22', b: '#12040e', gold: '#fda4af', soft: '#fecdd3', ink: '#fdf2f4' },
     cyan: { a: '#063651', b: '#02141f', gold: '#5eead4', soft: '#99f6e4', ink: '#ecfdf9' },
     sunset: { a: '#3a1503', b: '#170903', gold: '#fbbf24', soft: '#fde68a', ink: '#fff7ed' },
+    // Growth looks (src/lib/cardLooks.js maps each look to one of these).
+    pine: { a: '#0f3a24', b: '#04170d', gold: '#f26067', soft: '#ffd98e', ink: '#fff7ec' },
+    ember: { a: '#4a0f1d', b: '#1c0409', gold: '#ffb020', soft: '#ffd98a', ink: '#fff4de' },
+    cosmos: { a: '#1b1e5c', b: '#050a1f', gold: '#fb923c', soft: '#fdba74', ink: '#f4f6ff' },
+    comic: { a: '#1e3a8a', b: '#0b1a4a', gold: '#facc15', soft: '#fde047', ink: '#ffffff' },
+    lime: { a: '#1f4d0e', b: '#0a2204', gold: '#a3e635', soft: '#d9f99d', ink: '#f7fee7' },
 };
 
 function loadImage(value) {
@@ -117,7 +123,7 @@ function wrapLines(ctx, text, maxWidth, maxLines = 6, ellipsis = false) {
  * @param {string}  [opts.occasionLabel]
  * @param {string}  [opts.dateLabel]
  * @param {boolean} opts.unlocked   false ⇒ soft watermark + lock chip
- * @param {string}  [opts.theme]    gold | aurora | rose | cyan | sunset
+ * @param {string}  [opts.theme]    gold | aurora | rose | cyan | sunset | pine | ember | cosmos | comic | lime
  * @returns {Promise<HTMLCanvasElement>}
  */
 export async function renderKeepsake({ to, from, photoUrl, dedication, occasionLabel, dateLabel, unlocked, theme = 'gold' }) {

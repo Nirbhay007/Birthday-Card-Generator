@@ -53,6 +53,8 @@ const PRICE_TABLE = {
     card_vip: { IN: VIP_CARD_PRICE_INR, INTL: VIP_CARD_PRICE_INTL },
     card_premiere: { IN: PREMIERE_CARD_PRICE_INR, INTL: PREMIERE_CARD_PRICE_INTL },
     group_card: { IN: GROUP_CARD_PRICE_INR, INTL: GROUP_CARD_PRICE_INTL },
+    // Birthday Pass: <Price tier="pass" /> and usePrice().price('pass') read this row.
+    pass: { IN: priceObject('pass', 'IN'), INTL: priceObject('pass', 'INTL') },
 };
 
 export function readRegionOverride() {

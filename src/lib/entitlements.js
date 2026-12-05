@@ -12,7 +12,11 @@
 import { PLAN_RANK } from './planRank';
 
 export const FREE_THEMES = ['fun', 'elegant'];
-export const PICKER_THEMES = ['fun', 'elegant', 'royal', 'neon', 'midnight', 'princess', 'retro', 'sunset', 'holo', 'aurora'];
+export const PICKER_THEMES = [
+    'fun', 'elegant', 'royal', 'neon', 'midnight', 'princess', 'retro', 'sunset', 'holo', 'aurora',
+    // Growth round: festival and kids looks (VIP). Catalogue: src/lib/cardLooks.js.
+    'newyear', 'christmas', 'diwali', 'dino', 'space', 'superhero',
+];
 export const VALID_THEMES = [...PICKER_THEMES, 'unicorn', 'minimal']; // legacy ids stay valid
 export const FREE_TRACKS = ['classic', 'off'];
 export const FREE_PHOTO_LIMIT = 3;
@@ -31,7 +35,8 @@ export function getPlan(page) {
 
 /**
  * Everything a card may do, derived from its plan.
- * vip+      : paid, allThemes, allTracks, allPhotos, keepsake, noPromo, customize, photosForever
+ * vip+      : paid, allThemes, allTracks, allPhotos, keepsake, noPromo, customize, photosForever,
+ *             soundscape (celebration sound effects), handwriting (inked letter)
  * premiere+ : midnightReveal, voiceNote, film, secretGift, openReceipt
  * scheduledDelivery: premiere+ OR legacy VIP rows (plan == null && (isVip || isVipPro))
  * groupWall : plan === 'group'
@@ -54,6 +59,8 @@ export function getEntitlements(page) {
         noPromo: paid,
         customize: paid,
         photosForever: paid,
+        soundscape: paid,
+        handwriting: paid,
         midnightReveal: premiere,
         voiceNote: premiere,
         film: premiere,
@@ -159,6 +166,8 @@ export function buildClientPage(page, { reveal = false, now = Date.now() } = {})
             keepsake: ent.keepsake,
             noPromo: ent.noPromo,
             customize: ent.customize,
+            soundscape: ent.soundscape,
+            handwriting: ent.handwriting,
             scheduledDelivery: ent.scheduledDelivery,
             midnightReveal: ent.midnightReveal,
             voiceNote: ent.voiceNote,
@@ -170,4 +179,20 @@ export function buildClientPage(page, { reveal = false, now = Date.now() } = {})
     };
 
     return { clientPage, visiblePhotos, lockedPhotosCount, ent };
+}
+
+/**
+ * The owner's dress rehearsal (GET /api/birthday/[id]/preview): the card as it
+ * would open on `plan`, with every saved input switched on (voice note, secret
+ * gift, reveal time, all photos, the saved VIP look and song) and nothing
+ * sealed. Same allowlist as buildClientPage, plus `rehearsal: true`. A card
+ * already on `plan` or higher keeps its real plan (nothing to rehearse down).
+ * Owner-only: the route checks the edit token before calling this.
+ */
+export function buildPreviewPage(page, plan) {
+    const current = getPlan(page);
+    const target = CARD_PLANS.includes(plan) ? plan : 'vip';
+    const shown = PLAN_RANK[current] >= PLAN_RANK[target] ? current : target;
+    const built = buildClientPage({ ...page, plan: shown }, { reveal: true });
+    return { ...built, clientPage: { ...built.clientPage, rehearsal: true } };
 }

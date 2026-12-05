@@ -45,19 +45,33 @@ export function formatReveal(iso) {
  *   contents have arrived, so nobody opens an empty card.
  * Owners also get a bar to skip it for their own preview. On a group card,
  * visitors can still sign it ('Add your wish') while it is locked.
+ * - rehearse: the owner's dress rehearsal (and demo cards). It never waits for
+ *   the real time: a short 3-2-1 on a whole-second clock, then the same
+ *   crack, with a 'Skip the countdown' button. The saved reveal time is only
+ *   named as text ('On the day: Tue, 2 Dec at 12:00 AM'); pass revealAt null
+ *   to leave it out (demo cards).
  */
-export default function RevealCountdown({ page, revealAt, isOwner = false, ready = true, clockOffset = 0, onDone, onSkip }) {
-    const target = new Date(revealAt).getTime();
+const REHEARSE_SECONDS = 3;
+
+export default function RevealCountdown({ page, revealAt, isOwner = false, ready = true, clockOffset = 0, rehearse = false, onDone, onSkip }) {
+    // Rehearsal ends on a whole-second boundary so the digits (which tick on
+    // the wall clock's seconds) count 3, 2, 1 evenly.
+    const [simEnd] = useState(() => Math.ceil(Date.now() / 1000) * 1000 + REHEARSE_SECONDS * 1000);
+    const target = rehearse ? simEnd : new Date(revealAt).getTime();
     const [now, setNow] = useState(() => Date.now());
     const [cracking, setCracking] = useState(false);
     const giftRef = useRef(null);
     const doneRef = useRef(false);
     const name = page?.recipientName || 'Friend';
-    const { date, shortDate, time } = formatReveal(revealAt);
-    const offset = Number.isFinite(clockOffset) ? clockOffset : 0;
-    const left = parts(Number.isFinite(target) ? target - (now + offset) : 0);
-    const waiting = left.total <= 0 && !ready;
-    const group = !isOwner && !!page?.id && !!(page?.isGroup || page?.ent?.groupWall);
+    const { date, shortDate, time } = revealAt ? formatReveal(revealAt) : { date: '', shortDate: '', time: '' };
+    const offset = rehearse ? 0 : (Number.isFinite(clockOffset) ? clockOffset : 0);
+    const remaining = Number.isFinite(target) ? target - (now + offset) : 0;
+    const left = parts(remaining);
+    // Rehearsal digits: 3, 2, 1 (the crack fires at 0).
+    const simSecs = Math.min(REHEARSE_SECONDS, Math.max(0, Math.ceil(remaining / 1000)));
+    const reached = rehearse ? remaining <= 0 : left.total <= 0;
+    const waiting = reached && !ready;
+    const group = !rehearse && !isOwner && !!page?.id && !!(page?.isGroup || page?.ent?.groupWall);
 
     // Tick on whole seconds so the digits change together.
     useEffect(() => {
@@ -72,7 +86,7 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, ready
     }, []);
 
     useEffect(() => {
-        if (left.total > 0 || !ready || doneRef.current) return undefined;
+        if (!reached || !ready || doneRef.current) return undefined;
         doneRef.current = true;
         if (prefersReducedMotion()) {
             onDone?.();
@@ -88,15 +102,17 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, ready
             window.clearTimeout(t1);
             window.clearTimeout(t2);
         };
-    }, [left.total, ready, onDone]);
+    }, [reached, ready, onDone]);
 
-    const cells = [
+    const cells = rehearse ? [{ v: simSecs, l: simSecs === 1 ? 'second' : 'seconds' }] : [
         ...(left.days > 0 ? [{ v: left.days, l: left.days === 1 ? 'day' : 'days' }] : []),
         { v: pad(left.hours), l: 'hrs' },
         { v: pad(left.minutes), l: 'min' },
         { v: pad(left.seconds), l: 'sec' },
     ];
-    const spoken = `${left.days ? `${left.days} days ` : ''}${left.hours} hours ${left.minutes} minutes`;
+    const spoken = rehearse
+        ? `The seal cracks in ${simSecs} ${simSecs === 1 ? 'second' : 'seconds'}`
+        : `${left.days ? `${left.days} days ` : ''}${left.hours} hours ${left.minutes} minutes`;
 
     return (
         <section className={`bgc-gate${isOwner ? ' is-owner' : ''}`} aria-label={`A sealed birthday surprise for ${name}`}>
@@ -114,7 +130,7 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, ready
                     </p>
                 ) : (
                     <div className="flex flex-col items-center gap-3">
-                        <p className="bgc-muted m-0 text-[15px] font-semibold" aria-hidden="true">Opens in</p>
+                        <p className="bgc-muted m-0 text-[15px] font-semibold" aria-hidden="true">{rehearse ? 'Preview: the seal cracks in' : 'Opens in'}</p>
                         <div className="bgc-count" aria-hidden="true">
                             {cells.map((c) => (
                                 <span key={c.l} className="bgc-count-cell">
@@ -123,11 +139,16 @@ export default function RevealCountdown({ page, revealAt, isOwner = false, ready
                                 </span>
                             ))}
                         </div>
-                        <p className="sr-only">Opens in {spoken}</p>
+                        <p className="sr-only">{rehearse ? spoken : `Opens in ${spoken}`}</p>
                         {date ? (
                             <p className="bgc-muted m-0 text-[15px]">
-                                {date} at {time}
+                                {rehearse ? 'On the day: ' : ''}{date} at {time}
                             </p>
+                        ) : null}
+                        {rehearse ? (
+                            <button type="button" onClick={onSkip} className="bgc-btn bgc-btn-ghost mt-1 h-11 px-5 text-sm">
+                                Skip the countdown
+                            </button>
                         ) : null}
                     </div>
                 )}

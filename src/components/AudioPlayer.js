@@ -65,8 +65,13 @@ function publishAudioState(state) {
  *   MP3, never for the catalogue tracks.
  * - Keeps 'bgen:audio_toggle', 'bgen:preview_started/stopped',
  *   'bgen:vip_activated' and the data-audio-toggle attribute.
+ * - `tryNonce` (owner's "Try it on your card"): a number that goes up each
+ *   time the owner taps a song chip. The `track` prop already carries the
+ *   song; a positive nonce also starts it, even when the song was muted or
+ *   never started (the owner asked to hear it), and 0 again puts the
+ *   player back as it was (playing or not). Recipients never pass it.
  */
-export default function AudioPlayer({ track = 'classic', src = null, autoPlay = true, customName = null, placement = 'bottom-right' }) {
+export default function AudioPlayer({ track = 'classic', src = null, autoPlay = true, customName = null, placement = 'bottom-right', tryNonce = 0 }) {
     const [playing, setPlaying] = useState(false);
     const [ducked, setDucked] = useState(false);
     const [stickyCta, setStickyCta] = useState(false);
@@ -411,15 +416,57 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
         if (!wantSound.current || !playingRef.current) return;
         try { audioRef.current?.pause(); } catch { }
         stopSynth();
-        if (isSynth) {
+        if (activeTrack === 'off') {
+            // The chip is gone for 'off': playing must not stay true behind it,
+            // or a later switch to a song would start on its own.
+            playingRef.current = false;
+            queueMicrotask(() => setPlaying(false));
+        } else if (isSynth) {
             startSynthLoop();
-        } else if (activeTrack !== 'off') {
+        } else {
             try {
                 audioRef.current?.load();
                 audioRef.current?.play().catch(() => { });
             } catch { }
         }
     }, [activeTrack, isSynth, stopSynth, startSynthLoop]);
+
+    // The owner's try-on: a song chip was tapped (nonce > 0) → play it, even
+    // if the song was muted or never started. The tap that raised the nonce
+    // is the gesture. Dropping back to 0 restores what was there before.
+    const tryBeforeRef = useRef(null);
+    useEffect(() => {
+        if (tryNonce > 0) {
+            if (!tryBeforeRef.current) tryBeforeRef.current = { want: wantSound.current, playing: playingRef.current };
+            openedRef.current = true;
+            if (activeTrack === 'off') {
+                wantSound.current = false;
+                try { audioRef.current?.pause(); } catch { }
+                stopSynth();
+                playingRef.current = false;
+                queueMicrotask(() => setPlaying(false));
+                return;
+            }
+            wantSound.current = true;
+            pausedByDuck.current = false;
+            // Already playing this song (the switch above handled a change).
+            if (playingRef.current) return;
+            try { audioRef.current?.pause(); } catch { }
+            stopSynth();
+            startPlayback();
+            return;
+        }
+        const before = tryBeforeRef.current;
+        if (!before) return;
+        tryBeforeRef.current = null;
+        wantSound.current = before.want;
+        if (!before.playing && playingRef.current) {
+            try { audioRef.current?.pause(); } catch { }
+            stopSynth();
+            playingRef.current = false;
+            queueMicrotask(() => setPlaying(false));
+        }
+    }, [tryNonce, activeTrack, startPlayback, stopSynth]);
 
     const togglePlay = useCallback(() => {
         if (playingRef.current) {
@@ -452,7 +499,9 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
     const displayName = getTrackName(activeTrack, customName);
     const top = placement === 'top-right';
     const position = top
-        ? { top: 'max(8px, env(safe-area-inset-top))', right: 'max(8px, env(safe-area-inset-right))' }
+        // --ribbon-h: the owner's preview ribbon (BirthdayExperience sets it
+        // while it shows), so the chip sits under it instead of behind it.
+        ? { top: 'calc(max(8px, env(safe-area-inset-top)) + var(--ribbon-h, 0px))', right: 'max(8px, env(safe-area-inset-right))' }
         : { bottom: stickyCta ? 'calc(88px + env(safe-area-inset-bottom))' : 'max(16px, env(safe-area-inset-bottom))', right: 16 };
     const animateBars = playing && !ducked;
 

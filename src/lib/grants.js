@@ -13,15 +13,23 @@
  *     (conditionally, so exactly one caller wins), and a set grantedAt
  *     short-circuits every later call.
  *
+ * Birthday Pass (tier 'pass'): a paid pass grants nothing on a card by itself
+ * (grantsFor → null, like the universe). Its key is minted here
+ * (mintUnlockToken) and redeemed per card by lib/pass.js, which raises the
+ * card through grantCardTier() below, the very same conditional plan write a
+ * card_premiere payment uses.
+ *
  * Also home to the validators for the Premiere card inputs (voice note,
  * midnight reveal, secret gift) shared by POST and PATCH /api/birthday.
  */
+import crypto from 'crypto';
 import { revalidatePath } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { afterResponse, queueAlert, sendEmailAlert } from '@/lib/alerts';
 import { parseBuyerEmail } from '@/lib/email';
 import { CARD_TIER_IDS, COUNTS, PLAN_RANK, PLAN_TO_TIER, TIERS, grantsFor, higherPlan, priceOf, upgradeQuote } from '@/lib/pricing';
 import { getEntitlements, getPlan } from '@/lib/entitlements';
+import { PASS_KEY_PREFIX } from '@/lib/passKey';
 import { cleanPageId, regionForCurrency } from '@/lib/razorpayOrders';
 import { sanitizeText } from '@/lib/utils';
 
@@ -127,6 +135,29 @@ function alertGrantFailure({ orderId, tier, pageId, error }) {
 }
 
 /**
+ * The magic-link key an order is paid with: `pass_<48 hex>` for the Birthday
+ * Pass, `unlock_<48 hex>` for everything else (the universe's key; card
+ * orders keep one too). 192 bits of crypto.randomBytes either way. The ONE
+ * minting function: /verify and the webhook both call it, so the two paths
+ * can never disagree about a tier's key format.
+ */
+export function mintUnlockToken(tier) {
+    const prefix = tier === 'pass' ? PASS_KEY_PREFIX : 'unlock_';
+    return `${prefix}${crypto.randomBytes(24).toString('hex')}`;
+}
+
+/**
+ * Raise ONE card to a card tier's plan with the conditional writes above
+ * (never a downgrade, set-only flags). Used by the Birthday Pass redemption.
+ * → { granted, changed, plan, paid, pageId, fromPlan, reason? }; `fromPlan` is
+ * the plan the card had before this call. Throws on a database error (the
+ * caller rolls its own bookkeeping back).
+ */
+export async function grantCardTier({ pageId, tier }) {
+    return grantPage({ pageId, tier });
+}
+
+/**
  * Money checks for ONE card order, run once, right after its grant landed
  * (the grantedAt claim): whatever the card now is, did the buyer pay for it
  * more than once? (Runs inside afterResponse(): it awaits its alert.)
@@ -228,6 +259,45 @@ export async function checkDuplicateUniversePayment(orderId) {
     }
 }
 
+/**
+ * A second paid Birthday Pass for the same buyer email within 24 hours is
+ * almost always one pass paid twice (a late UPI approval plus a retry): tell
+ * the owner so one can be refunded. Call once, when a pass order transitions
+ * to paid, inside afterResponse() (it awaits its alert; it never throws).
+ */
+export async function checkDuplicatePassPayment(orderId) {
+    try {
+        if (!orderId) return;
+        const row = await prisma.premiumOrder.findUnique({
+            where: { orderId: String(orderId) },
+            select: { orderId: true, tier: true, buyerContact: true, paidAt: true, createdAt: true },
+        });
+        if (!row || row.tier !== 'pass') return;
+        const email = parseBuyerEmail(row.buyerContact);
+        if (!email) return;
+        const at = (row.paidAt || row.createdAt || new Date()).getTime();
+        const others = await prisma.premiumOrder.findMany({
+            where: {
+                status: 'paid',
+                tier: 'pass',
+                orderId: { not: row.orderId },
+                buyerContact: { contains: email, mode: 'insensitive' },
+                paidAt: { gte: new Date(at - DAY_MS), lte: new Date(at + DAY_MS) },
+            },
+            select: { orderId: true, amount: true, currency: true },
+        });
+        if (!others.length) return;
+        await sendEmailAlert({
+            title: 'Possible double payment (Birthday Pass)',
+            message: `Order ${String(row.orderId).slice(0, 40)} and ${others.map((o) => `${String(o.orderId).slice(0, 40)} (${o.amount} ${o.currency})`).join(', ')} are both paid Birthday Passes for the same buyer email within 24 hours. Likely one pass paid twice: consider refunding one (refund the one with no redemptions).`,
+            level: 'warning',
+            key: `double-pass:${row.orderId}`,
+        });
+    } catch (err) {
+        console.error('[Grants] pass duplicate check failed:', err?.message || err);
+    }
+}
+
 const CARD_ID_RE = /^[a-z0-9]{20,40}$/i;
 
 /**
@@ -247,7 +317,7 @@ export async function recordPaidEvent({ orderId, tier, amount, currency, pageId 
                 currency: minor > 0 && (code === 'INR' || code === 'USD') ? code : null,
                 label: typeof tier === 'string' && /^[a-z0-9_:-]{1,40}$/.test(tier) ? tier : null,
                 cardId: typeof pageId === 'string' && CARD_ID_RE.test(pageId) ? pageId : null,
-                path: pageId ? `/b/${pageId}` : `/premium (order ${String(orderId).slice(0, 24)})`,
+                path: pageId ? `/b/${pageId}` : `${tier === 'pass' ? '/pass' : '/premium'} (order ${String(orderId).slice(0, 24)})`,
             },
         });
     } catch { }

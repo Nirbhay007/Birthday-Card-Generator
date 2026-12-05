@@ -42,9 +42,11 @@ All payments are one-time. There is no subscription. Every card is created free 
 - Photos stay up until 7 days after the birthday, longer if the free yearly reminder is on
 
 ### VIP (₹49 / $1.99) includes
-- All 10 looks, including Royal Gold, Cosmic Galaxy and Arctic Aurora
+- All 16 looks, including Royal Gold, Diwali Lights and Space Explorer (festival and kids looks included)
 - 12 songs to choose from
 - All 12 photos, kept forever
+- Celebration sounds: party poppers, a cheering crowd and chimes, with an accent that fits the look (dhol for Diwali, sleigh bells for Christmas), when the gift opens and the candles go out. They are made in the browser and follow the card's mute button
+- Handwritten letter: the message writes itself in ink on paper, with a Read as text toggle
 - A keepsake image they can save
 - Change the look or song any time
 - No BirthdayGen promos on their card
@@ -78,7 +80,7 @@ A separate product at https://birthday.nirbhay.online/premium for partners, anni
 
 ---
 
-## 3. Looks (2 Free, 8 with VIP and above)
+## 3. Looks (2 Free, 14 with VIP and above)
 
 Free:
 1. **Fun & Colorful** (`fun`): cheerful pink and multicolour confetti
@@ -93,6 +95,12 @@ VIP, Premiere and Group card:
 8. **Sunset Luxe** (`sunset`): warm dusk palette with an editorial finish
 9. **Holographic Dream** (`holo`): iridescent light and colour
 10. **Arctic Aurora** (`aurora`): cool light palette with high contrast
+11. **New Year Sparkle** (`newyear`): black and champagne gold with sparkler glints and fireworks
+12. **Christmas Eve** (`christmas`): deep pine green and warm red with falling snow and fairy lights
+13. **Diwali Lights** (`diwali`): maroon and marigold with a rangoli pattern and glowing diyas
+14. **Dino Party** (`dino`): playful lime and orange with rounded type, made for kids
+15. **Space Explorer** (`space`): deep navy with a ringed planet, stars and orange accents, made for kids
+16. **Superhero** (`superhero`): comic blue, red and yellow with halftone dots, made for kids
 
 ---
 
@@ -115,7 +123,7 @@ Time to complete: about a minute.
 
 1. **Gift reveal**: a gift box with their name; tap to open, confetti bursts
 2. **Candles**: a cake with lit candles; blow into the mic (or tap) to put them out
-3. **Message**: the sender's words in the look's typography
+3. **Message**: the sender's words in the look's typography; on paid cards they write themselves in ink on paper
 4. **Photos**: a gallery of memories
 5. **Music**: plays throughout if the sender chose a song
 6. **Premiere cards** can open at exactly midnight with a countdown, play the sender's voice note and a birthday film, and end with a secret gift to scratch
@@ -168,7 +176,7 @@ BirthdayGen uses the browser's Web Audio API (`AudioContext` and `AnalyserNode`)
 Yes. Creating, personalizing, previewing and sharing a birthday page is free, with no subscription. Optional one-time upgrades: VIP ₹49 ($1.99), Premiere ₹99 ($3.99) and Group card ₹149 ($4.99).
 
 ### What is the difference between VIP and Premiere?
-VIP makes the card gorgeous: all 10 looks, 12 songs, all 12 photos kept forever and a keepsake image. Premiere adds the midnight surprise: it opens at exactly 12:00 AM (your time zone) with a countdown, plays your voice note and a birthday film, and ends with a secret gift they scratch to reveal.
+VIP makes the card gorgeous: all 16 looks, 12 songs, celebration sounds, a handwritten-letter message, all 12 photos kept forever and a keepsake image. Premiere adds the midnight surprise: it opens at exactly 12:00 AM (your time zone) with a countdown, plays your voice note and a birthday film, and ends with a secret gift they scratch to reveal.
 
 ### What is a Group card?
 A card the whole group signs. You share one contributor link, everyone adds a wish, and the wishes appear on a wall inside the card. It includes everything in Premiere and costs ₹149 ($4.99), about ₹25 each for 6 friends.
@@ -246,7 +254,9 @@ Use the [Belated Birthday Wishes](https://birthday.nirbhay.online/wishes/belated
 - **Group cards**: one link the whole group signs, a themed wishes wall, and hide-a-wish for the owner
 - **Real candle blowing** via the Web Audio API
 - **Gift box reveal** with confetti
-- **10 looks** (2 free, 8 with VIP and above) and 12 songs
+- **16 looks** (2 free, 14 with VIP and above), including new festival looks (New Year Sparkle, Christmas Eve, Diwali Lights) and kids looks (Dino Party, Space Explorer, Superhero), and 12 songs
+- **Celebration sounds** (VIP): party poppers, a cheering crowd and chimes when the gift opens and the candles go out
+- **Handwritten letter** (VIP): the message writes itself in ink on paper
 - **WhatsApp rich previews** with the recipient's name
 - **Yearly reminder opt-in** that keeps the page and photos for next year
 - **Wishes library**: 226 wishes in 38 collections, plus 15 milestone-age pages

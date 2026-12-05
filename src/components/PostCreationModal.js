@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { MotionConfig, motion, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight, CalendarDays, Crown, Sparkles } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Crown, PlayCircle, Sparkles } from 'lucide-react';
 import Sheet from '@/components/ui/Sheet';
 import Button from '@/components/ui/Button';
 import FlameSpinner from '@/components/ui/FlameSpinner';
@@ -233,7 +233,7 @@ function Reveal({ i = 0, reduce, className, children, as = 'div' }) {
 
 /* ── Body: mounts with the sheet, so every open starts fresh ─────────────── */
 
-function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef, onUpgraded, onFreeClose, onPaidClose, onCustomize }) {
+function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef, onUpgraded, onFreeClose, onPaidClose, onCustomize, onRehearse }) {
     const reduce = useReducedMotion();
     const { region, upgrade } = usePrice();
     const origin = useSyncExternalStore(noopSubscribe, getOrigin, () => null) || FALLBACK_ORIGIN;
@@ -559,6 +559,22 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
         </section>
     ) : null;
 
+    // 'Preview it as {name} will see it': the owner's dress rehearsal on the
+    // plan recommended above. Free and VIP cards only (a Premiere or Group card
+    // already has everything), and only when the card page can start it.
+    const canRehearse = !!onRehearse && PREMIERE_ENABLED && PLAN_RANK[plan] < PLAN_RANK.premiere && !!rec.plan && PLAN_RANK[rec.plan] > PLAN_RANK[plan];
+    const previewButton = canRehearse ? (
+        <Button
+            variant="velvet"
+            size="md"
+            fullWidth
+            leading={<PlayCircle size={18} strokeWidth={1.75} aria-hidden="true" className="text-gold-300" />}
+            onClick={() => onRehearse(rec.plan)}
+        >
+            {`Preview it as ${name} will see it`}
+        </Button>
+    ) : null;
+
     /* ── Recommended-plan teaser: price before the share block, one row ── */
     const teaserPlan = rec.plan;
     const teaserQuote = teaserPlan ? upgrade(PLAN_TO_TIER[teaserPlan], plan) : null;
@@ -589,6 +605,7 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
                     See the upgrade
                 </Button>
             </section>
+            {previewButton ? <div className="mt-3">{previewButton}</div> : null}
         </Reveal>
     ) : null;
 
@@ -615,6 +632,7 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
             {canEdit ? reminder : null}
 
             <footer className="flex flex-col items-center gap-3 border-t border-velvet-line pt-6">
+                {!showTeaser && previewButton ? <div className="w-full">{previewButton}</div> : null}
                 {/* One way out: on a fresh free card it says what it means. */}
                 <Button variant="velvet" size="lg" fullWidth onClick={onFreeClose}>
                     {entry === 'created' && free ? 'Continue with free card' : 'View card'}
@@ -639,7 +657,11 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
 }
 
 /**
- * PostCreationModal({ isOpen, onClose(result?), entry = 'created'|'upgrade'|'resume', initialPlan = null, card, query })
+ * PostCreationModal({ isOpen, onClose(result?), entry = 'created'|'upgrade'|'resume', initialPlan = null, card, query, onRehearse })
+ *
+ * `onRehearse(plan)` (optional): when given, free and VIP cards get 'Preview it
+ * as {name} will see it' (the owner's dress rehearsal on the recommended plan).
+ * The card page closes the sheet and starts it.
  *
  * `query` ({ uploadWarning, resume, rt }) comes from BirthdayExperience, which
  * strips those params from the address bar; without it the URL is read.
@@ -651,7 +673,7 @@ function PostCreationBody({ card, entry, initialPlan, query: queryProp, titleRef
  * Velvet Sheet: 100dvh bottom sheet on phones, 560px dialog from 768px.
  * After any upgrade, closing navigates to /b/{id}?vip=1 (fresh server render).
  */
-export default function PostCreationModal({ isOpen, onClose, entry = 'created', initialPlan = null, card, query }) {
+export default function PostCreationModal({ isOpen, onClose, entry = 'created', initialPlan = null, card, query, onRehearse }) {
     const safeCard = useMemo(() => normalizeCard(card), [card]);
     const [upgradedPlan, setUpgradedPlan] = useState(null);
     // Initial focus lands on the title (announced by screen readers) rather
@@ -731,6 +753,7 @@ export default function PostCreationModal({ isOpen, onClose, entry = 'created', 
                     onFreeClose={handleClose}
                     onPaidClose={() => goPaid()}
                     onCustomize={openCustomize}
+                    onRehearse={onRehearse}
                 />
             </MotionConfig>
         </Sheet>

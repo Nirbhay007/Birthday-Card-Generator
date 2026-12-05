@@ -24,6 +24,8 @@
  *     never looked at again, and the sweep pages past them, so a pile of dead
  *     orders can never crowd real nudges out of the queue;
  *   - never for Premiere while PREMIERE_ENABLED is off;
+ *   - never for the Birthday Pass (no card, no resume link, no copy for it
+ *     yet): its unpaid orders are marked skipped and leave the queue;
  *   - the claim is atomic, so overlapping cron runs cannot double-send;
  *   - a failed send releases the claim and is retried by the next run.
  *
@@ -46,6 +48,7 @@ const TIER_LABELS = {
     card_premiere: 'Premiere',
     group_card: 'Group card',
     universe: 'Love Letter Universe',
+    pass: 'Birthday Pass',
 };
 
 export const MAX_RECOVERY_PER_RUN = 30;
@@ -175,6 +178,8 @@ export async function collectRecoverableOrders(now = new Date(), { limit = PAGE_
 
         for (const row of batch) {
             if (superseded.has(row.orderId)) { skipped.push(row.orderId); continue; }
+            // Passes are not nudged (see header): out of the queue for good.
+            if (row.tier === 'pass') { skipped.push(row.orderId); continue; }
             if (row.tier === 'card_premiere' && !PREMIERE_ENABLED) continue;
             const card = row.pageId ? pageById.get(row.pageId) : null;
             if (row.pageId && !card) { skipped.push(row.orderId); continue; }
@@ -307,7 +312,7 @@ export async function runRecovery({ now = new Date(), dryRun = false, max = MAX_
             const result = await sendRecoveryForOrder(batch[i].orderId);
             if (result.sent) {
                 sent += 1;
-            } else if (['birthday_passed', 'no_secret', 'already_included', 'repriced', 'not_open', 'unavailable', 'already_paid', 'card_missing'].includes(result.reason)) {
+            } else if (['birthday_passed', 'no_secret', 'already_included', 'repriced', 'not_open', 'unavailable', 'already_paid', 'card_missing', 'unsupported_tier'].includes(result.reason)) {
                 skipped += 1;
             } else {
                 failed += 1;

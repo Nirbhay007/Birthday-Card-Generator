@@ -7,7 +7,8 @@ import CardPreview from '@/components/card-preview/CardPreview';
 import Price from '@/components/ui/Price';
 import { cn } from '@/lib/utils';
 import { track } from '@/lib/track';
-import { FREE_THEMES, PICKER_THEMES } from '@/lib/entitlements';
+import { CARD_LOOKS, LOOK_GROUPS } from '@/lib/cardLooks';
+import { COUNTS } from '@/lib/pricing';
 import { useDisplayName, useHeroName } from './HeroNameForm';
 import styles from '@/app/page.module.css';
 
@@ -15,21 +16,11 @@ import styles from '@/app/page.module.css';
 const loadSheet = () => import('./ThemeTryOnSheet');
 const ThemeTryOnSheet = dynamic(loadSheet, { ssr: false });
 
-// Display names match the create flow's look picker exactly.
-const LOOK_NAMES = {
-    fun: 'Fun & Colorful',
-    elegant: 'Classic Ivory',
-    royal: 'Royal Gold',
-    neon: 'Cyber Neon',
-    midnight: 'Cosmic Galaxy',
-    princess: 'Fairy Princess',
-    retro: 'Retro Arcade',
-    sunset: 'Sunset Luxe',
-    holo: 'Holographic Dream',
-    aurora: 'Arctic Aurora',
-};
-
-export const LOOKS = PICKER_THEMES.map((id) => ({ id, name: LOOK_NAMES[id] || id, free: FREE_THEMES.includes(id) }));
+// Names, groups and the free/VIP split come from the shared catalogue
+// (src/lib/cardLooks.js), so this rail and the create flow's look picker
+// always agree.
+export const LOOKS = CARD_LOOKS.map(({ id, name, group, vip }) => ({ id, name, group, free: !vip }));
+const GROUP_LABEL = Object.fromEntries(LOOK_GROUPS.map((g) => [g.id, g.label]));
 
 export function LookBadge({ free, className }) {
     if (free) {
@@ -48,9 +39,10 @@ export function LookBadge({ free, className }) {
 }
 
 /**
- * #themes: the 10 picker looks as a horizontal snap rail of real
- * CardPreviews painted with the hero name. Tapping a tile opens the try-on
- * sheet (lazy). CSS-only extras inside @supports, off under reduced motion:
+ * #themes: every picker look (COUNTS.looks) as a horizontal snap rail of real
+ * CardPreviews painted with the hero name, with a small group label (Free,
+ * Signature, Festival, Kids) over the first tile of each group. Tapping a
+ * tile opens the try-on sheet (lazy). CSS-only extras inside @supports, off under reduced motion:
  * scroll-progress dots (scroll-timeline) and a gentle coverflow on phones
  * (animation-timeline: view(inline)).
  */
@@ -88,7 +80,7 @@ export default function ThemesRail() {
                     </h2>
                     <p className="mt-4 max-w-xl text-body-l text-muted text-pretty">
                         {typed ? `Every look below is painted with ${typed}’s name.` : 'Type a name above and every look repaints itself.'}{' '}
-                        Two are free; eight more come with VIP.
+                        {COUNTS.freeLooks} are free; {COUNTS.vipLooks} more come with VIP.
                     </p>
                 </div>
                 <div className="hidden shrink-0 gap-2 lg:flex">
@@ -122,6 +114,10 @@ export default function ThemesRail() {
                 >
                     {LOOKS.map((look, i) => (
                         <li key={look.id} className={cn('snap-item', styles.tile)}>
+                            {/* Group label on the first tile of a group; the others keep an empty line of the same height. */}
+                            <span aria-hidden="true" className="mb-1 block h-4 truncate px-1 text-xs font-semibold uppercase leading-4 tracking-[0.12em] text-subtle">
+                                {i === 0 || LOOKS[i - 1].group !== look.group ? GROUP_LABEL[look.group] : null}
+                            </span>
                             <button
                                 type="button"
                                 aria-label={`Try ${look.name}`}

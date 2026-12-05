@@ -21,6 +21,8 @@ import Button from '@/components/ui/Button';
 import FlameSpinner from '@/components/ui/FlameSpinner';
 import { PriceToggle } from '@/components/ui/Price';
 import TrustRow from '@/components/pricing/TrustRow';
+import PayNote from '@/components/pricing/PayNote';
+import InAppHint from '@/components/pricing/InAppHint';
 import SupportCard from './SupportCard';
 
 // The real keepsake, watermarked: loaded on demand, never in the first paint.
@@ -831,6 +833,9 @@ export default function Paywall({
                             </div>
                         ) : null}
 
+                        {/* Tapped in from Instagram or Facebook? Say once that the browser pays better. Never blocks the button. */}
+                        <InAppHint context="universe" className="mt-5" />
+
                         <div ref={ctaRef} className="mt-5">
                             <Button
                                 variant="vip"
@@ -850,7 +855,7 @@ export default function Paywall({
                             </Button>
                         </div>
 
-                        <p className="mt-3 text-sm text-velvet-muted">{TRUST.oneTime}</p>
+                        <PayNote region={region} tone="velvet" align="left" oneTime topic="my Love Letter" />
 
                         {testMode ? (
                             <button

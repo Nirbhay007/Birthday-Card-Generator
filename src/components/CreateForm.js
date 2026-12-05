@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -554,7 +555,7 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         const incoming = typeof p.recipientName === 'string' ? p.recipientName.trim().slice(0, 80) : '';
         const current = (prev.recipientName || '').trim();
         const patch = {};
-        if (p.source === 'remix' && typeof p.senderName === 'string' && p.senderName.trim()) patch.senderName = p.senderName.trim().slice(0, 80);
+        if ((p.source === 'remix' || p.source === 'reply') && typeof p.senderName === 'string' && p.senderName.trim()) patch.senderName = p.senderName.trim().slice(0, 80);
         if (RELATIONSHIPS.includes(p.relationship)) patch.relationship = p.relationship;
         if (PICKER_THEMES.includes(p.theme)) patch.theme = p.theme;
         if (incoming && current && incoming.toLowerCase() !== current.toLowerCase()) {
@@ -576,6 +577,11 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
         if (p.source === 'remix') {
             const who = typeof p.senderName === 'string' ? p.senderName.trim() : '';
             setNotice({ kind: 'remix', text: who ? `Your turn, ${who}. Who’s next?` : 'Your turn. Who’s next?' });
+        }
+        if (p.source === 'reply') {
+            // From a card they just received: the sender is the new recipient.
+            const who = incoming;
+            setNotice({ kind: 'reply', text: who ? `Your turn. Add ${who}’s birthday and a few words.` : 'Your turn. Add their name, birthday and a few words.' });
         }
         consumePrefill();
         return true;
@@ -1194,6 +1200,18 @@ export default function CreateForm({ formData, setFormData, step, direction = 1,
                                                 describedBy="relationship-label"
                                             />
                                         </div>
+                                        {formData.relationship === 'Colleague' || formData.relationship === 'Boss' ? (
+                                            <p className="mt-2.5 text-sm text-muted">
+                                                Making this for work?{' '}
+                                                <Link
+                                                    href="/teams"
+                                                    onClick={() => track('cta_click', { label: 'teams_link' })}
+                                                    className="inline-flex min-h-[44px] items-center font-semibold text-brand-700 underline decoration-1 underline-offset-4"
+                                                >
+                                                    Try BirthdayGen for Teams
+                                                </Link>
+                                            </p>
+                                        ) : null}
                                     </div>
 
                                     <div>

@@ -4,7 +4,7 @@ import { expectedPollToken, pollTokensAvailable, safeEqual } from '@/lib/premium
 import { sendReceiptForOrder } from '@/lib/email';
 import { grantsFor, isTierId } from '@/lib/pricing';
 import { getPlan } from '@/lib/entitlements';
-import { applyOrderGrant } from '@/lib/grants';
+import { applyOrderGrant, mintUnlockToken } from '@/lib/grants';
 
 /**
  * GET /api/premium/order/status?orderId=order_...&token=<pollToken>
@@ -18,6 +18,10 @@ import { applyOrderGrant } from '@/lib/grants';
  * (PhonePe / GPay / Paytm) to enter the PIN. Mobile browsers frequently kill
  * the background tab, so the Razorpay JS callback never fires. This endpoint
  * lets the client poll until the server-side webhook confirms the payment.
+ *
+ * A Birthday Pass ('pass') has no card to switch on: the poll simply returns
+ * its `pass_…` unlockKey once the order is paid (the receipt email, which
+ * carries the pass link, is sent here too if no trigger has claimed it).
  *
  * The unlockKey is a bearer credential, so the poller requires the per-order
  * `pollToken` issued with the order (HMAC of the order id, same derivation as
@@ -55,11 +59,26 @@ export async function GET(request) {
             return NextResponse.json({ paid: false, error: 'Invalid poll token' }, { status: 403 });
         }
 
-        const row = await prisma.premiumOrder.findUnique({
+        let row = await prisma.premiumOrder.findUnique({
             where: { orderId },
             select: { status: true, unlockToken: true, pageId: true, receiptSentAt: true, tier: true, grantedAt: true },
         });
         const tier = row ? (isTierId(row.tier) ? row.tier : 'universe') : null;
+
+        // A paid order always has its key (minted in the write that marks it
+        // paid). Should one ever be missing, mint it here (conditionally, so a
+        // racing verify/webhook mint wins and nobody overwrites it) instead of
+        // leaving the buyer polling "not paid" forever.
+        if (row?.status === 'paid' && !row.unlockToken) {
+            await prisma.premiumOrder.updateMany({
+                where: { orderId, status: 'paid', unlockToken: null },
+                data: { unlockToken: mintUnlockToken(tier) },
+            });
+            row = await prisma.premiumOrder.findUnique({
+                where: { orderId },
+                select: { status: true, unlockToken: true, pageId: true, receiptSentAt: true, tier: true, grantedAt: true },
+            });
+        }
 
         if (row?.status === 'paid' && row.unlockToken) {
             // UPI recovery path: the webhook may have marked this paid after

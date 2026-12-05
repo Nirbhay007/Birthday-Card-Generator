@@ -6,28 +6,17 @@ import { Check, Crown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { haptic, SPRING } from '@/lib/motion';
 import { FREE_THEMES, PICKER_THEMES } from '@/lib/entitlements';
+import { CARD_LOOKS, LOOK_GROUPS, lookName } from '@/lib/cardLooks';
 import { COUNTS } from '@/lib/pricing';
 import CardPreview from '@/components/card-preview/CardPreview';
 import { Price } from '@/components/ui/Price';
 
 /**
- * The one theme catalogue for the create flow (step strip, tiles, previews,
- * status lines, summaries). Ids follow PICKER_THEMES in entitlements.js.
+ * The theme catalogue for the create flow (step strip, tiles, previews,
+ * status lines, summaries): names, groups and VIP flags come from the shared
+ * catalogue in src/lib/cardLooks.js. Ids follow PICKER_THEMES in entitlements.js.
  */
-const THEME_NAMES = {
-    fun: 'Fun & Colorful',
-    elegant: 'Classic Ivory',
-    royal: 'Royal Gold',
-    neon: 'Cyber Neon',
-    midnight: 'Cosmic Galaxy',
-    princess: 'Fairy Princess',
-    retro: 'Retro Arcade',
-    sunset: 'Sunset Luxe',
-    holo: 'Holographic Dream',
-    aurora: 'Arctic Aurora',
-};
-
-export const THEMES = PICKER_THEMES.map((id) => ({ id, name: THEME_NAMES[id], vip: !FREE_THEMES.includes(id) }));
+export const THEMES = CARD_LOOKS.map(({ id, name, group, vip }) => ({ id, name, group, vip }));
 
 // What a free card shows when a VIP look is picked (entitlements.resolveActiveTheme).
 export const FREE_FALLBACK_THEME = 'fun';
@@ -43,7 +32,7 @@ export function normalizeTheme(id) {
 }
 
 export function themeName(id) {
-    return THEME_NAMES[normalizeTheme(id)];
+    return lookName(normalizeTheme(id));
 }
 
 export function isVipTheme(id) {
@@ -60,7 +49,7 @@ export function freeThemeFor(id) {
 export const THEME_SUGGESTION = {
     Mom: 'princess', Dad: 'elegant', Sister: 'princess', Brother: 'retro',
     'Best Friend': 'fun', Partner: 'royal', Husband: 'royal', Wife: 'royal',
-    Boyfriend: 'midnight', Girlfriend: 'princess', Son: 'retro', Daughter: 'princess',
+    Boyfriend: 'midnight', Girlfriend: 'princess', Son: 'superhero', Daughter: 'princess',
     Grandma: 'elegant', Grandpa: 'elegant', Friend: 'fun', Colleague: 'elegant',
     Boss: 'elegant', Teacher: 'elegant',
 };
@@ -125,16 +114,24 @@ export function radioArrowKeys(event, index, count, select) {
     select(next);
 }
 
+// Picker order: grouped as in LOOK_GROUPS (Free, Signature, Festival, Kids).
+// The look suggested for the relationship leads its own group.
 function orderThemes(suggested) {
-    const head = ['fun', 'elegant'];
-    if (suggested && !head.includes(suggested)) head.push(suggested);
-    return [...head, ...PICKER_THEMES.filter((id) => !head.includes(id))].map((id) => THEMES.find((t) => t.id === id));
+    return LOOK_GROUPS.flatMap((group) => {
+        const inGroup = THEMES.filter((t) => t.group === group.id);
+        return inGroup.sort((a, b) => Number(b.id === suggested) - Number(a.id === suggested));
+    });
 }
+
+const GROUP_LABEL = Object.fromEntries(LOOK_GROUPS.map((g) => [g.id, g.label]));
 
 /**
  * ThemeCarousel({ value, onChange, name, relationship, sheenId })
  *
- * Below 1024px a snap rail of 132×176 tiles; from 1024px a 5-column grid.
+ * Below 768px a snap rail of 132×176 tiles; from 768px a 4-column grid.
+ * Looks are grouped (Free, Signature, Festival, Kids): the first tile of a
+ * group carries a small group label above its card, every other tile keeps an
+ * empty line of the same height, so names stay on one baseline.
  * Each tile is a role=radio button named '{Theme}, Free' / '{Theme}, VIP'
  * wrapping an aria-hidden CardPreview with their name. VIP looks stay
  * selectable; the status line under the rail says honestly what goes live.
@@ -186,12 +183,13 @@ function ThemeCarousel({ value, onChange, name, relationship, sheenId }) {
                 aria-labelledby="theme-label"
                 className={cn(
                     'snap-rail -mx-4 mt-3 gap-2 px-4 pb-3 pt-2',
-                    'md:mx-0 md:grid md:grid-cols-5 md:gap-x-2 md:gap-y-3 md:overflow-visible md:px-0 md:pb-1 md:after:!hidden',
+                    'md:mx-0 md:grid md:grid-cols-4 md:gap-x-2 md:gap-y-3 md:overflow-visible md:px-0 md:pb-1 md:after:!hidden',
                 )}
             >
                 {ordered.map((theme, index) => {
                     const isSelected = theme.id === current;
                     const isSuggested = theme.id === suggested && !!relationship;
+                    const startsGroup = index === 0 || ordered[index - 1].group !== theme.group;
                     return (
                         <button
                             key={theme.id}
@@ -210,6 +208,9 @@ function ThemeCarousel({ value, onChange, name, relationship, sheenId }) {
                             })}
                             className="snap-item group flex w-[132px] flex-col items-stretch gap-2 rounded-[18px] text-left outline-offset-4 md:w-auto"
                         >
+                            <span aria-hidden="true" className="block h-4 truncate px-0.5 text-xs font-semibold uppercase leading-4 tracking-[0.12em] text-subtle">
+                                {startsGroup ? GROUP_LABEL[theme.group] : null}
+                            </span>
                             {/* Only the card scales (.94 → 1, press .96), so every name sits on one baseline. */}
                             <span
                                 className={cn(

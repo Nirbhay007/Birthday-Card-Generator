@@ -20,7 +20,8 @@ function Column({ title, label, children }) {
 /**
  * SiteFooter({ afterVelvet = false }): the velvet footer used on every
  * marketing page. Server component (the support button is its own small
- * client island). All links are route-safe (/#create, /#pricing…).
+ * client island). All links are route-safe (/#create, /#pricing…). Four
+ * columns: Make (incl. Birthday Pass), See it first (demos, Teams), Wishes, Help.
  *
  * afterVelvet: the page ends in a velvet room (the homepage's final CTA).
  * The footer then drops its own top candle glow, which would otherwise start
@@ -49,7 +50,7 @@ export default function SiteFooter({ afterVelvet = false } = {}) {
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-3 md:col-span-8">
+                    <div className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4 md:col-span-8">
                         <Column title="Make" label="Make a card">
                             <li><Link className={link} href="/#create">Create a card</Link></li>
                             <li><Link className={link} href="/#themes">Looks</Link></li>
@@ -57,7 +58,17 @@ export default function SiteFooter({ afterVelvet = false } = {}) {
                             {PREMIERE_ENABLED ? (
                                 <li><Link className={link} href="/?plan=premiere#create">{PLANS.premiere.name}</Link></li>
                             ) : null}
+                            <li><Link className={link} href="/pass" prefetch={false}>Birthday Pass</Link></li>
                             <li><Link className={link} href="/premium" prefetch={false}>{PLANS.universe.name}</Link></li>
+                        </Column>
+
+                        <Column title="See it first" label="See a demo or Teams">
+                            {/* Sample cards with made-up names (noindex). Premiere is the headline plan. */}
+                            {PREMIERE_ENABLED ? (
+                                <li><Link className={link} href="/demo/premiere" prefetch={false}>Premiere demo</Link></li>
+                            ) : null}
+                            <li><Link className={link} href="/demo/vip" prefetch={false}>VIP demo</Link></li>
+                            <li><Link className={link} href="/teams">For teams</Link></li>
                         </Column>
 
                         <Column title="Wishes" label="Birthday wishes">

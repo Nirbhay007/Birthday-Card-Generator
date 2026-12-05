@@ -8,6 +8,7 @@ import Price, { PriceToggle } from '@/components/ui/Price';
 import { cn } from '@/lib/utils';
 import { PLANS, PREMIERE_ENABLED } from '@/lib/pricing';
 import InViewMark from './InViewMark';
+import TrackedLink from './TrackedLink';
 import PlanCta, { FreePrice } from './PlanCta';
 import GroupSplitStepper from './GroupSplitStepper';
 import styles from '@/app/page.module.css';
@@ -190,6 +191,30 @@ export default function PricingLadder() {
                     </span>
                     <ArrowRight size={20} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-velvet-muted transition-transform duration-160 group-hover:translate-x-0.5" />
                 </Link>
+
+                {/* Try it, buy it another way, or bring a team. Plain links: no price here. */}
+                <nav aria-label="See a demo, the Birthday Pass or Teams" className="mt-6">
+                    <ul className="flex flex-wrap gap-x-6 gap-y-0.5">
+                        {[
+                            ...(premiere ? [{ href: '/demo/premiere', label: 'See a Premiere demo', key: 'demo_premiere' }] : []),
+                            { href: '/demo/vip', label: 'See a VIP demo', key: 'demo_vip' },
+                            { href: '/pass', label: 'Making several cards? Birthday Pass', key: 'pass' },
+                            { href: '/teams', label: 'For teams', key: 'teams' },
+                        ].map((item) => (
+                            <li key={item.key}>
+                                <TrackedLink
+                                    href={item.href}
+                                    prefetch={false}
+                                    event="cta_click"
+                                    eventData={{ label: `pricing_${item.key}` }}
+                                    className="inline-flex min-h-[44px] items-center text-[15px] font-medium text-velvet-ink underline decoration-velvet-muted/60 decoration-1 underline-offset-4 transition-colors duration-160 hover:decoration-velvet-ink"
+                                >
+                                    {item.label}
+                                </TrackedLink>
+                            </li>
+                        ))}
+                    </ul>
+                </nav>
 
                 <div className="mt-8 flex flex-col items-start justify-between gap-4 border-t border-velvet-line pt-8 md:flex-row md:items-center">
                     <TrustRow tone="velvet" />
