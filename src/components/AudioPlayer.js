@@ -65,13 +65,17 @@ function publishAudioState(state) {
  *   MP3, never for the catalogue tracks.
  * - Keeps 'bgen:audio_toggle', 'bgen:preview_started/stopped',
  *   'bgen:vip_activated' and the data-audio-toggle attribute.
+ * - `startOpen`: the card is already open when this player mounts (the owner
+ *   switched "no music" back to a song, so the player was re-created after
+ *   the open event). Playback starts right away instead of waiting for an
+ *   event that has already happened.
  * - `tryNonce` (owner's "Try it on your card"): a number that goes up each
  *   time the owner taps a song chip. The `track` prop already carries the
  *   song; a positive nonce also starts it, even when the song was muted or
  *   never started (the owner asked to hear it), and 0 again puts the
  *   player back as it was (playing or not). Recipients never pass it.
  */
-export default function AudioPlayer({ track = 'classic', src = null, autoPlay = true, customName = null, placement = 'bottom-right', tryNonce = 0 }) {
+export default function AudioPlayer({ track = 'classic', src = null, autoPlay = true, customName = null, placement = 'bottom-right', tryNonce = 0, startOpen = false }) {
     const [playing, setPlaying] = useState(false);
     const [ducked, setDucked] = useState(false);
     const [stickyCta, setStickyCta] = useState(false);
@@ -412,7 +416,17 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
     const prevTrack = useRef(activeTrack);
     useEffect(() => {
         if (prevTrack.current === activeTrack) return;
+        const before = prevTrack.current;
         prevTrack.current = activeTrack;
+        // "No music" → a song: the owner just chose to hear music, and the tap
+        // that saved it is the gesture. Nothing was playing, so the check
+        // below would skip it and the new song would stay silent.
+        if (before === 'off' && activeTrack !== 'off' && autoPlay) {
+            wantSound.current = true;
+            pausedByDuck.current = false;
+            if (!playingRef.current) startPlayback();
+            return;
+        }
         if (!wantSound.current || !playingRef.current) return;
         try { audioRef.current?.pause(); } catch { }
         stopSynth();
@@ -429,7 +443,16 @@ export default function AudioPlayer({ track = 'classic', src = null, autoPlay = 
                 audioRef.current?.play().catch(() => { });
             } catch { }
         }
-    }, [activeTrack, isSynth, stopSynth, startSynthLoop]);
+    }, [activeTrack, isSynth, autoPlay, stopSynth, startSynthLoop, startPlayback]);
+
+    // Re-created while the card is already open: start now (see `startOpen`).
+    const startOpenRef = useRef(startOpen);
+    useEffect(() => {
+        if (!startOpenRef.current) return;
+        startOpenRef.current = false;
+        openedRef.current = true;
+        startPlayback();
+    }, [startPlayback]);
 
     // The owner's try-on: a song chip was tapped (nonce > 0) → play it, even
     // if the song was muted or never started. The tap that raised the nonce

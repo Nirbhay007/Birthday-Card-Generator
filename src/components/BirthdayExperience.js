@@ -1321,7 +1321,7 @@ function Experience({ page, photos, shareSlot, audioSlot, preview = false, demo 
     if (React.isValidElement(audioSlot)) {
         renderedAudio = React.cloneElement(audioSlot, { track: activePage.music || 'classic', placement: 'top-right', tryNonce });
     } else if (activePage.music && activePage.music !== 'off') {
-        renderedAudio = <AudioPlayer track={activePage.music} placement="top-right" tryNonce={tryNonce} />;
+        renderedAudio = <AudioPlayer track={activePage.music} placement="top-right" tryNonce={tryNonce} startOpen={stage === 'open'} />;
     }
 
     const footer = React.isValidElement(shareSlot) ? React.cloneElement(shareSlot, { page: activePage, ent }) : shareSlot;
