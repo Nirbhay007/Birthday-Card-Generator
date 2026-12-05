@@ -93,7 +93,7 @@ test.describe('birthday pass: the numbers, the browser check and the calendar fi
     expect(inr.label.startsWith('₹')).toBe(true);
     expect(usd.currency).toBe('USD');
     expect(usd.label.startsWith('$')).toBe(true);
-    expect(PASS_CARD_LIMIT).toBe(25);
+    expect(PASS_CARD_LIMIT).toBe(5);
     expect(PASS_DAYS).toBe(365);
     // Not a card plan: it grants nothing by itself.
     expect(TIERS.pass.plan).toBeNull();
@@ -226,7 +226,7 @@ test.describe('birthday pass: key, status and redeem API', () => {
     expect(r.status).toBe(400);
     expect(r.body.error).toBe('pass_invalid');
 
-    // Used up: 25 other cards already on it (ids need not exist: the pass counts redemptions).
+    // Used up: PASS_CARD_LIMIT other cards already on it (ids need not exist: the pass counts redemptions).
     const full = await passes.seed();
     const ids = Array.from({ length: PASS_CARD_LIMIT }, (_, i) => `qa${uniqueSuffix().replace(/[^a-z0-9]/gi, '')}${i}`.slice(0, 30));
     await seedPassRedemptions(db, full.orderId, ids);

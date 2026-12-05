@@ -11,7 +11,7 @@
  * Ladder (see .revamp/pricing.md):
  *   Free ₹0 · VIP ₹49/$1.99 · Premiere ₹99/$3.99 · Group ₹149/$4.99
  *   Love Letter Universe ₹99/$3.99 (its own /premium product)
- *   Birthday Pass ₹299/$9.99 (its own /pass product: Premiere on up to 25
+ *   Birthday Pass ₹299/$9.99 (its own /pass product: Premiere on up to 5
  *   cards for a year; delivered as a magic key, no account)
  */
 
@@ -23,7 +23,7 @@ export const PREMIERE_ENABLED = true;
 
 // Birthday Pass fair use: one pass raises up to this many cards to Premiere,
 // for this many days after it was paid. Enforced server-side (lib/pass.js).
-export const PASS_CARD_LIMIT = 25;
+export const PASS_CARD_LIMIT = 5;
 export const PASS_DAYS = 365;
 
 export const REGIONS = ['IN', 'INTL'];

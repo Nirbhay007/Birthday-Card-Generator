@@ -20,7 +20,7 @@ import { warmOgImageForPage } from '@/lib/og-warm';
  * 4xx { ok:false, error } where error is one of
  *       pass_invalid (400)  malformed, unknown, unpaid or refunded key
  *       pass_expired (410)  the 365 days are over (cards already raised keep Premiere)
- *       pass_limit   (409)  all 25 cards are used
+ *       pass_limit   (409)  all 5 cards are used
  *       not_owner    (403)  the edit token is missing or wrong (open the card on the phone that made it)
  *       not_found    (404)  no such card
  *       slow_down    (429)  RL_ORDER

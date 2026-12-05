@@ -6,7 +6,7 @@
  * the DB's unique index, never compared in application code, and a lookup
  * only matches a PAID, not refunded, order.
  *
- *   valid for PASS_DAYS (365) days from paidAt, up to PASS_CARD_LIMIT (25)
+ *   valid for PASS_DAYS (365) days from paidAt, up to PASS_CARD_LIMIT (5)
  *   cards. One PassRedemption row per card; the unique (orderId, pageId) pair
  *   makes a retry or a double tap redeem a card exactly once.
  *
