@@ -158,6 +158,34 @@ export async function GET(request) {
             console.error('Support stats unavailable (pending migration?):', supportError?.message || supportError);
         }
 
+        // Their song: spend, caps, outcomes and the funnel. Isolated like the
+        // support block, so stats keep working before the songs migration.
+        let songs = null;
+        try {
+            const [usage, takes, sold, funnel, spend] = await Promise.all([
+                prisma.songUsage.findMany({ orderBy: { day: 'desc' }, take: 14 }),
+                prisma.songTake.groupBy({ by: ['status'], _count: { _all: true }, where: { createdAt: { gte: since } } }),
+                prisma.song.count({ where: { status: { in: ['paid', 'published'] }, createdAt: { gte: since } } }),
+                prisma.supportEvent.groupBy({ by: ['event'], _count: { event: true }, where: { event: { startsWith: 'song_' }, createdAt: { gte: since } } }),
+                prisma.songTake.aggregate({ _sum: { costMicros: true }, where: { createdAt: { gte: since } } }),
+            ]);
+            songs = {
+                last14Days: usage.map((u) => ({
+                    day: u.day,
+                    drafts: u.drafts,
+                    orders: u.orders,
+                    musicMinutes: +(u.musicMs / 60000).toFixed(1),
+                    lyricsUsd: +(u.llmMicros / 1e6).toFixed(3),
+                })),
+                takesByStatus: Object.fromEntries(takes.map((t) => [t.status, t._count._all])),
+                songsSold: sold,
+                musicSpendUsd: +((spend._sum.costMicros || 0) / 1e6).toFixed(2),
+                funnel: Object.fromEntries(funnel.map((f) => [f.event, f._count.event])),
+            };
+        } catch (songsError) {
+            console.error('Song stats unavailable (pending migration?):', songsError?.message || songsError);
+        }
+
         return NextResponse.json(
             {
                 success: true,
@@ -187,6 +215,7 @@ export async function GET(request) {
                     .filter((s) => s.source)
                     .map((s) => ({ source: s.source, pages: s._count.source })),
                 support,
+                songs,
             },
             {
                 headers: {

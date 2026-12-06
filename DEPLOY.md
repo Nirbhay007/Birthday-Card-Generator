@@ -125,6 +125,25 @@ Add sample MP3s at `public/songs/samples/<genre>.mp3`, and set `SONG_PROVIDER` a
 NEXT_PUBLIC_SONGS_LIVE=1 npm run deploy:cf
 ```
 
+**Bot check on free lyric drafts (recommended before songs go live).** In the Cloudflare dashboard open Turnstile, add a widget for your domain (Managed or Non-interactive), then:
+
+```bash
+npx wrangler secret put TURNSTILE_SECRET_KEY
+```
+
+Set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (the public site key) in the build environment. With no secret set the check is off.
+
+**Song cost settings** (all optional). Lyrics now default to Claude Haiku and the free lyric drafts cap at 100 a day:
+
+```bash
+# SONG_LYRICS_MODEL=claude-opus-5-5   better lyrics at about 10x the cost
+# SONG_DAILY_DRAFT_CAP=100            drafts a day
+# SONG_DAILY_ORDER_CAP=10             songs sold a day
+# SONG_MONTHLY_MINUTES=55             music minutes a month
+```
+
+You get an email when drafts reach 80% of the day's cap and when it fills. See spend and funnel at `/api/stats?token=YOUR_STATS_TOKEN` under `songs`.
+
 **Reactions** (needs the lawyer review and a grievance contact first):
 
 ```bash

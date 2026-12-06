@@ -72,7 +72,7 @@ export function intEnv(name, fallback) {
 }
 
 export function dailyDraftCap() {
-    return intEnv('SONG_DAILY_DRAFT_CAP', 300);
+    return intEnv('SONG_DAILY_DRAFT_CAP', 100);
 }
 
 export function dailyOrderCap() {
@@ -137,6 +137,7 @@ export const ERROR_COPY = {
     take_in_progress: 'A take is already being recorded.',
     no_takes_left: 'This song has no takes left.',
     take_not_ready: 'That take is not ready yet.',
+    challenge_failed: 'We could not check that you are a person. Please reload the page and try again.',
     rate_limited: 'Slow down for a moment.',
     unavailable: 'Songs are not available right now.',
     server_error: 'Something went wrong on our side. Nothing was charged. Please try again.',

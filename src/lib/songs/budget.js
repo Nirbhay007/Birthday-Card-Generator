@@ -2,7 +2,7 @@
  * "Their song": availability and spend limits.
  *
  * The caps are what keep a runaway (a bug, an abuser) cheap:
- *   SONG_DAILY_DRAFT_CAP    300  lyric drafts a day (about $10 of Claude at most)
+ *   SONG_DAILY_DRAFT_CAP    100  lyric drafts a day (about $0.30 of Claude at most)
  *   SONG_DAILY_ORDER_CAP     10  songs sold a day
  *   SONG_MONTHLY_MINUTES     55  minutes of music a month (the music plan's cap
  *                                less a margin): sales stop BEFORE a paid take
@@ -13,6 +13,7 @@
  */
 
 import prisma from '@/lib/prisma';
+import { queueAlert } from '@/lib/alerts';
 import { SONGS_LIVE } from '@/lib/features';
 import { SONG } from '@/lib/pricing';
 import { readServerEnv } from '@/lib/razorpayKeys';
@@ -55,7 +56,26 @@ export async function takeBudget(kind, now = new Date()) {
         where: { day, [field]: { lt: cap() } },
         data: { [field]: { increment: 1 } },
     });
+    if (claimed.count === 1) await warnNearCap(kind, field, cap(), day);
     return { ok: claimed.count === 1 };
+}
+
+/** One owner email, the day a counter reaches 80% of its cap (and one when it is full). */
+async function warnNearCap(kind, field, cap, day) {
+    try {
+        const row = await prisma.songUsage.findUnique({ where: { day }, select: { [field]: true } });
+        const used = row?.[field] ?? 0;
+        const warnAt = Math.ceil(cap * 0.8);
+        if (used !== warnAt && used !== cap) return;
+        queueAlert({
+            title: used === cap ? `Song ${kind} cap reached` : `Song ${kind}s at 80% of today's cap`,
+            message: `${used} of ${cap} song ${kind}s used today (UTC ${day}). ${used === cap ? 'New requests are refused until tomorrow.' : 'If this is not real demand, check for abuse.'} Raise or lower it with SONG_DAILY_DRAFT_CAP.`,
+            level: used === cap ? 'critical' : 'warning',
+            key: `song-cap:${kind}:${day}:${used}`,
+        });
+    } catch (error) {
+        console.error('[Songs] cap alert failed:', error?.message || error);
+    }
 }
 
 /** Return a unit claimed with takeBudget (the work did not happen). */

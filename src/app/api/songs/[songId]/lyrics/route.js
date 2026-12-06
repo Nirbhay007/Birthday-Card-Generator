@@ -1,4 +1,6 @@
 import prisma from '@/lib/prisma';
+import { getClientIp } from '@/lib/clientIp';
+import { verifyTurnstile } from '@/lib/turnstile';
 import { limitedResponse, requireOwnerOfSong } from '@/lib/songs/auth';
 import { songsAvailable } from '@/lib/songs/budget';
 import { availabilityResponse, gateResponse, songError, songJson, songRefusal } from '@/lib/songs/core';
@@ -30,6 +32,8 @@ export async function POST(request, { params }) {
         const { songId } = await params;
         const owner = await requireOwnerOfSong(request, songId, body);
         if (!owner.ok) return owner.response;
+
+        if (!(await verifyTurnstile(body.turnstileToken, getClientIp(request)))) return songError(403, 'challenge_failed');
 
         const available = await songsAvailable();
         if (!available.ok) return availabilityResponse(available.reason);

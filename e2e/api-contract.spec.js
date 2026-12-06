@@ -198,6 +198,7 @@ test.describe('API contracts', () => {
     expect(typeof body.totals.shares).toBe('number');
     expect(typeof body.totals.legacyShareClicks).toBe('number');
     expect(body.support).toBeTruthy();
+    expect(body.songs).toMatchObject({ takesByStatus: expect.any(Object), last14Days: expect.any(Array) });
   });
 
   test('support tracking validates events and stores the donation intent @smoke', async ({

@@ -453,7 +453,7 @@ test.describe('songs: pure modules', () => {
         const client = fakeClient(() => resp({ verdict: 'ok', ...good }));
         const r = await L.generateLyrics({ brief, nudge: 'funnier', previous: good, client });
         const body = client.calls[0].body;
-        assert.equal(body.model, 'claude-opus-5-5');
+        assert.equal(body.model, 'claude-haiku-5-5');
         assert.equal(body.output_config.effort, 'low');
         assert.equal(body.output_config.format.type, 'json_schema');
         assert.equal(body.output_config.format.schema.additionalProperties, false);

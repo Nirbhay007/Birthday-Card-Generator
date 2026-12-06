@@ -16,7 +16,7 @@
  *
  *   ANTHROPIC_API_KEY       Worker secret
  *   SONG_LYRICS_PROVIDER    anthropic | mock
- *   SONG_LYRICS_MODEL       claude-opus-5-5 (default); claude-haiku-5-5 is the cheap switch
+ *   SONG_LYRICS_MODEL       claude-haiku-5-5 (default); claude-opus-5-5 writes better rhymes at about 10x the cost
  *   SONG_HI_SING_SCRIPT     devanagari (default) | roman: how Hindi is written for the singer
  *
  * Pure of app code (plain relative imports), so scripts/song-spike.mjs can run it.
@@ -33,7 +33,7 @@ import {
     validateLyricsDoc,
 } from './validate.js';
 
-export const DEFAULT_LYRICS_MODEL = 'claude-opus-5-5';
+export const DEFAULT_LYRICS_MODEL = 'claude-haiku-5-5';
 const REQUEST_TIMEOUT_MS = 45000;
 const MAX_TOKENS = 6000;
 

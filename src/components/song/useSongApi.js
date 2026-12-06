@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { getTurnstileToken } from '@/lib/turnstileClient';
 
 /**
  * The studio's one door to /api/songs: every call carries the card's edit token
@@ -60,9 +61,9 @@ export function useSongApi(cardId) {
         /** GET /api/songs?cardId → data { song|null, card, languages, limits, availability } */
         load: (signal) => call(cardId, `?cardId=${encodeURIComponent(cardId)}`, { signal }),
         /** POST /api/songs { cardId, brief } → data { song }. Opens or restarts the draft; free. */
-        createDraft: (brief) => call(cardId, '', { method: 'POST', body: { cardId, brief } }),
+        createDraft: (brief) => (async () => call(cardId, '', { method: 'POST', body: { cardId, brief, turnstileToken: await getTurnstileToken() } }))(),
         /** POST /api/songs/<id>/lyrics { nudge } → data { song } */
-        rewrite: (songId, nudge) => call(cardId, `/${songId}/lyrics`, { method: 'POST', body: { nudge } }),
+        rewrite: async (songId, nudge) => call(cardId, `/${songId}/lyrics`, { method: 'POST', body: { nudge, turnstileToken: await getTurnstileToken() } }),
         /** PATCH /api/songs/<id> { lyrics?, style?, consent? } → data { song } */
         save: (songId, patch) => call(cardId, `/${songId}`, { method: 'PATCH', body: patch }),
         /** GET /api/songs/<id> → data { song }  (the poll) */
